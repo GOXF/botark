@@ -7,3 +7,10 @@
   - 抓包里的接口路径与 methods.ts 一致。
 - 测试版 v0.17.1-goxf.dev.d47b765。未真机。
 - 待做：「打开预览」接 browser_task.get/present 画布；多选图片卡；chat.ts 978 行、botStore.ts 3551 行待拆。
+
+### 2026-11-29 18:10 北京
+- 已合并 #33（5235e19，squash），依据用户的 Muse 协议目录（沙箱 /workspace/work/muse-cat，不入库）：
+  - video/audio：data.videos[] / data.audio 的 sandbox 媒体描述读成媒体，聊天内播放。
+  - 新 rich widget `info_card`（MuseInfoCard.tsx）：external_link、avatar_share、navigation、internal_link_action_card + 11 类仅源码类型；只接 https 链接，在账号分区打开，否则打开 Muse 网页会话；这些卡的 display_text 不再当正文（presentationOwnsText）。mock v26-muse-cards。
+- 测试版 v0.17.1-goxf.dev.5235e19。未真机。
+- 接口：目录 451 条 vs methods.ts 371 条，缺 83 条为未做功能（peers/spaces/voice/travelers 等）。
