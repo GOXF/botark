@@ -13,7 +13,7 @@ import {
 import { TranscriptSearchBar, TranscriptSearchButton } from '@/components/chat/TranscriptSearchBar'
 import { revealTranscriptRow } from '@/lib/transcriptFocus'
 import { focusRoomMessage, ROOM_FOCUS_EVENT, takeRoomMessageFocus } from './roomFocus'
-import { HarkBrowserCard } from '@/components/hark/HarkBrowserCard'
+import { RoomMemberDock } from './RoomMemberDock'
 import { AttachmentChips } from '@/components/chat/AttachmentChips'
 import { createAttachmentDraft, type DraftAttachment } from '@/components/chat/attachmentDraft'
 import { ImageLightbox } from '@/components/chat/ImageLightbox'
@@ -415,15 +415,12 @@ export function RoomView({ id }: { id: string }) {
                 tools={liveTools} onStop={() => stopRoom(id)} />
             )}
 
-            {/* GOXF: a Hark member's browser shows here too, as in its own chat. */}
-            {room.members.filter((m) => m.platform === 'hark' && m.sessionId).map((m) => (
-              <div key={JSON.stringify([m.accountId, m.sessionId])} className="mx-auto w-full max-w-[780px]">
-                <HarkBrowserCard accountId={m.accountId} sessionId={m.sessionId} />
-              </div>
-            ))}
           </div>
         </div>
       )}
+
+      {/* GOXF v25: members' browsers, 成员动态 and the cards that need you, over the composer. */}
+      <RoomMemberDock room={room} speaker={speaker} />
 
       {/* Clean Grok Pill Composer */}
       <div className="shrink-0 px-6 pt-2 pb-5">
