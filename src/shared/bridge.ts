@@ -162,6 +162,8 @@ export interface MuseBridge {
     optionIndex: number
     widget: import('./ipc').MuseOptionWidgetView
     sessionId?: string
+    /** An image_options pick: the chosen image's workspace path. */
+    imagePath?: string
   }): Promise<unknown>
   previewWorkspaceFile(
     accountId: string,

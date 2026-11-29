@@ -976,6 +976,7 @@ export class MuseSessionManager {
       selectedText: string
       optionIndex: number
       sessionId?: string
+      imagePath?: string
     }
   ): Promise<unknown> {
     const sessionId = args.sessionId ?? this.sessions.get(accountId)?.activeSessionId
@@ -987,7 +988,7 @@ export class MuseSessionManager {
       let lastId: string | undefined
       const result = await selectOptionWidget(client.gateway, client.chat, {
         nodeId: client.nodeId, sessionId, hostMessageId: args.hostMessageId.replace(/^muse_native_/, ''),
-        widget: args.widget, selectedText: args.selectedText, optionIndex: args.optionIndex,
+        widget: args.widget, selectedText: args.selectedText, optionIndex: args.optionIndex, imagePath: args.imagePath,
         onAck: (resolved) => this.acceptTurn(accountId, turn, resolved),
         onSessionId: (resolved) => this.bindTurnSession(accountId, turn, resolved),
         canCancel: () => turn.generation.latestTurn === turn && !turn.generation.controller.signal.aborted

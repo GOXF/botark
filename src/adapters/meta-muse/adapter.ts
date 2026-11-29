@@ -465,6 +465,7 @@ export class MuseAdapter implements PlatformAdapter {
     widget: MuseOptionWidget
     selectedText: string
     optionIndex: number
+    imagePath?: string
   }): Promise<void> {
     this.bindBridgeEvents()
     this.setStatus(args.accountId, 'busy')
@@ -482,7 +483,8 @@ export class MuseAdapter implements PlatformAdapter {
         hostMessageId: args.hostMessageId,
         selectedText: args.selectedText,
         optionIndex: args.optionIndex,
-        widget: args.widget
+        widget: args.widget,
+        ...(args.imagePath ? { imagePath: args.imagePath } : {})
       })
       const pending = this.pendingApprovals.get(args.accountId) ?? []
       this.setStatus(args.accountId, pending.length ? 'attention' : 'online')

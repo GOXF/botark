@@ -232,7 +232,8 @@ type PreviewBridge = Pick<MuseBridge, 'rpc' | 'previewWorkspaceFile'>
 export function loadComputerPreview(
   muse: PreviewBridge, accountId: string, ref: PreviewRef & { inlineSrc?: string }
 ): Promise<string | undefined> {
-  if (ref.inlineSrc && !httpUrl(ref.inlineSrc)) return Promise.resolve(parseComputerPreview(ref.inlineSrc, { allowUrl: false }))
+  // sandbox://workspace/… screenshots load through fs.raw like an http preview URL.
+  if (ref.inlineSrc && !httpUrl(ref.inlineSrc) && !ref.inlineSrc.startsWith('sandbox://')) return Promise.resolve(parseComputerPreview(ref.inlineSrc, { allowUrl: false }))
   const key = JSON.stringify([accountId, ref.taskId, ref.sha256, ref.inlineSrc])
   const inFlight = pendingPreviews.get(key)
   if (inFlight) return inFlight

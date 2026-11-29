@@ -140,6 +140,8 @@ export class MuseChatChannel extends EventEmitter {
   private opening: Promise<void> | null = null
   private retryTimer?: ReturnType<typeof setTimeout>
   private readonly lifetime = new AbortController()
+  /** Newest outer `seq` seen on this connection; a session feed resumes after it. */
+  lastSeq = 0
 
   private readonly onPhase = (phase: string): void => {
     if (phase === 'ready') void this.ensure().catch(() => undefined)
@@ -161,6 +163,8 @@ export class MuseChatChannel extends EventEmitter {
     const opening = abortable(signal, async () => {
       const h = await this.gw.subscribe('chat.subscribe', { capabilities: MUSE_CHAT_CAPABILITIES }, (raw) => {
         captureMuseEvent(raw)
+        const seq = Number(raw['seq'])
+        if (Number.isSafeInteger(seq) && seq > this.lastSeq) this.lastSeq = seq
         const event = chatEvent(raw)
         if (!signal.aborted && event) this.emit('event', event)
       }, signal)
@@ -265,6 +269,8 @@ export interface StreamChatInput {
   /** Check that a delayed Stop still owns the session. */
   canCancel?: () => boolean
   beforeSend?: (signal: AbortSignal) => Promise<unknown>
+  /** Extra chat.stream fields, e.g. an image pick's in_reply_to + reply_to_target. */
+  extraParams?: Record<string, unknown>
 }
 
 /** Build chat.stream `items` from text + optional attachment items. */
@@ -628,7 +634,8 @@ export async function streamChat(
           ensureBubble(targetId)
           applyMedia(targetId, p)
           // A file card carries its own name; its display_text is only that label.
-          if (!texts.get(targetId) && !parseMediaParts(p).length) {
+          // An image picker's display_text ("Choose from 2 image options") is only a fallback label.
+          if (!texts.get(targetId) && !parseMediaParts(p).length && p['kind'] !== 'image_options') {
             const t = assistantTextFromPayload(p)
             if (t) texts.set(targetId, t)
           }
@@ -787,6 +794,30 @@ export async function streamChat(
       gapTimer = setTimeout(() => fail(new Error('Muse gateway did not recover mid-reply')), opts.recoverMs ?? 60_000)
     }
   }
+  // Muse (2026-11) only pushes a thread's deltas to a chat.subscribe that names its
+  // session_id; the account-wide subscription gets status events only. Open one per turn.
+  let sessionFeed: SubscriptionHandle | undefined
+  const openSessionFeed = async (id: string): Promise<void> => {
+    if (sessionFeed || !id || working.aborted) return
+    const params: Record<string, unknown> = { session_id: id, capabilities: MUSE_CHAT_CAPABILITIES, after_chat_event_seq: 0 }
+    const resumeAfter = channel.lastSeq
+    if (resumeAfter > 0) params['after_stream_seq'] = resumeAfter
+    try {
+      const h = await gw.subscribe('chat.subscribe', params, (raw) => {
+        captureMuseEvent(raw)
+        // Without a resume point the server may replay older turns; skip clearly stale events.
+        const ts = Number(raw['ts_ms'])
+        if (!resumeAfter && Number.isFinite(ts) && ts > 0 && ts < turnStartedAtMs - 120_000) return
+        const event = chatEvent(raw)
+        if (event) onEvent(event, true)
+      }, working)
+      sessionFeed = h
+      if (working.aborted) h.cancel('turn ended')
+      await h.ack.catch(() => undefined)
+    } catch {
+      /* The account-wide subscription and chat.history backfill still cover the turn. */
+    }
+  }
   let sendHandle: SubscriptionHandle | undefined
   let sendHandleReleased = false
   const cancelUpstream = (id: string): void => {
@@ -806,13 +837,17 @@ export async function streamChat(
     channel.on('event', onEvent)
     channel.on('ended', onEnded)
     channel.on('resumed', onResumed)
+    sending = true
+    if (input.sessionId) await openSessionFeed(input.sessionId)
     const params: Record<string, unknown> = {
       items: buildChatStreamItems(input.text, input.items),
       node_id: input.nodeId,
-      capabilities: input.capabilities ?? MUSE_CHAT_CAPABILITIES
+      capabilities: input.capabilities ?? MUSE_CHAT_CAPABILITIES,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
     }
     if (input.sessionId) params['session_id'] = input.sessionId
     if (input.messageOrigin) params['message_origin'] = input.messageOrigin
+    if (input.extraParams) Object.assign(params, input.extraParams)
     sending = true
     const h = await abortable(signal, async () => {
       const handle = await gw.subscribe('chat.stream', params, (raw) => {
@@ -829,6 +864,7 @@ export async function streamChat(
     if (ack['ok'] === false || (!ackUserMessageId && !ackSession)) throw new Error('Muse did not acknowledge this send')
     if (sessionId && ackSession && ackSession !== sessionId) throw new Error('Muse acknowledged a different chat session')
     sessionId ||= ackSession
+    if (sessionId) await openSessionFeed(sessionId)
     started = true
     input.onAck?.(sessionId || undefined)
     sharedTurnMatches = !earlyEvents.some(({ event, scoped }) => !scoped && event.name === 'message.user' && mine(event.payload))
@@ -851,6 +887,7 @@ export async function streamChat(
     channel.off('ended', onEnded)
     channel.off('resumed', onResumed)
     if (sendHandle) releaseSendHandle(sendHandle)
+    sessionFeed?.cancel('turn ended')
   }
 
   function releaseSendHandle(handle: SubscriptionHandle): void {
@@ -895,6 +932,8 @@ export async function selectOptionWidget(
     widget: MuseOptionWidget
     selectedText: string
     optionIndex: number
+    /** Set for an image_options card: the picked image's workspace path. */
+    imagePath?: string
     onAck?: StreamChatInput['onAck']
     onSessionId?: StreamChatInput['onSessionId']
     canCancel?: StreamChatInput['canCancel']
@@ -903,6 +942,7 @@ export async function selectOptionWidget(
   opts?: { timeoutMs?: number; settleMs?: number; signal?: AbortSignal; deadline?: AbortSignal }
 ): Promise<ChatStreamResult> {
   const mutationId = randomUUID()
+  const image = input.imagePath
   return streamChat(
     gw,
     channel,
@@ -917,15 +957,20 @@ export async function selectOptionWidget(
         widget_id: input.widget.widgetId,
         base_version: input.widget.baseVersion,
         mutation_id: mutationId,
-        state: { selectedText: input.selectedText }
+        // Muse web (2026-11): an image pick writes { selectedIndex, selectedPath }.
+        state: image ? { selectedIndex: input.optionIndex, selectedPath: image } : { selectedText: input.selectedText }
       }, undefined, signal).catch(() => undefined),
-      messageOrigin: {
-        kind: 'options_widget',
-        widget_id: input.widget.widgetId,
-        message_id: input.hostMessageId,
-        option_index: input.optionIndex,
-        interaction_id: randomUUID()
-      }
+      ...(image
+        ? { extraParams: { in_reply_to: input.hostMessageId, reply_to_target: { type: 'image', path: image } } }
+        : {
+            messageOrigin: {
+              kind: 'options_widget',
+              widget_id: input.widget.widgetId,
+              message_id: input.hostMessageId,
+              option_index: input.optionIndex,
+              interaction_id: randomUUID()
+            }
+          })
     },
     onUpdate,
     opts

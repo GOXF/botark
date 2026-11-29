@@ -272,6 +272,8 @@ export interface BotHubState {
   setActivity: (accountId: string, activity: import('@/types').BotActivity | null) => void
   setMessageWidgets: (botId: string, messageId: string, widgets: import('@/types').ChatOptionWidget[]) => void
   selectChatOption: (botId: string, messageId: string, widgetId: string, selectedText: string, optionIndex: number) => Promise<void>
+  /** GOXF: pick one picture on a Muse image_options card. */
+  pickChatImage: (botId: string, messageId: string, widgetId: string, index: number) => Promise<void>
   cancelGeneration: (botId: string) => Promise<void>
   switchMuseSession: (botId: string, sessionId: string) => Promise<void>
   startNewMuseSession: (botId: string) => Promise<void>
@@ -1809,6 +1811,58 @@ export const useBotStore = create<BotHubState>()(
       } catch (error) {
         // Unlock the chips so the user can pick again; keep the reason visible.
         markChosen(undefined)
+        updateMessage(botId, optId, { delivery: 'failed', error: errorMessage(error) })
+      }
+    },
+
+    pickChatImage: async (botId, messageId, widgetId, index) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      const host = get().messages[botId]?.find((m) => m.id === messageId)
+      const widget = host?.richWidgets?.find((w) => w.widgetId === widgetId)
+      if (!bot || widget?.kind !== 'image_options') return
+      const path = widget.images[index]?.path
+      if (!path || widget.selectedPath) return
+      const adapter = adapterRegistry.get(bot.platformId) as {
+        selectOptionWidget?: (a: {
+          accountId: string; conversationId: string; hostMessageId: string
+          widget: NonNullable<ChatMessage['widgets']>[number]; selectedText: string; optionIndex: number; imagePath?: string
+        }) => Promise<void>
+      }
+      if (!adapter?.selectOptionWidget) return
+      const selectedText = `选项${index + 1}`
+      const mark = (selectedPath: string | null) => set((s) => ({
+        messages: {
+          ...s.messages,
+          [botId]: (s.messages[botId] ?? []).map((m) => m.id !== messageId || !m.richWidgets ? m : {
+            ...m,
+            richWidgets: m.richWidgets.map((w) => w.widgetId === widgetId && w.kind === 'image_options'
+              ? { ...w, selectedPath, selectedIndices: selectedPath ? [index] : [] } : w)
+          })
+        }
+      }))
+      mark(path)
+      const optId = createId('opt')
+      set((s) => ({
+        messages: {
+          ...s.messages,
+          [botId]: [...(s.messages[botId] ?? []), {
+            id: optId, botId, accountId: bot.activeAccountId, role: 'user', text: selectedText, createdAt: Date.now(), delivery: 'sending'
+          } satisfies ChatMessage]
+        }
+      }))
+      try {
+        await adapter.selectOptionWidget({
+          accountId: bot.activeAccountId,
+          conversationId: botId,
+          hostMessageId: messageId,
+          widget: { kind: 'option', widgetId, options: [], buttonStyle: 'dotted_lines', baseVersion: widget.baseVersion } as NonNullable<ChatMessage['widgets']>[number],
+          selectedText,
+          optionIndex: index,
+          imagePath: path
+        })
+        updateMessage(botId, optId, { delivery: 'sent', error: undefined })
+      } catch (error) {
+        mark(null)
         updateMessage(botId, optId, { delivery: 'failed', error: errorMessage(error) })
       }
     },

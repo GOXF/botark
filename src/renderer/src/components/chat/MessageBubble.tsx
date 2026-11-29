@@ -185,6 +185,7 @@ export function RichWidgets({
 }) {
   useDesktopLocale()
   const sendMessage = useBotStore((s) => s.sendMessage)
+  const pickChatImage = useBotStore((s) => s.pickChatImage)
   const actions = useWidgetActions()
   const send = (text: string) => {
     if (actions) actions.send(text)
@@ -444,6 +445,17 @@ export function RichWidgets({
                       }
                       title={img.path}
                     >
+                      {/* GOXF: tap a picture to pick it, as on Muse web. */}
+                      <button
+                        type="button"
+                        disabled={Boolean(w.selectedPath) || Boolean(w.selectedIndices?.length) || w.multiSelect}
+                        aria-label={`选项${i + 1}`}
+                        onClick={() => {
+                          if (actions) actions.send(`选项${i + 1}`)
+                          else void pickChatImage(botId, messageId, w.widgetId, i)
+                        }}
+                        className="block w-full cursor-pointer disabled:cursor-default"
+                      >
                       <WorkspaceImage
                         part={{
                           kind: 'image',
@@ -453,6 +465,7 @@ export function RichWidgets({
                         }}
                         accountId={accountId}
                       />
+                      </button>
                     </li>
                   )
                 })}
