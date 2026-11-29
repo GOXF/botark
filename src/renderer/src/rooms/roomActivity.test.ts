@@ -3,10 +3,6 @@ import { harkLiveReading, HARK_BACKGROUND_LINE } from '@/components/hark/harkLiv
 import { museBrowserHint } from '@/components/muse/museBrowserHint'
 import { harkLiveKey, memberHarkTargets, pickMemberLive } from './harkMemberLive'
 import { memberStatus, workingLine } from './memberStatus'
-import type { RoomMember } from './model'
-import { activityRows, activityTitle } from './roomActivity'
-
-const member = (botId: string, name = botId): RoomMember => ({ botId, accountId: `acc-${botId}`, platform: 'hark', name, cursor: 0 })
 
 describe('Hark live line', () => {
   it('reads asks first, then the live line, then a quiet stream', () => {
@@ -56,22 +52,6 @@ describe('member status line', () => {
       .toEqual({ column: 'run', line: '正在跑测试' })
     expect(memberStatus({ column: 'run', speaking: false, activity: '旧的', hark: { text: '新的', waiting: false } }).line).toBe('新的')
     expect(memberStatus({ column: 'fail', speaking: false, hark: { text: '正在跑测试', waiting: false } }).column).toBe('fail')
-  })
-})
-
-describe('成员动态 strip', () => {
-  it('lists non-idle members, needs-you first, and counts them', () => {
-    const members = [member('a'), member('b'), member('c'), member('d')]
-    const rows = activityRows(members, {
-      a: { column: 'run', line: '跑测试' },
-      b: { column: 'idle' },
-      c: { column: 'wait', line: '需要你：验证码' },
-      d: { column: 'run', line: '写文档' }
-    })
-    expect(rows.map((r) => r.member.botId)).toEqual(['c', 'a', 'd'])
-    expect(activityTitle(rows)).toBe('成员动态 · 2 位在忙 · 1 位等你')
-    expect(activityTitle(rows.filter((r) => r.status.column === 'run'))).toBe('成员动态 · 2 位在忙')
-    expect(activityRows(members, { b: { column: 'idle' } })).toEqual([])
   })
 })
 

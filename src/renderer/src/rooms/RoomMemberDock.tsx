@@ -3,18 +3,24 @@ import { HarkAskCards, useHarkAsks } from '@/components/hark/HarkAskCard'
 import { HarkBrowserCard } from '@/components/hark/HarkBrowserCard'
 import { MuseBrowserCard } from '@/components/muse/MuseBrowserCard'
 import { museBrowserHint } from '@/components/muse/museBrowserHint'
+import { useEffect, useState } from 'react'
 import { useBotStore } from '@/store/botStore'
 import { useWatchHarkProject } from './harkMemberLive'
-import { useMemberStatuses, useRoomHarkTargets } from './memberStatus'
+import { projectFrameReader } from './harkProjectReplies'
+import { useRoomHarkTargets } from './memberStatus'
 import type { CollabRoom, RoomMember } from './model'
-import { RoomActivityStrip } from './RoomActivityStrip'
 import { roomAsksAnchor } from './roomActivity'
 
 const READY = new Set(['online', 'busy', 'attention'])
 
-/** Keeps one Hark project's live line in the room's store (one per watched project, never in a loop). */
-function HarkWatch({ accountId, conversationId }: { accountId: string; conversationId: string }) {
-  useWatchHarkProject(accountId, conversationId)
+/**
+ * Keeps one Hark project's live line in the room's store (one per watched project, never in a loop),
+ * and brings its replies into the room: a live bubble for the room's session, posts for other projects.
+ */
+function HarkWatch({ roomId, botId, accountId, conversationId }: { roomId: string; botId: string; accountId: string; conversationId: string }) {
+  const [reader] = useState(() => projectFrameReader(roomId, { botId }, conversationId))
+  useEffect(() => () => reader.stop(), [reader])
+  useWatchHarkProject(accountId, conversationId, reader.read)
   return null
 }
 
@@ -35,13 +41,12 @@ type Target = { member: RoomMember; conversationId: string }
 
 /**
  * GOXF v25: everything members are doing outside the room's turn, docked over the
- * composer like the chat's dock: browsers (Hark, Muse), the 成员动态 strip, then
+ * composer like the chat's dock: browsers (Hark, Muse), then
  * the cards that need you (Hark asks, Muse/Grok approvals). Capped and scrolling,
  * so the composer always stays on screen.
  */
 export function RoomMemberDock({ room, speaker }: { room: CollabRoom; speaker?: string }) {
   const accounts = useBotStore((s) => s.accounts)
-  const statuses = useMemberStatuses(room.id, room.members, speaker)
   const targets = useRoomHarkTargets(room.members)
   const ready = (m: RoomMember) => READY.has(accounts[m.accountId]?.status ?? '')
 
@@ -56,7 +61,8 @@ export function RoomMemberDock({ room, speaker }: { room: CollabRoom; speaker?: 
 
   return (
     <>
-      {harkTargets.map((t) => <HarkWatch key={key(t)} accountId={t.member.accountId} conversationId={t.conversationId} />)}
+      {harkTargets.map((t) => <HarkWatch key={JSON.stringify([room.id, t.member.botId, t.conversationId])} roomId={room.id} botId={t.member.botId}
+        accountId={t.member.accountId} conversationId={t.conversationId} />)}
       <div className="max-h-[45%] shrink-0 overflow-y-auto overscroll-contain px-6">
         <div className="mx-auto flex w-full max-w-[780px] flex-col gap-2 empty:hidden">
           {harkTargets.map((t) => <HarkTargetBrowser key={key(t)} accountId={t.member.accountId} conversationId={t.conversationId} />)}
@@ -69,7 +75,6 @@ export function RoomMemberDock({ room, speaker }: { room: CollabRoom; speaker?: 
               </div>
             )
           })}
-          <RoomActivityStrip members={room.members} statuses={statuses} />
           {room.members.map((m) => {
             const own = harkTargets.filter((t) => t.member.botId === m.botId)
             const approvals = approvalMembers.includes(m)
