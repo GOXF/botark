@@ -736,6 +736,12 @@ function watchLateReply(
   const expire = setTimeout(stop, LATE_REPLY_WINDOW_MS)
 }
 
+/** GOXF: Hark answered 403 forbidden for a member that already had a project. */
+export function isHarkForbidden(member: Pick<RoomMember, 'platform' | 'sessionId'>, error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return member.platform === 'hark' && Boolean(member.sessionId) && /\bforbidden\b|\b403\b/i.test(message)
+}
+
 /** GOXF: hand a late reply's @/HANDOFF on — into the running round, or a new one started from that post. */
 function continueWithLatePost(roomId: string, postId: string, targets: string[]) {
   const room = roomById(roomId)
@@ -1063,6 +1069,7 @@ export async function submitBrief(
     const failed = new Set<string>()
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
+    const freshRetried = new Set<string>()
     for (let turn = 0; queue.length; turn++) {
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
@@ -1091,6 +1098,15 @@ export async function submitBrief(
         reply = await pending
       } catch (error) {
         signal.throwIfAborted()
+        // GOXF: Hark refused this member's project (403 forbidden: deleted, archived or not
+        // this account's). Start a fresh project and ask once more before reporting a failure.
+        if (isHarkForbidden(member, error) && !freshRetried.has(member.botId)) {
+          freshRetried.add(member.botId)
+          update(id, (r) => ({ ...r, members: r.members.map((m) => m.botId === member.botId ? { ...m, ...freshRoomSession(m.platform) } : m) }))
+          queue.unshift({ ...next, member: { ...member, ...freshRoomSession(member.platform) } })
+          turn--
+          continue
+        }
         if (isCoordinator) throw error
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)

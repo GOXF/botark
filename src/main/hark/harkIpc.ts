@@ -1,4 +1,5 @@
 import { currentHarkBrowser } from '@shared/harkBrowserPreview'
+import { logLine } from '../goxfPerf'
 import { pendingHarkAsks } from '@shared/harkAsks'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -527,6 +528,12 @@ async function runHarkRpc(req: HarkRequest, signal?: AbortSignal): Promise<HarkR
       return { ok: false, status: 0, code: 'send-timeout', message: error.message }
     }
     if (error instanceof HarkApiError) {
+      // GOXF: keep Hark's refusals (403 forbidden etc.) in perf.log; ask/secret bodies stay out.
+      const path = 'path' in req && typeof req.path === 'string' ? req.path : ''
+      if (!/^\/?(secrets|one-time-codes|messages\/tool-response)\b/i.test(path)) {
+        const body = typeof error.body === 'string' ? error.body : JSON.stringify(error.body)
+        logLine(`hark-api ${req.op}${path ? ' ' + path : ''} ${error.status} ${String(body ?? '').replace(/\s+/g, ' ').slice(0, 300)}`)
+      }
       return {
         ok: false,
         status: error.status,

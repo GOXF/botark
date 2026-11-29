@@ -891,3 +891,21 @@ it('gives Hark a plain assistant frame plus the hardened workspace portal instea
   expect(portal).toHaveBeenCalledWith({ op: 'open', scope: 'room' })
   expect(manage).not.toHaveBeenCalled()
 })
+
+it('starts a fresh Hark project once when Hark answers forbidden for the old one', async () => {
+  const roster: RoomMember[] = [{ name: 'Hk', botId: 'hk', platform: 'hark', accountId: 'hk', cursor: 0, sessionId: 'old-project' }]
+  const rpc = vi.fn(async () => ({ ok: true, data: { conversationId: 'new-project' } }))
+  vi.stubGlobal('window', { electron: { hark: { rpc } } })
+  const sessions: Array<string | undefined> = []
+  fixture('auto', async (m) => {
+    sessions.push(m.sessionId)
+    if (m.sessionId === 'old-project') throw new AdapterError('network', 'forbidden')
+    return { text: '收到', sessionId: m.sessionId }
+  }, 8, roster)
+  await submitBrief('room', '@Hk 在吗')
+  expect(sessions).toEqual(['old-project', 'new-project'])
+  const room = useRooms.getState().rooms[0]!
+  expect(room.members[0]!.sessionId).toBe('new-project')
+  expect(room.messages.some((m) => m.text === '收到')).toBe(true)
+  expect(room.messages.some((m) => m.notice)).toBe(false)
+})
