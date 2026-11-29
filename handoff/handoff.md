@@ -448,3 +448,9 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 ### 2026-11-29 13:25 北京
 - 已合并 #23（2496c0c，squash）：群聊 Hark 成员回 403 forbidden 时自动清掉旧项目、新开项目重发一次（`isHarkForbidden`，不占轮数）；main/hark/harkIpc 把 Hark 接口错误写进 perf.log（`hark-api <op> <状态码> <返回前 300 字>`，验证码/密钥/工具回复不记）。
 - 测试版 v0.17.1-goxf.dev.2496c0c。未真机。forbidden 真实原因待下次出现时看 perf.log。
+
+### 2026-11-29 15:40 北京
+- 已依次 squash 合并：#24 80f0d0e（侧栏拖动：边缘滚动、插入线、拖影、折叠组悬停展开）、#25 6f8e3e3（群聊头像统一为首位成员+人数角标）、#26 d2ecffd（去掉成员动态条；Hark 成员轮次外的回复边写边显示；其他项目的新回复贴进群，标「来自项目」，localOnly 不同步 Slack）、#27 ce18c21（长回复开头留气泡，长文进文章卡，`lib/replySplit.ts`）、#28 59e2a98（`harkTurnBusy` 认 narrationWorking/activeWork；尾随空闲 45s；waitForTail 静默 5s）。
+- 合并后 typecheck、renderer 465 测试通过。测试版 v0.17.1-goxf.dev.59e2a98。均未真机。
+- 未确认：一对一「等待任务完成」最多多留约 45s；#26 贴入消息进入后续轮次上下文；群聊关闭期间的其他项目回复不补贴；#27 开头 >400 字时仍按旧规则。
+- 待拆：roomStore.ts、RoomInspectorPanel.tsx、MessageBubble.tsx。
