@@ -19,6 +19,9 @@ import {
   type Unsubscribe
 } from '../types'
 
+/** After the tail's answer or idle, wait this long with nothing busy before the turn ends. */
+const HARK_TAIL_QUIET_MS = 5_000
+
 async function invokeHarkRpc(request: HarkRequest, signal?: AbortSignal): Promise<unknown> {
   const bridge = getBotHubBridge()?.hark
   if (!bridge?.rpc) {
@@ -408,7 +411,11 @@ export class HarkAdapter implements PlatformAdapter {
     }
   }
 
-  /** Resolves once the tail has gone quiet: no new answer text and no activity for a moment. */
+  /**
+   * Resolves once the tail has gone quiet: an answer or an idle activity, then
+   * nothing busy for a moment. A busy activity cancels the countdown, since Hark
+   * can flash idle between steps of the same turn.
+   */
   private waitForTail(sessionId: string, conversationId: string, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
       let quiet: ReturnType<typeof setTimeout> | undefined
@@ -423,10 +430,11 @@ export class HarkAdapter implements PlatformAdapter {
       const cap = setTimeout(done, 30 * 60_000)
       const stop = this.subscribe((e) => {
         const answer = e.type === 'message' && e.message.conversationId === conversationId && Boolean(e.message.text)
-        const idle = e.type === 'activity' && e.sessionId === sessionId && !e.activity.busy
-        if (!answer && !idle) return
+        const activity = e.type === 'activity' && e.sessionId === sessionId
+        if (!answer && !activity) return
         clearTimeout(quiet)
-        quiet = setTimeout(done, 1_500)
+        if (e.type === 'activity' && e.activity.busy) return
+        quiet = setTimeout(done, HARK_TAIL_QUIET_MS)
       })
       if (signal?.aborted) done()
       else signal?.addEventListener('abort', done, { once: true })
