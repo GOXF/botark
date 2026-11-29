@@ -10,6 +10,8 @@ export interface RoomLive {
   text?: string
   /** Live status line ("正在检查代码仓库。"). */
   line?: string
+  /** Emoji the platform sent with the live line. */
+  emoji?: string
 }
 
 export const useRoomLive = create<{ live: Record<string, RoomLive | undefined> }>(() => ({ live: {} }))
@@ -18,7 +20,7 @@ function patch(roomId: string, p: RoomLive): void {
   useRoomLive.setState((s) => {
     const prev = s.live[roomId] ?? {}
     const next = { ...prev, ...p }
-    if (next.text === prev.text && next.line === prev.line) return s
+    if (next.text === prev.text && next.line === prev.line && next.emoji === prev.emoji) return s
     return { live: { ...s.live, [roomId]: next } }
   })
 }
@@ -59,7 +61,7 @@ export function trackRoomTurn(
       const own = sessionId()
       if (event.sessionId && own && event.sessionId !== own) return
       const text = event.activity.busy ? event.activity.text?.trim() : ''
-      patch(roomId, { line: text || undefined })
+      patch(roomId, { line: text || undefined, emoji: (text && event.activity.emoji) || undefined })
     }
   })
 }

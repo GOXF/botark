@@ -22,20 +22,25 @@ export function TypingIndicator({ bot }: { bot: Bot }) {
         size="sm"
       />
       <div className="flex h-9 items-center gap-2 rounded-2xl rounded-tl-md bg-bubble px-3.5">
-        {phrase ? (
-          <span className="text-[13px] font-medium shimmer-text">{phrase}</span>
-        ) : (
-          <div className="flex items-center gap-1">
-            {[0, 150, 300].map((delay) => (
-              <span
-                key={delay}
-                className="size-1.5 animate-typing rounded-full bg-ink-muted"
-                style={{ animationDelay: `${delay}ms` }}
-              />
-            ))}
-          </div>
-        )}
+        <TypingPhrase phrase={phrase} />
       </div>
+    </div>
+  )
+}
+
+/** The status phrase (shimmering) or, with nothing to say yet, three bouncing dots. Also used by group chat. */
+export function TypingPhrase({ phrase }: { phrase: string }) {
+  return phrase ? (
+    <span className="text-[13px] font-medium shimmer-text">{phrase}</span>
+  ) : (
+    <div className="flex items-center gap-1">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="size-1.5 animate-typing rounded-full bg-ink-muted"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
     </div>
   )
 }

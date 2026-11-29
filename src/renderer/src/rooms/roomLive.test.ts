@@ -31,6 +31,8 @@ describe('room live status (v24)', () => {
     expect(useRoomLive.getState().live.r1).toEqual({ text: '正在拉代码', line: '正在检查代码仓库。' })
     emit({ type: 'activity', accountId: 'acc', sessionId: 's1', activity: { code: 'idle', text: null, emoji: null, busy: false, agentId: null, subagents: 0 } })
     expect(useRoomLive.getState().live.r1?.line).toBeUndefined()
+    emit({ type: 'activity', accountId: 'acc', sessionId: 's1', activity: { code: 'search', text: '正在搜索', emoji: '🔎', busy: true, agentId: null, subagents: 0 } })
+    expect(useRoomLive.getState().live.r1).toMatchObject({ line: '正在搜索', emoji: '🔎' })
     stop()
     session = undefined
   })
