@@ -423,3 +423,7 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 已合并 #14（76769bb，merge 提交，保留上游历史）：同步上游 v0.17.1（多语言）。版本 0.17.1 / goxfBuild 15。冲突 90 处：功能以我们为准，上游给了英文的文字换成 desktopCopy(中, 英)，我们独有的文字仍是中文；默认语言保持中文。
 - main 镜像已更新到上游 ecbe7c5。
 - 遗留：英文界面下我们独有文字未翻译；Muse 额度真机验证方式待用户选。
+
+## 2026-11-29 11:00 北京
+- 已合并 #15（f828af8）：Hark 后台工作时聊天底部显示状态。原因：旁白 `{line, visible, answered:true}` 被丢弃。另以侧栏「工作中」兜底显示「后台工作中…」。新文件 `useHarkChatLive.ts`、`HarkWorkBadge.tsx`。
+- 测试版 v0.17.1-goxf.dev.f828af8（构建中）。未真机验证。
