@@ -36,6 +36,7 @@ import {
   parseOptionWidgets,
   parseRichWidgets,
   parseToolCall,
+  presentationOwnsText,
   remoteToolId,
   type HistoryRow,
   type MuseChatEvent,
@@ -63,6 +64,7 @@ export {
   parseOptionWidgets,
   parseRichWidgets,
   parseToolCall,
+  presentationOwnsText,
   transcriptText
 } from './chatExtractors'
 export type {
@@ -635,7 +637,7 @@ export async function streamChat(
           applyMedia(targetId, p)
           // A file card carries its own name; its display_text is only that label.
           // An image picker's display_text ("Choose from 2 image options") is only a fallback label.
-          if (!texts.get(targetId) && !parseMediaParts(p).length && p['kind'] !== 'image_options') {
+          if (!texts.get(targetId) && !parseMediaParts(p).length && !presentationOwnsText(p)) {
             const t = assistantTextFromPayload(p)
             if (t) texts.set(targetId, t)
           }

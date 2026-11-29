@@ -10,6 +10,7 @@ import { V22GroupDragMock } from './mocks/v22-group-drag'
 import { V23RoomCapMock } from './mocks/v23-room-cap'
 import { V24RoomLiveMock } from './mocks/v24-room-live'
 import { V25RoomTeamMock } from './mocks/v25-room-team'
+import { V26MuseCardsMock } from './mocks/v26-muse-cards'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -23,5 +24,6 @@ export const MOCKS: Record<string, ComponentType> = {
   'v22-group-drag': V22GroupDragMock,
   'v23-room-cap': V23RoomCapMock,
   'v24-room-live': V24RoomLiveMock,
-  'v25-room-team': V25RoomTeamMock
+  'v25-room-team': V25RoomTeamMock,
+  'v26-muse-cards': V26MuseCardsMock
 }

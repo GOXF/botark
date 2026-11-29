@@ -156,6 +156,17 @@ export type MuseRichWidget =
       items: Array<{ id: string; title: string; subtitle?: string; sendText?: string; url?: string }>
     }
   | {
+      /** GOXF: a Muse card we show as title + text + one button (links, navigation, invites, …). */
+      kind: 'info_card'
+      widgetId: string
+      sourceKind: string
+      title: string
+      subtitle?: string
+      body?: string
+      url?: string
+      buttonLabel?: string
+    }
+  | {
       kind: 'voice_options'
       widgetId: string
       voices: Array<{ id: string; name: string; description?: string; selected?: boolean }>
@@ -288,6 +299,62 @@ function coord(v: unknown): { latitude: number; longitude: number } | null {
   if (typeof latitude !== 'number' || typeof longitude !== 'number') return null
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null
   return { latitude, longitude }
+}
+
+/** GOXF: Muse presentation kinds shown as a generic info card (see protocol catalog 2026-11-29). */
+const INFO_CARD_KINDS = new Set([
+  'external_link', 'avatar_share', 'navigation', 'internal_link_action_card', 'letter', 'phone_call', 'idea_group',
+  'space_proposal', 'space_build_completed', 'complimentary_subscription', 'professional_consent', 'peloton_classes',
+  'hotel_results_v2', 'shared_space', 'pairing_launcher'
+])
+
+/** The presentation renders its own card, so its display_text is only a fallback label. */
+export function presentationOwnsText(payload: Record<string, unknown>): boolean {
+  const kind = museString(payload['kind'])
+  return kind === 'image_options' || INFO_CARD_KINDS.has(kind)
+}
+
+function httpsUrl(...values: unknown[]): string | undefined {
+  for (const v of values) {
+    const s = museString(v)
+    if (/^https:\/\/[^\s]+$/i.test(s)) return s
+  }
+  return undefined
+}
+
+function infoCard(kind: string, widgetId: string, w: Record<string, unknown>, data: Record<string, unknown>): MuseRichWidget | null {
+  const inner = asObj(data['data']) ?? {}
+  const pick = (...keys: string[]): string => {
+    for (const src of [data, asObj(data['proposal']), asObj(data['spaceBuildCompleted']), asObj(data['phoneCall']), asObj(data['header']), inner]) {
+      if (!src) continue
+      for (const k of keys) {
+        const v = museString(src[k])
+        if (v) return v
+      }
+    }
+    return ''
+  }
+  const label = (v: unknown): string => museString(asObj(v)?.['label'] ?? asObj(v)?.['text'] ?? v)
+  const list = (key: string, field: string): string => {
+    const rows = data[key]
+    if (!Array.isArray(rows)) return ''
+    return rows.slice(0, 6).map((r) => museString(asObj(r)?.[field])).filter(Boolean).join(' · ')
+  }
+  const title = pick('title', 'header', 'name') || museString(w['display_text']) || museString(w['fallback_text']) || kind
+  const body = pick('summary', 'body', 'body_preview', 'text', 'description') ||
+    list('classes', 'title') || list('hotels', 'name') || list('ideas', 'title')
+  const url = httpsUrl(data['url'], data['invitation_url'], inner['url'], inner['page_url'])
+  const buttonLabel = label(data['cta']) || pick('button_text', 'button_label') || label(data['button']) || (url ? '打开' : '')
+  return {
+    kind: 'info_card',
+    widgetId,
+    sourceKind: kind,
+    title: title.slice(0, 200),
+    subtitle: pick('subtitle', 'byline', 'sender_name', 'person_name') || undefined,
+    body: body && body !== title ? body.slice(0, 600) : undefined,
+    url,
+    buttonLabel: buttonLabel || undefined
+  }
 }
 
 /** Parse presentation widgets for read-only display. */
@@ -469,6 +536,11 @@ function parsePresentationWidgets(payload: Record<string, unknown>): MuseRichWid
       const slug = museString(data['slug'])
       const path = museString(deck['path'] || data['path']) || undefined
       if (slug) out.push({ kind: 'slides', widgetId, label, slug, path })
+      continue
+    }
+    if (INFO_CARD_KINDS.has(kind)) {
+      const card = infoCard(kind, widgetId, w, data)
+      if (card) out.push(card)
       continue
     }
     if (kind === 'image_options') {
@@ -1138,6 +1210,9 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       'content',
       'items',
       'images',
+      'videos',
+      'audio',
+      'audios',
       'generated_images',
       'attachments',
       'files',
@@ -1649,7 +1724,7 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
       })
     } else {
       // An image picker's display_text is only a fallback label for the card.
-      const text = p['kind'] === 'image_options' ? '' : assistantTextFromPayload(mergedPayload)
+      const text = presentationOwnsText(p) ? '' : assistantTextFromPayload(mergedPayload)
       const w = parseOptionWidgets(mergedPayload)
       const rw = richByMessage.get(rawId)
       const ownMedia = parseMediaParts(mergedPayload)

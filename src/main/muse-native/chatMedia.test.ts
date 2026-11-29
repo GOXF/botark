@@ -6,7 +6,8 @@ import {
   parseHistoryTranscript,
   parseMediaParts,
   parseMuseTimestampMs,
-  parseRichWidgets
+  parseRichWidgets,
+  presentationOwnsText
 } from './chat'
 import { normalizeMuseFsPath, sniffImageMimeFromBytes } from './fs'
 import { cleanSidebarError, isIncompatibleApiError } from '../../renderer/src/lib/sidebarCompat'
@@ -316,5 +317,25 @@ describe('parseMediaParts file presentation', () => {
         mimeType: 'application/pdf'
       })
     ])
+  })
+})
+
+describe('Muse presentation kinds (protocol catalog 2026-11-29)', () => {
+  it('reads video and audio presentations as playable media', () => {
+    expect(parseMediaParts({ kind: 'video', id: 'w1', data: { videos: [{ path: 'sandbox://workspace/v/a.mp4', mime: 'video/mp4', label: 'a.mp4' }] } }))
+      .toEqual([{ kind: 'file', path: 'workspace/v/a.mp4', name: 'a.mp4', mimeType: 'video/mp4' }])
+    expect(parseMediaParts({ kind: 'audio', id: 'w2', data: { audio: { path: 'sandbox://workspace/a.wav', mime: 'audio/wav', label: 'a.wav' } } }))
+      .toEqual([{ kind: 'file', path: 'workspace/a.wav', name: 'a.wav', mimeType: 'audio/wav' }])
+  })
+
+  it('shows link, navigation and invite presentations as info cards and drops their fallback text', () => {
+    const link = { kind: 'external_link', id: 'w3', display_text: 'https://example.com/', data: { url: 'https://example.com/' } }
+    expect(parseRichWidgets(link)).toEqual([{ kind: 'info_card', widgetId: 'w3', sourceKind: 'external_link',
+      title: 'https://example.com/', url: 'https://example.com/', buttonLabel: '打开', subtitle: undefined, body: undefined }])
+    expect(presentationOwnsText(link)).toBe(true)
+    const nav = { kind: 'navigation', id: 'w4', data: { title: 'Retry', subtitle: 'Task · 11:00', summary: 'Try again at 11', cta: { label: 'Open task' } } }
+    expect(parseRichWidgets(nav)).toMatchObject([{ kind: 'info_card', title: 'Retry', subtitle: 'Task · 11:00', body: 'Try again at 11', buttonLabel: 'Open task', url: undefined }])
+    expect(parseRichWidgets({ kind: 'pairing_launcher', id: 'w5', data: { title: 'Pair', invitation_url: 'http://insecure.example' } }))
+      .toMatchObject([{ title: 'Pair', url: undefined }])
   })
 })

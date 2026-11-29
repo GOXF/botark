@@ -17,6 +17,7 @@ import { firstHeading, splitLongReply } from '@/lib/replySplit'
 import { MarkdownText } from './MarkdownText'
 import { getMessageMedia, MediaPreview, UserAttachmentItem, WorkspaceImage } from './MediaPreview'
 import { SessionInteractiveCard } from './SessionInteractiveCard'
+import { MuseInfoCard } from './MuseInfoCard'
 import { HarkConnectButton } from './HarkConnectButton'
 import { useWidgetActions } from './widgetActions'
 import { type NativeDocumentTarget } from './NativeDocumentDialog'
@@ -568,6 +569,7 @@ export function RichWidgets({
             </li>
           )
         }
+        if (w.kind === 'info_card') return <MuseInfoCard key={w.widgetId} widget={w} accountId={accountId} />
         if (w.kind === 'voice_options') {
           return (
             <li key={w.widgetId} className="rounded-xl border border-line bg-surface p-2.5 shadow-soft">
