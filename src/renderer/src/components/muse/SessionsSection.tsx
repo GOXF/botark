@@ -4,6 +4,7 @@ import type { MuseChatSessionView } from "@shared/ipc"
 import { EmptyLine, Section } from "@/components/info/Section"
 import { Button } from "@/components/ui/Button"
 import { TextInput } from "@/components/ui/Field"
+import { InlineEdit } from "@/components/ui/InlineEdit"
 import { RefreshButton } from "@/components/muse/RefreshButton"
 import { getBridge } from "@/lib/bridge"
 import { cn } from "@/lib/cn"
@@ -31,7 +32,6 @@ export function SessionsSection({ accountId }: { accountId: string }) {
   const [confirmId, setConfirmId] = useState<string>()
   const [confirmOp, setConfirmOp] = useState<"archive" | "delete">()
   const [renameId, setRenameId] = useState<string>()
-  const [renameTitle, setRenameTitle] = useState("")
   const [showArchived, setShowArchived] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [searchHits, setSearchHits] = useState<Array<{ id: string; sessionId?: string; text: string }> | null>(null)
@@ -83,10 +83,11 @@ export function SessionsSection({ accountId }: { accountId: string }) {
     setBusyId(sessionId)
     setError(undefined)
     try {
+      // GOXF: show the new title at once, like Hark's project rename.
+      if (mutation.op === "rename") setItems((list) => list.map((s) => (s.id === sessionId ? { ...s, title: mutation.title } : s)))
       await muse.mutateSession(accountId, mutation)
       setConfirmId(undefined)
       setConfirmOp(undefined)
-      if (mutation.op === "rename") setRenameId(undefined)
       await refresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -235,31 +236,26 @@ export function SessionsSection({ accountId }: { accountId: string }) {
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     {renaming ? (
-                      <div className="flex gap-1.5">
-                        <TextInput
-                          value={renameTitle}
-                          onChange={(e) => setRenameTitle(e.target.value)}
-                          aria-label={desktopCopy("会话标题", "Session Title")}
-                          className="h-7 text-[13px]"
-                        />
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={!renameTitle.trim() || busyId === item.id}
-                          onClick={() =>
-                            void mutate(item.id, {
-                              op: "rename",
-                              sessionId: item.id,
-                              title: renameTitle.trim()
-                            })
-                          }
-                        >{desktopCopy("保存", "Save")}</Button>
-                        <Button size="sm" onClick={() => setRenameId(undefined)}>{desktopCopy("取消", "Cancel")}</Button>
-                      </div>
+                      <InlineEdit
+                        value={item.title}
+                        label={desktopCopy("会话标题", "Session Title")}
+                        maxLength={200}
+                        className="text-[13px]"
+                        onCommit={(title) => void mutate(item.id, { op: "rename", sessionId: item.id, title: title.trim() })}
+                        onDone={() => setRenameId(undefined)}
+                      />
                     ) : (
-                      <p className="truncate text-[13px] font-medium text-ink">{item.title}</p>
+                      // GOXF: double-click the title to rename, as in Hark's project list.
+                      <p
+                        title={desktopCopy("双击重命名", "Double-click to rename")}
+                        onDoubleClick={(e) => {
+                          e.preventDefault()
+                          setRenameId(item.id)
+                        }}
+                        className="cursor-text truncate text-[13px] font-medium text-ink"
+                      >{item.title}</p>
                     )}
                     {item.preview && (
                       <p className="mt-0.5 truncate text-[12px] text-ink-secondary">{item.preview}</p>
@@ -301,10 +297,7 @@ export function SessionsSection({ accountId }: { accountId: string }) {
                   <Button
                     size="sm"
                     disabled={busyId === item.id}
-                    onClick={() => {
-                      setRenameId(item.id)
-                      setRenameTitle(item.title)
-                    }}
+                    onClick={() => setRenameId(item.id)}
                   >{desktopCopy("重命名", "Rename")}</Button>
                   <Button
                     size="sm"

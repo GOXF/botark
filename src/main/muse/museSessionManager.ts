@@ -73,7 +73,7 @@ import {
   type MuseSchedule as NativeSchedule,
   type MuseTaskRun as NativeRun
 } from '../muse-native/schedules'
-import { extractStartedSessionId, sessionsFromListResult, sessionIdParams } from '../muse-native/sessions'
+import { sessionsFromListResult, sessionIdParams } from '../muse-native/sessions'
 import { artifactsFromListResult, libraryFromResult } from '../muse-native/files'
 import { fetchMuseIdentitySnapshot } from '../muse-native/identity'
 import type {
@@ -1573,7 +1573,7 @@ export class MuseSessionManager {
   }
 
   async mutateSession(accountId: string, mutation: MuseSessionMutation): Promise<unknown> {
-    const params = sessionIdParams(mutation.sessionId)
+    let params = sessionIdParams(mutation.sessionId)
     let method = ''
     if (mutation.op === 'archive') method = 'session.archive'
     else if (mutation.op === 'unarchive') method = 'session.unarchive'
@@ -1582,8 +1582,8 @@ export class MuseSessionManager {
     else if (mutation.op === 'delete') method = 'session.delete'
     else if (mutation.op === 'rename') {
       method = 'session.rename'
-      params['title'] = mutation.title
-      params['name'] = mutation.title
+      // Exactly what Muse web sends (verified 2026-11-29): { session_id, title }.
+      params = { session_id: mutation.sessionId, title: mutation.title.trim().slice(0, 200) }
     } else {
       throw new TypeError('Unknown session mutation')
     }
@@ -1602,13 +1602,11 @@ export class MuseSessionManager {
   }
 
   async startSession(accountId: string): Promise<{ sessionId: string | null }> {
-    const { signal } = this.generationFor(accountId).controller
-    const raw = await this.rpc(accountId, 'session.start', { method: '/api/session/start', params: {} })
-    signal.throwIfAborted()
-    const sessionId = extractStartedSessionId(raw)
-    // Both room and direct callers allocate here. Selection happens on history load or send ACK.
-    void this.listSessions(accountId).catch(() => undefined)
-    return { sessionId }
+    this.generationFor(accountId).controller.signal.throwIfAborted()
+    // Muse's web app no longer calls session.start (it now rejects empty params with
+    // "invalid session origin or lifecycle"): it mints a UUID and the first chat.stream
+    // with that session_id creates the thread. Do the same.
+    return { sessionId: randomUUID() }
   }
 
   async loadSessionHistory(accountId: string, sessionId: string): Promise<MuseHistoryMessageView[]> {
