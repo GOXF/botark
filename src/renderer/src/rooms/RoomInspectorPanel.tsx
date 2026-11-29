@@ -41,6 +41,8 @@ import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
 import { HandoffPanel } from './HandoffViews'
 import { WorkspaceTools } from './WorkspaceTools'
+import { useMemberStatuses } from './memberStatus'
+import { MemberStatusChip, MemberStatusLine } from './RoomMemberStatus'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -51,6 +53,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const accounts = useBotStore((s) => s.accounts)
   const selectBot = useBotStore((s) => s.selectBot)
   const speaker = useRooms((s) => s.speakers[room.id])
+  const statuses = useMemberStatuses(room.id, room.members, speaker)
+  const busyCount = Object.values(statuses).filter((st) => st.column === 'run').length
   const audience = useRooms((s) => s.externalAudiences[room.id])
   const slackDestination = roomSlackDestination(room)
   const allRooms = useRooms((s) => s.rooms)
@@ -184,7 +188,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                 </div>
               </Section>
 
-              <Section title={desktopCopy("成员", "Members")} count={room.members.length} flush
+              <Section title={busyCount ? desktopCopy("成员 · {0} 位在忙", "Members · {0} busy", [String(busyCount)]) : desktopCopy("成员", "Members")} count={room.members.length} flush
                 action={<IconButton size="sm" label={isGlobalAdmin(room) ? '管理员调度自动同步 Bot 列表' : '添加成员'}
                   disabled={isGlobalAdmin(room)} onClick={() => setAdding(true)}><Plus aria-hidden /></IconButton>}>
                 <AddRoomMembersDialog roomId={room.id} open={adding} onOpenChange={setAdding} />
@@ -212,7 +216,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                         : adapterStatus && adapterStatus !== 'offline'
                           ? adapterStatus
                           : (acc?.status ?? 'offline')
-                    const isSpeaking = speaker === m.name
+                    const isSpeaking = speaker === m.name || statuses[m.botId]?.column === 'run'
                     const platform = getPlatform(m.platform)
                     const isMoving = movingBotId === m.botId
                     const cannotRemove = isGlobalAdmin(room) || room.members.length <= 1
@@ -254,11 +258,12 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                             ringClassName="ring-main"
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-medium text-ink">{m.name}</p>
-                            <p className="truncate text-[11px] text-ink-muted">
-                              {platform.name}
-                              {acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}
-                            </p>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <p className="min-w-0 truncate text-[13px] font-medium text-ink">{m.name}</p>
+                              {statuses[m.botId] && <MemberStatusChip column={statuses[m.botId]!.column} />}
+                            </div>
+                            <MemberStatusLine status={statuses[m.botId]}
+                              fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
                           </div>
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                             {bot && (

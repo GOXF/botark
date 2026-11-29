@@ -24,6 +24,7 @@ import {
 } from './model'
 import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
+import { clearRoomLive, trackRoomTurn } from './roomLive'
 
 export interface RoomTurnProgress {
   turn: number
@@ -764,11 +765,13 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
         addTools(event.tools)
     })
     : undefined
+  let sessionId = member.sessionId
+  const stopLive = trackRoomTurn(room.id, adapter, member.accountId, conversationId, () => sessionId)
   const unsubscribe = () => {
     stopMessages()
     stopDeltas?.()
+    stopLive()
   }
-  let sessionId = member.sessionId
   const hermesSessionKey = member.platform === 'hermes'
     ? member.hermesSessionKey || `${room.id}-${member.botId}` : undefined
   const cancel = () => {
@@ -884,6 +887,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     throw new RoomTurnError(error instanceof Error ? error.message : String(error), delivered)
   } finally {
     unsubscribe()
+    clearRoomLive(room.id)
     useRooms.setState((s) => ({ liveTools: { ...s.liveTools, [room.id]: undefined } }))
     activeAccounts.delete(lockKey)
     signal.removeEventListener('abort', cancel)
