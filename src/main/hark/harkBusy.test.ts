@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { harkTurnBusy } from './harkBusy'
+import { HARK_TAIL_CAP_MS, HARK_TAIL_IDLE_MS, harkHasWork, harkTurnBusy } from './harkBusy'
 import type { HarkChatMessage } from './harkClient'
 
 const state = (messages: HarkChatMessage[], narration: string | null = null, activeActivity: string | null = null) => ({
@@ -30,4 +30,28 @@ it('stays busy while a newer assistant message streams, unless its job ended', (
   expect(harkTurnBusy(state([reply, next]), new Set())).toBe(true)
   expect(harkTurnBusy(state([reply, { ...next, jobStatus: 'completed' }]), new Set())).toBe(false)
   expect(harkTurnBusy(state([{ id: 'u', role: 'user', content: 'hi', isStreaming: true }]), new Set())).toBe(false)
+})
+
+it('stays busy while Hark narration says working, even with no status text', () => {
+  expect(harkTurnBusy({ ...state([reply]), narrationWorking: true }, new Set())).toBe(true)
+  expect(harkTurnBusy({ ...state([reply]), narrationWorking: false }, new Set())).toBe(false)
+})
+
+it('stays busy while Hark reports background activeWork', () => {
+  const work = [{ dispatchId: 'd1', messageId: 'r1', state: 'working' }]
+  expect(harkTurnBusy({ ...state([reply]), activeWork: work }, new Set())).toBe(true)
+  for (const idle of [null, [], {}, [{ dispatchId: 'd1', status: 'completed' }]]) {
+    expect(harkTurnBusy({ ...state([reply]), activeWork: idle }, new Set())).toBe(false)
+  }
+})
+
+it('harkHasWork ignores empty and finished entries', () => {
+  expect(harkHasWork(undefined)).toBe(false)
+  expect(harkHasWork({ working: false, dispatchId: 'd' })).toBe(false)
+  expect(harkHasWork({ dispatchId: 'd', state: 'working' })).toBe(true)
+})
+
+it('tail waits out long quiet steps but stays capped', () => {
+  expect(HARK_TAIL_IDLE_MS).toBeGreaterThanOrEqual(45_000)
+  expect(HARK_TAIL_CAP_MS).toBe(30 * 60_000)
 })

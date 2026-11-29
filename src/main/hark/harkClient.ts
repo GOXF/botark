@@ -16,7 +16,8 @@ import { createMutex } from '@shared/proxyPool'
 import { applyProxyToPartition } from '../muse/accountProxy'
 import { guessMediaMimeFromName, inferMediaMime } from '../mediaMime'
 import { partitionForAccount } from '../webContentsViewManager'
-import { HARK_TAIL_CAP_MS, HARK_TAIL_IDLE_MS, harkTurnBusy } from './harkBusy'
+import { HARK_TAIL_CAP_MS, HARK_TAIL_IDLE_MS, harkHasWork, harkTurnBusy } from './harkBusy'
+export { harkHasWork } from './harkBusy'
 import { HarkWatchRegistry } from './watchRegistry'
 
 export const HARK_ORIGIN = 'https://app.hark.com'
@@ -1831,19 +1832,6 @@ export function harkWorkLine(v: unknown): string {
   const site = list.map((w) => w?.['site']).find((x) => typeof x === 'string' && x)
   if (list.length > 1) return `后台 ${list.length} 个任务进行中${site ? `（含 ${site}）` : ''}`
   return site ? `正在打开 ${site}` : '后台任务进行中…'
-}
-
-/** GOXF: Hark's activeWork counts only when it holds something (null / {} / [] = idle). */
-export function harkHasWork(v: unknown): boolean {
-  if (v == null || v === false || v === '') return false
-  if (Array.isArray(v)) return v.some(harkHasWork)
-  if (typeof v === 'object') {
-    const o = v as Record<string, unknown>
-    if (typeof o['status'] === 'string' && /complete|done|finish|fail|cancel|idle/i.test(o['status'])) return false
-    if (o['working'] === false || o['active'] === false) return false
-    return Object.values(o).some(harkHasWork)
-  }
-  return true
 }
 
 export function harkActivityLabel(v: unknown): string | null {

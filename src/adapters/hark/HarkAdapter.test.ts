@@ -107,7 +107,34 @@ it('waits for the tail when the first finished message only ran tools', async ()
   await vi.advanceTimersByTimeAsync(60_000)
   expect(settled).toBe(false)
   fixture.event(completed)
-  await vi.advanceTimersByTimeAsync(1_500)
+  await vi.advanceTimersByTimeAsync(5_000)
+  await sent
+  expect(fixture.onMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hello there' }))
+  vi.useRealTimers()
+})
+
+it('keeps waiting when Hark goes busy again after a brief idle in the tail', async () => {
+  vi.useFakeTimers()
+  const fixture = setupHarkAdapter(async (req) => {
+    if (req.op === 'conversationSnapshot') return { ok: true, data: { conversationId: 'project', messages: [] } }
+    if (req.op === 'sendMessage') return { ok: true, data: { responseMessageId: 'tools', idempotencyKey: 'sent-id' } }
+    return { ok: true, data: { outcome: 'completed', tailing: true, reply: { id: 'hark_tools', role: 'assistant', content: '' } } }
+  })
+  const activity = (busy: boolean): HarkMainEvent => ({
+    type: 'activity', accountId: 'account', sessionId: 'project', activityCode: busy ? 'thinking' : 'idle', busy
+  })
+  let settled = false
+  const sent = fixture.adapter.sendMessage(turn).then(() => { settled = true })
+  await vi.advanceTimersByTimeAsync(0)
+  fixture.event(activity(false))
+  await vi.advanceTimersByTimeAsync(1_000)
+  fixture.event(activity(true))
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(settled).toBe(false)
+  fixture.event(completed)
+  await vi.advanceTimersByTimeAsync(4_000)
+  expect(settled).toBe(false)
+  await vi.advanceTimersByTimeAsync(1_000)
   await sent
   expect(fixture.onMessage).toHaveBeenCalledWith(expect.objectContaining({ text: 'Hello there' }))
   vi.useRealTimers()

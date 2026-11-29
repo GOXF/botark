@@ -189,3 +189,17 @@ it('stays busy while Hark reports activeWork after the reply, and goes idle when
   state.applyFrame(JSON.stringify({ type: 'patches', data: [{ op: 'active_work_set', value: null }] }))
   expect(state.liveStatus().busy).toBe(false)
 })
+
+it('harkTurnBusy follows narration working/answered and activeWork on the real sync state', async () => {
+  const { harkTurnBusy } = await import('./harkBusy')
+  const state = new HarkConversationSyncState()
+  const reply = { id: 'a1', role: 'assistant', content: '', isStreaming: false }
+  state.applyFrame(JSON.stringify({ type: 'snapshot', data: { messages: [reply], narration: JSON.stringify({ working: true }) } }))
+  expect(harkTurnBusy(state, new Set())).toBe(true)
+  state.applyFrame(JSON.stringify({ type: 'patches', data: [{ op: 'narration_update', value: { answered: true } }] }))
+  expect(harkTurnBusy(state, new Set())).toBe(false)
+  state.applyFrame(JSON.stringify({ type: 'snapshot', data: { messages: [reply], activeWork: [{ dispatchId: 'd1', messageId: 'a1', state: 'working' }] } }))
+  expect(harkTurnBusy(state, new Set())).toBe(true)
+  state.applyFrame(JSON.stringify({ type: 'snapshot', data: { messages: [reply], activeWork: [] } }))
+  expect(harkTurnBusy(state, new Set())).toBe(false)
+})
