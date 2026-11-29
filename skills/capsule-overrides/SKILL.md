@@ -1,3 +1,7 @@
+---
+name: capsule-overrides
+description: 合并上游后，按清单把被改回的按钮/切换条重新改成全圆胶囊（rounded-full）时用
+---
 # 全圆胶囊改动记录（自用版覆盖上游样式）
 
 2026-11-25 用户要求：所有按钮和切换条统一为全圆胶囊（`rounded-full`），包括上游原有的。

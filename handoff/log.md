@@ -1,3 +1,7 @@
+# 历史流水（只增，2026-11-29 起由 handoff.md 改名而来）
+
+> 当前状态看 handoff/state.md，决定看 handoff/decisions.md；本文件只在查老事时翻。
+
 # BotArk 交接单（2026-11-22 用户提供）
 
 Fork: GOXF/botark；上游: qybaihe/botark（main = 0644b8c）
@@ -464,3 +468,7 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 已合并 #30（e72e15b，squash）：Muse 新建会话不再调 session.start（空参数报 invalid session origin or lifecycle），startSession 本地 randomUUID，首条 chat.stream 创建（用户网页抓包确认）；session.rename 只发 {session_id,title}（≤200 字）；右侧「会话」双击标题/按钮原地重命名（InlineEdit，乐观更新），同 Hark 项目。
 - 测试版 v0.17.1-goxf.dev.e72e15b。未真机。
 - 未确认：草稿会话发首条前不在列表；hook（DOM 回退）模式不能发到指定 session。
+
+
+### 2026-11-29 17:05 北京
+- 采用通用对接规范：handoff.md 改名为 log.md；新增 AGENTS.md、handoff/state.md、handoff/decisions.md、skills/（capsule-overrides、ui-mock、sync-upstream、release）。
