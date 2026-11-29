@@ -459,3 +459,8 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 已合并 #29（3dbbdf9，squash）：代理池订阅 http:// 地址弹确认后可导入（`HTTP_APPROVAL_NEEDED`，刷新时 http 源自动放行；https 仍拒绝被重定向到 http）；下载超时 20→60 秒，失败重试一次，报错提示可粘贴节点链接。
 - 测试版 v0.17.1-goxf.dev.3dbbdf9。未真机。
 - 另：Muse 新建会话报 `invalid session origin or lifecycle`（startSession 发空 params，上游 v0.17.1 也一样）；Hark 不能访问 muse.ai，等用户抓 session/start 请求体再改 `museSessionManager.ts`。
+
+### 2026-11-29 16:50 北京
+- 已合并 #30（e72e15b，squash）：Muse 新建会话不再调 session.start（空参数报 invalid session origin or lifecycle），startSession 本地 randomUUID，首条 chat.stream 创建（用户网页抓包确认）；session.rename 只发 {session_id,title}（≤200 字）；右侧「会话」双击标题/按钮原地重命名（InlineEdit，乐观更新），同 Hark 项目。
+- 测试版 v0.17.1-goxf.dev.e72e15b。未真机。
+- 未确认：草稿会话发首条前不在列表；hook（DOM 回退）模式不能发到指定 session。
