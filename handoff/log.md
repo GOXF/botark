@@ -472,3 +472,6 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 
 ### 2026-11-29 17:05 北京
 - 采用通用对接规范：handoff.md 改名为 log.md；新增 AGENTS.md、handoff/state.md、handoff/decisions.md、skills/（capsule-overrides、ui-mock、sync-upstream、release）。
+
+### 2026-11-29 17:12 北京
+- 已合并 #31（fb3dfba，squash，[skip ci] 不出包）：采用通用对接规范（AGENTS.md、handoff/state|decisions|log、skills/）。同时合并 GOXF/douyin-console#353、GOXF/feige-qwen-bot#29（同一规范）。服务器 /root/ops 已建体系入口。
