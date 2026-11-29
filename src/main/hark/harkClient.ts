@@ -1867,7 +1867,10 @@ export function harkActivityLabel(v: unknown): string | null {
   if (!v || typeof v !== 'object') return null
   const o = v as Record<string, unknown>
   // Hark's narration is { line, lineKey, live, visible, working, answered, since, messageId }.
-  if (o['answered'] === true || o['working'] === false) return null
+  // answered + visible + line = the reply went out but Hark still works in the
+  // background (「正在后台运行测试与构建。」); the web app keeps showing that line.
+  if (o['working'] === false) return null
+  if (o['answered'] === true && o['visible'] !== true) return null
   const s = o['line'] ?? o['label'] ?? o['text'] ?? o['value'] ?? o['type']
   return typeof s === 'string' && s ? s : null
 }
