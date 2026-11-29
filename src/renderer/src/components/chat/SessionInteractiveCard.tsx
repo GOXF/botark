@@ -15,6 +15,7 @@ import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import type { ChatRichWidget } from '@/types'
+import { useWidgetActions } from './widgetActions'
 
 type SessionCardWidget = Extract<ChatRichWidget, { kind: 'session_card' }> & { previewSrc?: string }
 
@@ -31,6 +32,7 @@ export const SessionInteractiveCard = memo(function SessionInteractiveCard({
 }) {
   useDesktopLocale()
   const openWebSessionAt = useBotStore((s) => s.openWebSessionAt)
+  const noWebSessionHint = useWidgetActions()?.noWebSessionHint
   const isVault = widget.cardType === 'vault'
   const sessionId = useBotStore((s) => s.bots.find((item) => item.id === botId)?.activeSessionId)
   const activeAccount = useBotStore((s) => s.bots.find((item) => item.id === botId)?.activeAccountId === accountId)
@@ -162,7 +164,9 @@ export const SessionInteractiveCard = memo(function SessionInteractiveCard({
         <button
           type="button"
           onClick={openInApp}
-          className="press flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-main px-3 text-[12.5px] font-medium text-ink ring-1 ring-line-strong hover:bg-hover"
+          disabled={Boolean(noWebSessionHint)}
+          title={noWebSessionHint}
+          className="press flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-main px-3 text-[12.5px] font-medium text-ink ring-1 ring-line-strong hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           {webView ? '在 Muse 网页查看画面' : widget.actionLabel || (isVault ? desktopCopy("在应用内填写安全卡片", "Complete the secure form in BotArk") : desktopCopy("在隔离视图中操作", "Open in an isolated view"))}
         </button>

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button'
 import { ConnectorIcon } from '@/components/ui/ConnectorIcon'
 import { connectHarkProvider, isHarkProviderConnected } from '@/lib/harkConnect'
 import { useBotStore } from '@/store/botStore'
+import { useWidgetActions } from './widgetActions'
 
 const DONE_KEY = 'botark:hark-connected-cards'
 const readDone = (): string[] => {
@@ -41,6 +42,7 @@ export function HarkConnectButton({
   cardKey: string
 }) {
   const sendMessage = useBotStore((s) => s.sendMessage)
+  const actions = useWidgetActions()
   const [state, setState] = useState<'idle' | 'busy' | 'browser' | 'done' | 'retry'>(() => (readDone().includes(cardKey) ? 'done' : 'idle'))
   const name = label.replace(/^(连接|重新连接|Connect)\s*/i, '') || provider
 
@@ -73,7 +75,9 @@ export function HarkConnectButton({
     if (res === 'connected') {
       setState('done')
       markDone(cardKey)
-      void sendMessage(botId, `${name} 已连接好了，继续吧。`)
+      const done = `${name} 已连接好了，继续吧。`
+      if (actions) actions.send(done)
+      else void sendMessage(botId, done)
     } else {
       setState('retry')
     }

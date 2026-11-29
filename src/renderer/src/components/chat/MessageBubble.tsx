@@ -17,6 +17,7 @@ import { MarkdownText } from './MarkdownText'
 import { getMessageMedia, MediaPreview, UserAttachmentItem, WorkspaceImage } from './MediaPreview'
 import { SessionInteractiveCard } from './SessionInteractiveCard'
 import { HarkConnectButton } from './HarkConnectButton'
+import { useWidgetActions } from './widgetActions'
 import { type NativeDocumentTarget } from './NativeDocumentDialog'
 import { triggerShareConversation } from './ShareConversationDialog'
 import { t } from '@/lib/i18n'
@@ -168,7 +169,7 @@ export function ToolChips({ tools }: { tools: ChatToolCall[] }) {
 
 
 
-function RichWidgets({
+export function RichWidgets({
   widgets,
   botId,
   accountId,
@@ -183,6 +184,11 @@ function RichWidgets({
 }) {
   useDesktopLocale()
   const sendMessage = useBotStore((s) => s.sendMessage)
+  const actions = useWidgetActions()
+  const send = (text: string) => {
+    if (actions) actions.send(text)
+    else void sendMessage(botId, text)
+  }
   if (!widgets.length) return null
   return (
     <ul className="mb-1.5 flex max-w-[85%] flex-col gap-2" aria-label={t('Widgets')}>
@@ -499,7 +505,7 @@ function RichWidgets({
                         key={`${b.label}-${i}`}
                         type="button"
                         onClick={() => {
-                          void sendMessage(botId, b.actionText || b.label)
+                          send(b.actionText || b.label)
                         }}
                         className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 py-1 text-[12px] font-medium text-ink hover:bg-hover"
                       >
@@ -536,7 +542,7 @@ function RichWidgets({
                     ) : it.sendText ? (
                       <button
                         type="button"
-                        onClick={() => void sendMessage(botId, it.sendText!)}
+                        onClick={() => send(it.sendText!)}
                         className="shrink-0 rounded-full border border-line-strong px-2.5 py-0.5 text-[11px] font-medium text-ink hover:bg-hover"
                       >
                         {t('Send')}
@@ -557,7 +563,7 @@ function RichWidgets({
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => void sendMessage(botId, v.name)}
+                    onClick={() => send(v.name)}
                     className={cn(
                       'rounded-full border px-3 py-1 text-[12px] transition-colors',
                       v.selected
@@ -670,7 +676,7 @@ function RichWidgets({
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => void sendMessage(botId, c.prompt || c.title)}
+                    onClick={() => send(c.prompt || c.title)}
                     className="flex flex-col items-start rounded-lg border border-line bg-hover/30 p-2 text-left transition-colors hover:bg-hover"
                   >
                     <span className="text-[12.5px] font-medium text-ink">{c.title}</span>
@@ -720,6 +726,7 @@ function GrokFormCard({
 }) {
   useDesktopLocale()
   const botMeta = useBotStore((s) => s.bots.find((b) => b.id === botId))
+  const actions = useWidgetActions()
   const [values, setValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {}
     for (const f of widget.fields) {
@@ -740,8 +747,9 @@ function GrokFormCard({
       setErrMsg(desktopCopy("Grok IPC 不可用", "Grok connection is unavailable"))
       return
     }
-    const agentId = botMeta?.selectedAgentId ?? ''
-    const sessionId = botMeta?.activeSessionId ?? ''
+    const session = actions?.grokSession
+    const agentId = (session ? session.agentId : botMeta?.selectedAgentId) ?? ''
+    const sessionId = (session ? session.sessionId : botMeta?.activeSessionId) ?? ''
 
     for (const f of widget.fields) {
       if (f.required && !values[f.id]?.trim()) {
@@ -790,6 +798,7 @@ function GrokFormCard({
         return
       }
       setSubmitted(true)
+      actions?.onFormSubmitted?.(widget.widgetId)
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : desktopCopy("提交出错", "Couldn’t submit the form"))
     } finally {
@@ -879,9 +888,10 @@ function GrokFormCard({
   )
 }
 
-function OptionChips({ message, widget }: { message: ChatMessage; widget: ChatOptionWidget }) {
+export function OptionChips({ message, widget }: { message: Pick<ChatMessage, 'botId' | 'id'>; widget: ChatOptionWidget }) {
   useDesktopLocale()
   const selectChatOption = useBotStore((s) => s.selectChatOption)
+  const actions = useWidgetActions()
   const [customOpen, setCustomOpen] = useState(false)
   const [customText, setCustomText] = useState('')
   const selected = widget.selectedText
@@ -890,6 +900,7 @@ function OptionChips({ message, widget }: { message: ChatMessage; widget: ChatOp
 
   const pick = (text: string, index: number) => {
     if (disabled) return
+    if (actions) return actions.pickOption(widget.widgetId, text, index)
     void selectChatOption(message.botId, message.id, widget.widgetId, text, index)
   }
 
