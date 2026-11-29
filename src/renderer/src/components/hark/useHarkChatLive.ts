@@ -3,9 +3,9 @@ import type { HarkRpcRequest } from '@shared/ipc'
 import { getBridge } from '@/lib/bridge'
 import { useBotStore } from '@/store/botStore'
 import { noteHarkRun, useHarkWork } from '@/services/harkWork'
+import { HARK_BACKGROUND_LINE, harkLiveReading } from './harkLiveReading'
 
-/** Shown under the chat when Hark's status list says this project works but its stream has no line. */
-export const HARK_BACKGROUND_LINE = '后台工作中…'
+export { HARK_BACKGROUND_LINE }
 
 async function rpc(request: HarkRpcRequest) {
   const result = await getBridge()?.hark.rpc(request)
@@ -58,19 +58,19 @@ export function useHarkChatLive(opts: {
       const store = useBotStore.getState()
       store.applyHarkHistory(botId, accountId, conversationId, e.messages)
       // A pending ask (code / sign-in / approval) wins over the live line: 「需要你：…」.
-      const ask = e.asks?.[0]
-      if (ask) {
+      const reading = harkLiveReading(e)
+      if (reading.kind === 'waiting') {
         streamBusy = true
-        show('waiting', `需要你：${ask.prompt}`.slice(0, 120))
-      } else if (e.live?.busy) {
+        show('waiting', reading.text)
+      } else if (reading.kind === 'thinking') {
         noteHarkRun(accountId, conversationId)
         streamBusy = true
         // Two feeds write this line (the send tail and this stream); an empty
         // reading must not wipe the live sentence the other one just set.
         const prev = store.activity[accountId]
         const keep = prev && prev.code === 'thinking' && prev.text !== HARK_BACKGROUND_LINE ? prev.text : null
-        show('thinking', e.live.text || keep)
-      } else if (e.live) {
+        show('thinking', reading.text || keep)
+      } else if (reading.kind === 'settle') {
         streamBusy = false
         settle()
       }

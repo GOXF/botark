@@ -1,3 +1,4 @@
+import { MarkdownText } from '@/components/chat/MarkdownText'
 import { ToolChips } from '@/components/chat/MessageBubble'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { desktopCopy } from '@/lib/desktopCopy'
@@ -33,8 +34,8 @@ export function RoomLiveBubble(props: {
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <span className="text-[12px] font-medium text-ink">{speaker}</span>
         {live?.text && (
-          <div className="w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl bg-bubble px-4 py-2.5 text-[13px] leading-5 text-ink">
-            {live.text}
+          <div className="w-fit max-w-full break-words rounded-2xl bg-bubble px-4 py-2.5 text-[13px] leading-5 text-ink">
+            <MarkdownText text={live.text} />
           </div>
         )}
         {tools && tools.length > 0 && <ToolChips tools={tools} />}

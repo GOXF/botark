@@ -17,12 +17,15 @@ export function MemberStatusChip({ column }: { column: BoardColumn }) {
   return <span className={cn('shrink-0 rounded-full px-1.5 py-px text-[10.5px] font-medium', CHIP[column])}>{label}</span>
 }
 
-/** Second line of a member row: what it is doing, or `fallback` (platform · account) when idle. */
+/** Second line of a member row: the state chip, then what it is doing, or `fallback` (platform · account) when idle. */
 export function MemberStatusLine({ status, fallback }: { status?: MemberStatus; fallback: string }) {
   const line = status?.line
   return (
-    <p className={cn('truncate text-[11px]', status?.column === 'run' && line ? 'shimmer-text' : 'text-ink-muted')} title={line ? fallback : undefined}>
-      {line ?? fallback}
-    </p>
+    <div className="flex min-w-0 items-center gap-1.5">
+      {status && <MemberStatusChip column={status.column} />}
+      <p className={cn('min-w-0 truncate text-[11px]', status?.column === 'run' && line ? 'shimmer-text' : 'text-ink-muted')} title={line ? `${line}\n${fallback}` : undefined}>
+        {line ?? fallback}
+      </p>
+    </div>
   )
 }
