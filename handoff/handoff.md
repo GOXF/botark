@@ -444,3 +444,7 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 门槛：typecheck、vitest 1117 通过、build 通过。测试版 v0.17.1-goxf.dev.d0ebffb。未真机。
 - 未确认：输入框上方 dock + 掉线提示叠起来的高度；翻页后最上方多一条日期线；人发图片点开放大（RoomPictures 已被 RoomAttachments 取代）未验；同一成员「重试」出现两处；管理员群里点选项会先交给管理员；Grok 表单提交后不自动跟一轮。
 - 待拆：roomStore.ts 1233 行、RoomInspectorPanel.tsx 472 行。
+
+### 2026-11-29 13:25 北京
+- 已合并 #23（2496c0c，squash）：群聊 Hark 成员回 403 forbidden 时自动清掉旧项目、新开项目重发一次（`isHarkForbidden`，不占轮数）；main/hark/harkIpc 把 Hark 接口错误写进 perf.log（`hark-api <op> <状态码> <返回前 300 字>`，验证码/密钥/工具回复不记）。
+- 测试版 v0.17.1-goxf.dev.2496c0c。未真机。forbidden 真实原因待下次出现时看 perf.log。
