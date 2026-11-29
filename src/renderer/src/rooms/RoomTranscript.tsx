@@ -1,15 +1,12 @@
-import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { Fragment, memo, useState } from 'react'
 import {
   ArrowRight,
   Check,
   Copy,
   Maximize2,
-  AlertCircle,
   Quote,
-  RotateCw,
-  Undo2,
-  CheckCheck
+  Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
 import { ToolChips } from '@/components/chat/MessageBubble'
@@ -24,7 +21,6 @@ import {
 } from '@/components/ui/ArkGlyphs'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
-import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import {
   isHumanRoomMessage,
@@ -33,21 +29,20 @@ import {
   type RoomMember,
   type RoomMessage
 } from './model'
-import {
-  NO_REPLY_ERROR,
-  recallRoomMessage,
-  resendRoomMessage,
-  submitBrief,
-  useRooms
-} from './roomStore'
+import { submitBrief, useRooms } from './roomStore'
 import { HandoffMessage, HandoffPicker } from './HandoffViews'
-import { HighlightMentions, ReferenceList, RoomPictures, ToolExecutionCard } from './RoomMessageParts'
+import { RoomDeliveryState, RoomNoticeRow } from './RoomMessageStatus'
+import { RoomAttachments, RoomReactButtons } from './RoomMessageExtras'
+import { RoomMessageShell } from './RoomMessageMenu'
+import { isShareable } from './roomShare'
+import { openRoomShare, quoteRoomMessage, recallToComposer } from './roomComposerEvents'
+import { HighlightMentions, ReferenceList, ToolExecutionCard } from './RoomMessageParts'
 import { articleTarget, RoomReplyBody } from './RoomReplyBody'
 import { useOpenRoomDocument } from './RoomReadingPane'
 import { RoomDayDivider } from './RoomScrollControls'
 import { dayBreaks } from './roomReading'
 
-export { onlyPictures, ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
+export { ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
 
 
 /** Re-run the requirement this final answered (keeps a handed-over quote intact). */
@@ -81,15 +76,6 @@ function FinalActions({ roomId, message, copied, onCopy }: {
   )
 }
 
-/** GOXF 引用: the message goes into the composer as quoted material. */
-function quoteRoomMessage(roomId: string, message: RoomMessage) {
-  const text = stripFinalPrefix(message.text).trim() || (message.media ?? []).map((part) => part.name ?? part.path).join('\n')
-  const excerpt = text.replace(/\s+/g, ' ').slice(0, 40)
-  window.dispatchEvent(new CustomEvent('botark:room-append-draft', {
-    detail: { roomId, reference: { label: `引用 ${message.author}：${excerpt}${text.length > 40 ? '…' : ''}`, text } }
-  }))
-}
-
 const metaButton = 'press inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11.5px] text-ink-muted hover:bg-hover hover:text-ink'
 
 const RoomMessageRow = memo(function RoomMessageRow({
@@ -118,7 +104,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
   const openDoc = useOpenRoomDocument(roomId, member, bot)
 
   if (message.notice) {
-    return <p className="mx-auto text-xs text-ink-muted">{desktopNotice(message.text)}</p>
+    return <RoomNoticeRow roomId={roomId} message={message} />
   }
   if (!message.authorBotId && message.author === 'Tool') {
     return <ToolExecutionCard message={message} />
@@ -139,7 +125,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
           <HighlightMentions text={message.text} members={members} invert />
         </div>
         {message.attachments && message.attachments.length > 0 && (
-          <RoomPictures files={message.attachments} />
+          <RoomAttachments files={message.attachments} />
         )}
         {message.references && message.references.length > 0 && (
           <div className="max-w-[76%]">
@@ -152,46 +138,11 @@ const RoomMessageRow = memo(function RoomMessageRow({
             <Quote className="size-3" aria-hidden /> 引用
           </button>
           {recallable && !fromSlack && (
-            <button
-              type="button"
-              title="停掉这一轮，原文回到输入框"
-              onClick={() => {
-                const taken = recallRoomMessage(roomId, message.id)
-                if (taken) window.dispatchEvent(new CustomEvent('botark:room-restore-draft', { detail: { roomId, message: taken } }))
-              }}
-              className={metaButton}
-            >
+            <button type="button" title="停掉这一轮，原文回到输入框" onClick={() => recallToComposer(roomId, message.id)} className={metaButton}>
               <Undo2 className="size-3" aria-hidden /> 撤回
             </button>
           )}
-          {message.failures?.map((raw) => {
-            const f = { ...raw, delivered: raw.delivered ?? (raw.error === NO_REPLY_ERROR || /送达|已收到/.test(raw.error)) }
-            // GOXF: say plainly whether it got there; a delivered message never reads as undelivered.
-            const state = f.delivered ? (f.error === NO_REPLY_ERROR ? NO_REPLY_ERROR : `已送达，但没有回复（${f.error}）`) : `未送达：${f.error}`
-            return (
-              <span
-                key={f.botId}
-                title={f.error}
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-1 text-[11.5px]',
-                  f.delivered ? 'text-ink-muted' : 'text-status-attention-ink'
-                )}
-              >
-                {f.delivered ? <CheckCheck className="size-3" aria-hidden /> : <AlertCircle className="size-3" aria-hidden />}
-                {message.failures!.length > 1 ? `@${f.name}：${state}` : state}
-              </span>
-            )
-          })}
-          {Boolean(message.failures?.length) && (
-            <button
-              type="button"
-              title="把这条消息再发一次"
-              onClick={() => resendRoomMessage(roomId, message.id)}
-              className="inline-flex items-center gap-1 rounded-full px-1 text-[11.5px] font-medium text-status-attention-ink underline-offset-2 hover:underline"
-            >
-              <RotateCw className="size-3" aria-hidden /> 再发一次
-            </button>
-          )}
+          <RoomDeliveryState roomId={roomId} message={message} members={members} />
         </div>
       </div>
     )
@@ -313,6 +264,12 @@ const RoomMessageRow = memo(function RoomMessageRow({
             className="press inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11.5px] text-ink-muted hover:bg-hover hover:text-ink"
           >
             <ArkMentionLoopSvg className="size-3" />{desktopCopy("追问", "Follow up")}</button>
+          {isShareable(message) && (
+            <button type="button" onClick={() => openRoomShare(roomId, message.id)} className={metaButton}>
+              <ArkExportDocSvg className="size-3" aria-hidden />{desktopCopy("分享", "Share")}
+            </button>
+          )}
+          <RoomReactButtons roomId={roomId} message={message} />
         </div>
       </div>
     </article>
@@ -335,8 +292,7 @@ export const RoomTranscript = memo(function RoomTranscript({
     <Fragment key={message.id}>
     {message.createdAt && breaks.has(message.id) && <RoomDayDivider at={message.createdAt} />}
     {/* data-room-message: a handed-over requirement scrolls to its message. data-room-message-id: upstream #84 search focus. */}
-    <div data-room-message={message.id} data-room-message-id={message.id} tabIndex={-1}
-      className="flex flex-col rounded-lg focus-visible:outline-2 focus-visible:outline-accent-600">
+    <RoomMessageShell roomId={roomId} message={message} recallable={message.id === lastHumanId}>
       <RoomMessageRow
         roomId={roomId}
         members={members}
@@ -346,7 +302,7 @@ export const RoomTranscript = memo(function RoomTranscript({
         onMentionReply={onMentionReply}
         onExport={onExport}
       />
-    </div>
+    </RoomMessageShell>
     </Fragment>
   ))
 })

@@ -1,7 +1,6 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
-import { ImageLightbox } from '@/components/chat/ImageLightbox'
 import { ArkMcpNodeSvg } from '@/components/ui/ArkGlyphs'
 import { cn } from '@/lib/cn'
 import { splitMentionSegments, type RoomMember, type RoomMessage, type RoomReference } from './model'
@@ -73,37 +72,12 @@ export function ToolExecutionCard({ message }: { message: RoomMessage }) {
 
 export type ImagePreview = { src: string; name: string }
 
-export const onlyPictures = (files: FileList) => Array.from(files).filter((file) => file.type.startsWith('image/'))
 
 export function saveImage(preview: ImagePreview) {
   const a = document.createElement('a')
   a.href = preview.src
   a.download = preview.name
   a.click()
-}
-
-/** Pictures on a human room message; after a restart only their names remain. */
-export function RoomPictures({ files }: { files: NonNullable<RoomMessage['attachments']> }) {
-  const [preview, setPreview] = useState<ImagePreview | null>(null)
-  return (
-    <div className="flex max-w-[76%] flex-wrap justify-end gap-1.5">
-      {preview && (
-        <ImageLightbox src={preview.src} alt={preview.name} filename={preview.name}
-          onSave={() => saveImage(preview)} onClose={() => setPreview(null)} />
-      )}
-      {files.map((file) => {
-        const src = file.dataBase64 ? `data:${file.mimeType};base64,${file.dataBase64}` : undefined
-        return src ? (
-          <button key={file.id} type="button" title={file.name} onClick={() => setPreview({ src, name: file.name })}
-            className="cursor-zoom-in rounded-xl">
-            <img src={src} alt={file.name} className="max-h-48 max-w-60 rounded-xl object-cover ring-1 ring-line/60" />
-          </button>
-        ) : (
-          <span key={file.id} className="rounded-full bg-hover px-2.5 py-1 text-[12px] text-ink-muted">[图片] {file.name}</span>
-        )
-      })}
-    </div>
-  )
 }
 
 export function ReferenceList({ references, onRemove }: {
