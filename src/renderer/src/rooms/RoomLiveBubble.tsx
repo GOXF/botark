@@ -6,6 +6,8 @@ import type { Bot } from '@/types'
 import type { MuseToolCall } from '@adapters/types'
 import type { RoomMember } from './model'
 import { useRoomLive } from './roomLive'
+import { TypingPhrase } from '@/components/chat/TypingIndicator'
+import { livePhrase } from './roomReading'
 
 /** GOXF v24: the answering member's reply so far and its live line, like its own chat. */
 export function RoomLiveBubble(props: {
@@ -18,7 +20,6 @@ export function RoomLiveBubble(props: {
 }) {
   const { roomId, speaker, member, bot, tools, onStop } = props
   const live = useRoomLive((s) => s.live[roomId])
-  const line = live?.line || desktopCopy('正在回复…', 'Replying…')
   return (
     <div className="mx-auto flex w-full max-w-[780px] items-start gap-3 animate-veil-in">
       <BotAvatar
@@ -39,8 +40,9 @@ export function RoomLiveBubble(props: {
           </div>
         )}
         {tools && tools.length > 0 && <ToolChips tools={tools} />}
-        <div className="inline-flex w-fit items-center gap-2.5 rounded-2xl bg-bubble px-3.5 py-2">
-          <span className="text-[12.5px] shimmer-text">{line}</span>
+        <div role="status" aria-label={desktopCopy('{0} 正在回复', '{0} is replying', [speaker])}
+          className="inline-flex h-9 w-fit items-center gap-2.5 rounded-2xl bg-bubble px-3.5">
+          <TypingPhrase phrase={livePhrase(live)} />
           <button
             type="button"
             onClick={onStop}

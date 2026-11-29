@@ -1,27 +1,24 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { memo, useState } from 'react'
+import { Fragment, memo, useState } from 'react'
 import {
   ArrowRight,
   Check,
-  ChevronDown,
   Copy,
+  Maximize2,
   AlertCircle,
   Quote,
   RotateCw,
   Undo2,
-  X,
   CheckCheck
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
 import { ToolChips } from '@/components/chat/MessageBubble'
 import { MediaParts } from '@/components/chat/MediaPreview'
 import { formatClock } from '@/lib/format'
-import { ImageLightbox } from '@/components/chat/ImageLightbox'
 import {
   ArkConsensusSealSvg,
   ArkExportDocSvg,
   ArkHandoffCurveSvg,
-  ArkMcpNodeSvg,
   ArkMentionLoopSvg,
   ArkSlackWeaveSvg
 } from '@/components/ui/ArkGlyphs'
@@ -31,12 +28,10 @@ import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import {
   isHumanRoomMessage,
-  splitMentionSegments,
   stripFinalPrefix,
   type CollabRoom,
   type RoomMember,
-  type RoomMessage,
-  type RoomReference
+  type RoomMessage
 } from './model'
 import {
   NO_REPLY_ERROR,
@@ -46,129 +41,14 @@ import {
   useRooms
 } from './roomStore'
 import { HandoffMessage, HandoffPicker } from './HandoffViews'
+import { HighlightMentions, ReferenceList, RoomPictures, ToolExecutionCard } from './RoomMessageParts'
+import { articleTarget, RoomReplyBody } from './RoomReplyBody'
+import { useOpenRoomDocument } from './RoomReadingPane'
+import { RoomDayDivider } from './RoomScrollControls'
+import { dayBreaks } from './roomReading'
 
+export { onlyPictures, ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
 
-function HighlightMentions({
-  text,
-  members,
-  invert = false
-}: {
-  text: string
-  members: ReadonlyArray<RoomMember>
-  invert?: boolean
-}) {
-  const segments = splitMentionSegments(text, members)
-  return (
-    <>
-      {segments.map((seg, i) =>
-        seg.member ? (
-          <span
-            key={i}
-            className={cn(
-              'inline-flex items-center rounded-md px-1.5 py-0.2 text-[12.5px] font-semibold',
-              invert ? 'bg-canvas/18 text-main' : 'bg-hover text-ink'
-            )}
-          >
-            {seg.text}
-          </span>
-        ) : (
-          <span key={i}>{seg.text}</span>
-        )
-      )}
-    </>
-  )
-}
-
-function ToolExecutionCard({ message }: { message: RoomMessage }) {
-  const [expanded, setExpanded] = useState(false)
-  const lines = message.text.split('\n')
-  const summary = lines[0]?.trim().slice(0, 72) || 'workspace'
-
-  return (
-    <div className="mx-auto w-full max-w-[780px] pl-11 animate-veil-in">
-      <div className="inline-flex max-w-full flex-col overflow-hidden rounded-xl border border-line bg-sunken/45">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex items-center gap-2 px-3 py-1.5 text-left text-[12px] text-ink-secondary hover:bg-hover/60"
-        >
-          <ArkMcpNodeSvg className="size-3.5 text-accent-600" />
-          <span className="truncate font-mono text-[11.5px]">{summary}</span>
-          <ChevronDown
-            className={cn(
-              'ml-1 size-3.5 shrink-0 text-ink-muted transition-transform duration-150',
-              expanded && 'rotate-180'
-            )}
-          />
-        </button>
-        {expanded && (
-          <pre className="max-h-56 overflow-auto border-t border-line bg-surface/60 px-3.5 py-2.5 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-ink-secondary">
-            {message.text}
-          </pre>
-        )}
-      </div>
-    </div>
-  )
-}
-
-export type ImagePreview = { src: string; name: string }
-
-export const onlyPictures = (files: FileList) => Array.from(files).filter((file) => file.type.startsWith('image/'))
-
-export function saveImage(preview: ImagePreview) {
-  const a = document.createElement('a')
-  a.href = preview.src
-  a.download = preview.name
-  a.click()
-}
-
-/** Pictures on a human room message; after a restart only their names remain. */
-function RoomPictures({ files }: { files: NonNullable<RoomMessage['attachments']> }) {
-  const [preview, setPreview] = useState<ImagePreview | null>(null)
-  return (
-    <div className="flex max-w-[76%] flex-wrap justify-end gap-1.5">
-      {preview && (
-        <ImageLightbox src={preview.src} alt={preview.name} filename={preview.name}
-          onSave={() => saveImage(preview)} onClose={() => setPreview(null)} />
-      )}
-      {files.map((file) => {
-        const src = file.dataBase64 ? `data:${file.mimeType};base64,${file.dataBase64}` : undefined
-        return src ? (
-          <button key={file.id} type="button" title={file.name} onClick={() => setPreview({ src, name: file.name })}
-            className="cursor-zoom-in rounded-xl">
-            <img src={src} alt={file.name} className="max-h-48 max-w-60 rounded-xl object-cover ring-1 ring-line/60" />
-          </button>
-        ) : (
-          <span key={file.id} className="rounded-full bg-hover px-2.5 py-1 text-[12px] text-ink-muted">[图片] {file.name}</span>
-        )
-      })}
-    </div>
-  )
-}
-
-export function ReferenceList({ references, onRemove }: {
-  references: RoomReference[]
-  onRemove?: (index: number) => void
-}) {
-  useDesktopLocale()
-  return (
-    <ul aria-label={desktopCopy("随附资料", "Attachments")} className="grid gap-1">
-      {references.map((ref, index) => (
-        <li key={index} className="flex items-start gap-2 rounded-md bg-sunken px-2 py-1 text-xs text-ink-secondary">
-          <details className="min-w-0 flex-1">
-            <summary className="cursor-pointer break-words">{ref.label}</summary>
-            <pre className="my-1 max-h-48 overflow-auto whitespace-pre-wrap break-words">{ref.text}</pre>
-          </details>
-          {onRemove && (
-            <button type="button" aria-label={desktopCopy("移除 {0}", "Remove {0}", [(ref.label)])} onClick={() => onRemove(index)}>
-              <X className="size-4" />
-            </button>
-          )}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 /** Re-run the requirement this final answered (keeps a handed-over quote intact). */
 function regenerate(room: CollabRoom, final: RoomMessage) {
@@ -235,6 +115,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
   const authorBotId = message.authorBotId ?? member?.botId
   const bot = useBotStore((s) => authorBotId ? s.bots.find((b) => b.id === authorBotId) : undefined)
   const [copied, setCopied] = useState(false)
+  const openDoc = useOpenRoomDocument(roomId, member, bot)
 
   if (message.notice) {
     return <p className="mx-auto text-xs text-ink-muted">{desktopNotice(message.text)}</p>
@@ -341,6 +222,14 @@ const RoomMessageRow = memo(function RoomMessageRow({
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
+                onClick={() => openDoc(articleTarget(cleanText))}
+                title={desktopCopy("右侧阅读", "Read in side panel")}
+                className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink"
+              >
+                <Maximize2 className="size-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={copyBody}
                 title={desktopCopy("复制定稿", "Copy final answer")}
                 className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink"
@@ -386,6 +275,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
+          {message.createdAt && <span className="text-[11px] text-ink-muted tabular-nums">{formatClock(message.createdAt)}</span>}
           {Boolean(handoffs?.length) && (
             <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-muted">
               <ArkHandoffCurveSvg className="size-3 text-accent-600" />
@@ -395,14 +285,11 @@ const RoomMessageRow = memo(function RoomMessageRow({
         </div>
 
         {message.tools && message.tools.length > 0 && <ToolChips tools={message.tools} />}
-        {cleanText && (
-          <div className="rounded-2xl bg-bubble px-4 py-3 text-[14px] leading-[22px] text-ink">
-            <MarkdownText text={cleanText} />
-          </div>
-        )}
+        {cleanText && <RoomReplyBody text={cleanText} onOpenDoc={openDoc} />}
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
-            <MediaParts parts={message.media} accountId={member?.accountId} />
+            <MediaParts parts={message.media} accountId={member?.accountId}
+              onOpenDoc={(target) => openDoc(target)} />
           </div>
         )}
 
@@ -443,9 +330,12 @@ export const RoomTranscript = memo(function RoomTranscript({
   onExport: (messageId: string) => void
 }) {
   const lastHumanId = messages.findLast((m) => isHumanRoomMessage(m) && !m.handoff)?.id
+  const breaks = dayBreaks(messages)
   return messages.map((message) => (
-    // data-room-message: a handed-over requirement scrolls to its message. data-room-message-id: upstream #84 search focus.
-    <div key={message.id} data-room-message={message.id} data-room-message-id={message.id} tabIndex={-1}
+    <Fragment key={message.id}>
+    {message.createdAt && breaks.has(message.id) && <RoomDayDivider at={message.createdAt} />}
+    {/* data-room-message: a handed-over requirement scrolls to its message. data-room-message-id: upstream #84 search focus. */}
+    <div data-room-message={message.id} data-room-message-id={message.id} tabIndex={-1}
       className="flex flex-col rounded-lg focus-visible:outline-2 focus-visible:outline-accent-600">
       <RoomMessageRow
         roomId={roomId}
@@ -457,6 +347,7 @@ export const RoomTranscript = memo(function RoomTranscript({
         onExport={onExport}
       />
     </div>
+    </Fragment>
   ))
 })
 
