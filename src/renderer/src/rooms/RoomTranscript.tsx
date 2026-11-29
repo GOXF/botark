@@ -31,6 +31,7 @@ import {
 } from './model'
 import { submitBrief, useRooms } from './roomStore'
 import { HandoffMessage, HandoffPicker } from './HandoffViews'
+import { RoomMessageWidgets } from './RoomMessageWidgets'
 import { RoomDeliveryState, RoomNoticeRow } from './RoomMessageStatus'
 import { RoomAttachments, RoomReactButtons } from './RoomMessageExtras'
 import { RoomMessageShell } from './RoomMessageMenu'
@@ -203,6 +204,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
           </div>
           <div className="px-5 py-4 text-[14px] leading-[23px] text-ink">
             <MarkdownText text={cleanText} />
+            <RoomMessageWidgets roomId={roomId} message={message} member={member} />
           </div>
         </div>
         <FinalActions roomId={roomId} message={message} copied={copied} onCopy={copyBody} />
@@ -243,6 +245,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
               onOpenDoc={(target) => openDoc(target)} />
           </div>
         )}
+        <RoomMessageWidgets roomId={roomId} message={message} member={member} />
 
         <div className="mt-1 flex items-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
           {cleanText && (

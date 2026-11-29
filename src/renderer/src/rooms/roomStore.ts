@@ -26,6 +26,7 @@ import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
+import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
 
 export interface RoomTurnProgress {
@@ -82,7 +83,7 @@ const roomStorage: PersistStorage<Pick<RoomState, 'rooms'>> = {
     const value = JSON.stringify(item, (key, v) =>
       key === 'dataBase64' ? undefined
         : key === 'media' && Array.isArray(v) ? v.filter((part: MuseMediaPart) => !part.path?.startsWith('data:'))
-          : v)
+          : dropInlineWidgetData(key, v))
     storedRooms = { backing, name, value, rooms: item.state.rooms, version: item.version }
     if (value !== previous?.value) safeRoomStorage.setItem(name, value)
   },
@@ -124,7 +125,7 @@ export const useRooms = create<RoomState>()(
                 pinned: typeof r.pinned === 'boolean' ? r.pinned : undefined,
                 members: Array.isArray(r.members) ? (r.members as RoomMember[]) : [],
                 messages: Array.isArray(r.messages) ? (r.messages as RoomMessage[]).map((m) =>
-                  r.finalId && m?.id === r.finalId ? { ...m, final: true } : m
+                  sanitizeStoredWidgets(r.finalId && m?.id === r.finalId ? { ...m, final: true } : m)
                 ) : [],
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
                 limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
@@ -683,6 +684,7 @@ function watchLateReply(
   triggerId: string
 ) {
   const texts = new Map<string, string>()
+  const widgets = createWidgetCollector()
   let settle: ReturnType<typeof setTimeout> | undefined
   const stop = () => {
     clearTimeout(expire)
@@ -697,10 +699,11 @@ function watchLateReply(
     const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
     const text = classified?.text.trim()
     const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
-    if (!classified || (!text && !targets.length)) return
+    // A late reply that is only cards still posts.
+    if (widgets.empty && (!classified || (!text && !targets.length))) return
     const postId = createId('post')
     update(roomId, (r) => {
-      if (classified.kind === 'final') r = { ...r, finalId: postId }
+      if (classified?.kind === 'final') r = { ...r, finalId: postId }
       const trigger = r.messages.find((m) => m.id === triggerId)
       const failure = trigger?.failures?.find((f) => f.botId === member.botId)
       return {
@@ -712,8 +715,9 @@ function watchLateReply(
               ? { ...m, failures: m.failures.filter((f) => f.botId !== member.botId) }
               : m),
           {
-            id: postId, author: member.name, authorBotId: member.botId, text: classified.text, createdAt: Date.now(),
-            ...(classified.kind === 'final' ? { final: true } : {})
+            id: postId, author: member.name, authorBotId: member.botId, text: classified?.text ?? '', createdAt: Date.now(),
+            ...(classified?.kind === 'final' ? { final: true } : {}),
+            ...widgets.snapshot()
           }
         ]
       }
@@ -722,8 +726,10 @@ function watchLateReply(
     if (targets.length) continueWithLatePost(roomId, postId, targets)
   }
   const unsubscribe = adapter.onMessage((m) => {
-    if (m.conversationId !== conversationId || m.accountId !== member.accountId || !m.text.trim()) return
-    texts.set(m.id, m.text)
+    if (m.conversationId !== conversationId || m.accountId !== member.accountId) return
+    widgets.add(m)
+    if (!m.text.trim() && widgets.empty) return
+    if (m.text.trim()) texts.set(m.id, m.text)
     clearTimeout(settle)
     settle = setTimeout(post, 3_000)
   })
@@ -779,6 +785,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
   const replies = new Map<string, string>()
   const tools = new Map<string, MuseToolCall>()
   const media: MuseMediaPart[] = []
+  const widgets = createWidgetCollector()
   const addTools = (list?: MuseToolCall[]) => {
     if (!list?.length) return
     for (const tool of list) tools.set(tool.id, tool)
@@ -788,13 +795,16 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     if (m.conversationId !== conversationId || m.accountId !== member.accountId) return
     if (m.text.trim()) replies.set(m.id, m.text)
     addTools(m.tools)
+    widgets.add(m)
     for (const part of m.media ?? []) if (!media.some((x) => x.path === part.path)) media.push(part)
   })
   // Running tools arrive on the live deltas.
   const stopDeltas = typeof adapter.subscribe === 'function'
     ? adapter.subscribe((event) => {
-      if (event.type === 'message_delta' && event.conversationId === conversationId && event.accountId === member.accountId)
+      if (event.type === 'message_delta' && event.conversationId === conversationId && event.accountId === member.accountId) {
         addTools(event.tools)
+        widgets.add(event)
+      }
     })
     : undefined
   let sessionId = member.sessionId
@@ -904,13 +914,13 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     })
     signal.throwIfAborted()
     const text = joinReplyParts([...replies.values()], postedBodies(roomById(room.id)?.messages ?? [], member.botId))
-    if (!text && !media.length) {
+    if (!text && !media.length && widgets.empty) {
       watchLateReply(room.id, member, adapter, conversationId, trigger.id)
       throw new RoomTurnError(NO_REPLY_ERROR, true)
     }
     return {
       text, sessionId: receipt.sessionId || sessionId, hermesSessionKey,
-      tools: [...tools.values()], media
+      tools: [...tools.values()], media, widgets: widgets.snapshot()
     }
   } catch (error) {
     if (signal.aborted || error instanceof RoomTurnError) throw error
@@ -1131,9 +1141,10 @@ export async function submitBrief(
         text: classified.text,
         ...(reply.tools.length ? { tools: reply.tools } : {}),
         ...(reply.media.length ? { media: reply.media } : {}),
+        ...reply.widgets,
         createdAt: Date.now()
       }
-      const appendPost = Boolean(post.text || targets.length || reply.media.length)
+      const appendPost = Boolean(post.text || targets.length || reply.media.length || hasWidgets(reply.widgets))
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||

@@ -1,4 +1,4 @@
-import type { AttachmentMeta, MuseMediaPart, MuseToolCall, PlatformId } from '@adapters/types'
+import type { AttachmentMeta, MuseMediaPart, MuseOptionWidget, MuseRichWidget, MuseToolCall, PlatformId } from '@adapters/types'
 import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
@@ -44,6 +44,9 @@ export interface RoomMessage {
   /** GOXF: what the member's reply carried besides text (tool calls, files, pictures). */
   tools?: MuseToolCall[]
   media?: MuseMediaPart[]
+  /** GOXF: option chips (with 自定义…) and rich cards the member's reply carried; see replyWidgets.ts. */
+  widgets?: MuseOptionWidget[]
+  richWidgets?: MuseRichWidget[]
   /** GOXF: members that did not answer this human message, with why. */
   failures?: Array<{
     botId: string
