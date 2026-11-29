@@ -1,4 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { RoomLiveBubble } from './RoomLiveBubble'
+import { useRoomLive } from './roomLive'
 import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { getPlatform } from '@adapters/platforms'
@@ -811,6 +813,7 @@ export function RoomView({ id }: { id: string }) {
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
   const progress = useRooms((s) => s.turnProgress[id])
+  const liveLine = useRoomLive((s) => s.live[id]?.line)
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
@@ -1003,7 +1006,7 @@ export function RoomView({ id }: { id: string }) {
               role="status"
               className="hidden min-w-0 truncate text-[12px] shimmer-text sm:inline"
             >
-              {progress ? `${progress.turn}/${progress.limit} · ` : ''}@{speaker}{desktopCopy(" 思考中…", " Thinking…")}</span>
+              {progress ? `${progress.turn}/${progress.limit} · ` : ''}@{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
           ) : slackLabel ? (
             <span
               title={desktopCopy("已映射 Slack {0}", "Linked Slack: {0}", [(slackLabel)])}
@@ -1151,29 +1154,8 @@ export function RoomView({ id }: { id: string }) {
             />
 
             {speaker && (
-              <div className="mx-auto flex w-full max-w-[780px] items-center gap-3 animate-veil-in">
-                <BotAvatar
-                  emoji={speakingBot?.emoji ?? '🤖'}
-                  seed={speakingBot?.id ?? speakingMember?.botId ?? speaker}
-                  avatar={speakingBot?.avatar}
-                  avatarShape={speakingBot?.avatarShape}
-                  avatarColor={speakingBot?.avatarColor}
-                  platformId={speakingMember?.platform}
-                  isWorking
-                  size="sm"
-                />
-                <div className="min-w-0 flex-1">
-                {liveTools && liveTools.length > 0 && <ToolChips tools={liveTools} />}
-                <div className="inline-flex items-center gap-2.5 rounded-2xl bg-bubble px-4 py-2.5">
-                  <span className="text-[13px] shimmer-text">@{speaker}{desktopCopy(" 正在回复…", " Replying…")}</span>
-                  <button
-                    type="button"
-                    onClick={() => stopRoom(id)}
-                    className="press rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary shadow-hairline hover:text-ink"
-                  >{desktopCopy("停止", "Stop")}</button>
-                </div>
-                </div>
-              </div>
+              <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
+                tools={liveTools} onStop={() => stopRoom(id)} />
             )}
 
             {/* GOXF: a Hark member's browser shows here too, as in its own chat. */}

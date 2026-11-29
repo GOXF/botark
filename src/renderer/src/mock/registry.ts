@@ -8,6 +8,7 @@ import { V21BoardDragRealMock } from './mocks/v21-board-drag-real'
 import { V22RoomAdminMock } from './mocks/v22-room-admin'
 import { V22GroupDragMock } from './mocks/v22-group-drag'
 import { V23RoomCapMock } from './mocks/v23-room-cap'
+import { V24RoomLiveMock } from './mocks/v24-room-live'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -19,5 +20,6 @@ export const MOCKS: Record<string, ComponentType> = {
   'v21-board-drag-real': V21BoardDragRealMock,
   'v22-room-admin': V22RoomAdminMock,
   'v22-group-drag': V22GroupDragMock,
-  'v23-room-cap': V23RoomCapMock
+  'v23-room-cap': V23RoomCapMock,
+  'v24-room-live': V24RoomLiveMock
 }
