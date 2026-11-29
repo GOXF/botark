@@ -32,7 +32,13 @@ function clock(at: number): string {
  * with the current step, a 计划 list, minimize, close, and a full-window view with step list,
  * screenshot history, save and "open in web".
  */
-export function HarkBrowserCard({ accountId, sessionId, attention = false }: { accountId: string; sessionId?: string; attention?: boolean }) {
+export function HarkBrowserCard({ accountId, sessionId, attention = false, dockable = true }: {
+  accountId: string
+  sessionId?: string
+  attention?: boolean
+  /** GOXF: false where no #hark-side-slot exists (group chat): no「在侧栏看」, and the card never closes the chat's side column. */
+  dockable?: boolean
+}) {
   useDesktopLocale()
   const [preview, setPanel] = useState<HarkBrowserPreview | null>(null)
   // GOXF: Hark can run several browsers at once; pick which one the card, side column and full view show.
@@ -56,7 +62,7 @@ export function HarkBrowserCard({ accountId, sessionId, attention = false }: { a
   const snapshotRequest = useRef<AbortController | null>(null)
   const hark = getBridge()?.hark
   const openWeb = useBotStore((s) => s.openWebSessionAt)
-  const side = useBotStore((s) => Boolean(s.harkSideOpen))
+  const side = useBotStore((s) => dockable && Boolean(s.harkSideOpen))
   const setSide = useBotStore((s) => s.setHarkSideOpen)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   useEffect(() => {
@@ -245,10 +251,10 @@ export function HarkBrowserCard({ accountId, sessionId, attention = false }: { a
               className={cn('press flex h-7 shrink-0 items-center gap-1 rounded-full px-3 font-medium', plan ? 'border-[0.5px] border-line-strong bg-main text-ink shadow-float' : 'text-ink-secondary hover:bg-hover hover:text-ink')}>
               <ListChecks className="size-3.5" />计划
             </button>
-            <button type="button" onClick={() => setSide(!side)} aria-pressed={side}
+            {dockable && <button type="button" onClick={() => setSide(!side)} aria-pressed={side}
               className="press flex h-7 shrink-0 items-center gap-1 rounded-full bg-ink px-3 font-medium text-main hover:opacity-90">
               {side ? '收回侧栏' : '在侧栏看'}<ArrowRight className="size-3.5" />
-            </button>
+            </button>}
             <IconBtn label="全屏" onClick={() => setFull(true)}><Maximize2 className="size-3.5" /></IconBtn>
             <IconBtn label="收起" onClick={() => setMini(true)}><Minus className="size-3.5" /></IconBtn>
             <IconBtn label="关闭" onClick={() => setClosed(panel.label)}><X className="size-3.5" /></IconBtn>
