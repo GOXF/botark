@@ -51,6 +51,7 @@ import {
 } from './goxfSubParse'
 import {
   GOXF_PROXYSUB_CHANNELS as CH,
+  HTTP_APPROVAL_NEEDED,
   INSECURE_APPROVAL_NEEDED,
   type MihomoKernelEvent,
   type ProxySubAddRequest,
@@ -175,30 +176,35 @@ async function listView(): Promise<ProxySubListView> {
 
 // ---------------------------------------------------------------- download
 
-const SUB_TIMEOUT_MS = 20_000
+const SUB_TIMEOUT_MS = 60_000
 
-async function downloadSubscription(url: string): Promise<{ text: string; name: string }> {
+/** Plain http is allowed only after the user confirmed it (HTTP_APPROVAL_NEEDED). */
+async function downloadSubscription(url: string, allowHttp = false): Promise<{ text: string; name: string }> {
   let parsed: URL
   try {
     parsed = new URL(url)
   } catch {
     throw new Error('订阅地址无效')
   }
-  if (parsed.protocol !== 'https:') throw new Error('订阅地址必须是 https://')
-  let res: Response
-  try {
-    res = await poolThenSystemFetch(url, {
-      headers: { 'User-Agent': 'clash.meta', Accept: '*/*' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(SUB_TIMEOUT_MS),
-      cache: 'no-store'
-    })
-  } catch (err) {
-    const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-    // The error text may contain the URL; only a generic reason leaves here.
-    throw new Error(timedOut ? '下载订阅超时' : '下载订阅失败（网络错误）')
+  if (parsed.protocol === 'http:' && !allowHttp) throw new Error(HTTP_APPROVAL_NEEDED)
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('订阅地址必须以 http:// 或 https:// 开头')
+  let res: Response | undefined
+  for (let attempt = 0; !res; attempt++) {
+    try {
+      res = await poolThenSystemFetch(url, {
+        headers: { 'User-Agent': 'clash.meta', Accept: '*/*' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(SUB_TIMEOUT_MS),
+        cache: 'no-store'
+      })
+    } catch (err) {
+      if (attempt < 1) continue
+      const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+      // The error text may contain the URL; only a generic reason leaves here.
+      throw new Error(`${timedOut ? '下载订阅超时' : '下载订阅失败（网络错误）'}，已重试一次。可先把节点链接（ss:// vmess:// 等）直接粘贴进来`)
+    }
   }
-  if (res.url && !res.url.startsWith('https://')) throw new Error('订阅被重定向到非 https 地址，已拒绝')
+  if (res.url && !allowHttp && !res.url.startsWith('https://')) throw new Error('订阅被重定向到非 https 地址，已拒绝')
   if (!res.ok) throw new Error(`下载订阅失败（HTTP ${res.status}）`)
   const body = await readCapped(res, SUB_MAX_BYTES).catch(() => {
     throw new Error('订阅内容超过 2 MB')
@@ -215,12 +221,12 @@ function parseOrThrow(text: string): SubCatalog {
   }
 }
 
-async function importSource(input: string): Promise<ProxySubListView> {
+async function importSource(input: string, allowHttp = false): Promise<ProxySubListView> {
   const text = input.trim()
   if (!text) throw new Error('请粘贴订阅地址或节点链接')
   const isUrl = /^https?:\/\/\S+$/i.test(text)
   const secret: SourceSecret = isUrl
-    ? await downloadSubscription(text).then(({ text: body, name }) => ({ url: text, name, updatedAt: Date.now(), catalog: parseOrThrow(body) }))
+    ? await downloadSubscription(text, allowHttp).then(({ text: body, name }) => ({ url: text, name, updatedAt: Date.now(), catalog: parseOrThrow(body) }))
     : { links: text, name: '手动节点', updatedAt: Date.now(), catalog: parseOrThrow(text) }
   await locked(async () => {
     const store = readStore()
@@ -243,7 +249,7 @@ async function refreshSource(id: string, quiet = false): Promise<ProxySubListVie
   if (!src.url) return listView()
   let next: SourceSecret
   try {
-    const { text, name } = await downloadSubscription(src.url)
+    const { text, name } = await downloadSubscription(src.url, src.url.startsWith('http://'))
     next = { ...src, name, updatedAt: Date.now(), catalog: parseOrThrow(text), lastError: undefined }
   } catch (err) {
     const message = err instanceof Error ? err.message : '刷新失败'
@@ -522,9 +528,9 @@ export function registerProxySubsIpc(): void {
   )
   ipcMain.handle(CH.kernelImport, (event) => kernelImport(event))
   ipcMain.handle(CH.list, () => listView())
-  ipcMain.handle(CH.importSource, (_e, input: unknown) => {
+  ipcMain.handle(CH.importSource, (_e, input: unknown, allowHttp: unknown) => {
     if (typeof input !== 'string' || input.length > SUB_MAX_BYTES) throw new TypeError('Invalid subscription input')
-    return importSource(input)
+    return importSource(input, allowHttp === true)
   })
   ipcMain.handle(CH.refreshSource, (_e, id: unknown) => refreshSource(str(id, 'source id')))
   ipcMain.handle(CH.removeSource, (_e, id: unknown) => removeSource(str(id, 'source id')))

@@ -11,7 +11,7 @@ import type {
   ProxySubListView,
   ProxySubSourceView
 } from '@shared/goxfProxySubs'
-import { INSECURE_APPROVAL_NEEDED } from '@shared/goxfProxySubs'
+import { HTTP_APPROVAL_NEEDED, INSECURE_APPROVAL_NEEDED } from '@shared/goxfProxySubs'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { TextInput } from '@/components/ui/Field'
@@ -198,9 +198,10 @@ export function SubscriptionImport({
 }) {
   const [value, setValue] = useState('')
   const [needKernel, setNeedKernel] = useState(false)
+  const [confirmHttp, setConfirmHttp] = useState(false)
   const { list, setList } = subsState
 
-  const doImport = async () => {
+  const doImport = async (allowHttp = false) => {
     const api = subs()
     if (!api || !value.trim()) return
     if (!kernel.status?.installed) {
@@ -211,12 +212,14 @@ export function SubscriptionImport({
     onError(undefined)
     onHint(undefined)
     try {
-      const next = await api.importSource(toInput(value))
+      const next = await api.importSource(toInput(value), allowHttp)
       setList(next)
       setValue('')
       onHint('订阅已导入，在下面选节点加入代理池')
     } catch (err) {
-      onError(errorText(err))
+      const msg = errorText(err)
+      if (msg.includes(HTTP_APPROVAL_NEEDED)) setConfirmHttp(true)
+      else onError(msg)
     } finally {
       setBusy(false)
     }
@@ -261,6 +264,32 @@ export function SubscriptionImport({
         <span>每 6 小时自动刷新</span>
         <span className="text-ink-muted">· 刷新不会改动已分配给账号的节点</span>
       </div>
+      <Dialog
+        open={confirmHttp}
+        onOpenChange={setConfirmHttp}
+        title="这个订阅地址是 http"
+        description="http 不加密，同一网络里的人能看到或篡改订阅内容和节点密码。确定这个来源可信再继续，之后自动刷新也会走 http。"
+        showDescription
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmHttp(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setConfirmHttp(false)
+                void doImport(true)
+              }}
+            >
+              仍然导入
+            </Button>
+          </>
+        }
+      >
+        {null}
+      </Dialog>
       <Dialog
         open={needKernel}
         onOpenChange={setNeedKernel}

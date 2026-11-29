@@ -100,7 +100,7 @@ export interface GoxfProxySubsBridge {
   onKernelEvent(listener: (event: MihomoKernelEvent) => void): () => void
   list(): Promise<ProxySubListView>
   /** URL (https) or pasted node links / subscription text. */
-  importSource(input: string): Promise<ProxySubListView>
+  importSource(input: string, allowHttp?: boolean): Promise<ProxySubListView>
   refreshSource(id: string): Promise<ProxySubListView>
   removeSource(id: string): Promise<ProxySubListView>
   setAutoRefresh(on: boolean): Promise<ProxySubListView>
@@ -112,4 +112,5 @@ export interface GoxfProxySubsBridge {
 }
 
 /** Error text main throws when insecure nodes need the user's approval first. */
+export const HTTP_APPROVAL_NEEDED = '需要确认：订阅地址是 http，未加密'
 export const INSECURE_APPROVAL_NEEDED = '需要确认：所选节点跳过了证书校验'
