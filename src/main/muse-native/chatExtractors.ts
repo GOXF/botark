@@ -293,6 +293,8 @@ function coord(v: unknown): { latitude: number; longitude: number } | null {
 /** Parse presentation widgets for read-only display. */
 function parsePresentationWidgets(payload: Record<string, unknown>): MuseRichWidget[] {
   const bags: unknown[] = []
+  // A delta.presentation event is itself the widget: { id, kind: 'image_options', data, state }.
+  if (museString(payload['kind']) && asObj(payload['data'])) bags.push(payload)
   for (const key of ['widgets', 'presentations', 'presentation']) {
     const v = payload[key]
     if (Array.isArray(v)) bags.push(...v)
@@ -837,7 +839,7 @@ function remoteSessionCard(record: Record<string, unknown>, type: RemoteCardType
     url: url && /^https?:\/\//i.test(url) ? url : undefined,
     taskId: resolvedTaskId,
     previewSha256: hash,
-    previewSrc: !previewPath && imageUrl && /^https?:\/\//i.test(imageUrl) ? imageUrl :
+    previewSrc: !previewPath && imageUrl && /^(?:https?|sandbox):\/\//i.test(imageUrl) ? imageUrl :
       resolvedTaskId && hash ? undefined : directScreenshot ?? embeddedPreview([...matchingPreviews, ...page], previewUrl),
     actionLabel: firstField(page, 'cta_label', 'button_label', 'actionLabel')
   }
@@ -1646,7 +1648,8 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
         seq: prev?.seq ?? seq
       })
     } else {
-      const text = assistantTextFromPayload(mergedPayload)
+      // An image picker's display_text is only a fallback label for the card.
+      const text = p['kind'] === 'image_options' ? '' : assistantTextFromPayload(mergedPayload)
       const w = parseOptionWidgets(mergedPayload)
       const rw = richByMessage.get(rawId)
       const ownMedia = parseMediaParts(mergedPayload)

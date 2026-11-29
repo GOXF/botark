@@ -359,7 +359,8 @@ export function registerMuseIpc(): void {
       selectedText: v['selectedText'] as string,
       optionIndex: v['optionIndex'] as number,
       widget: v['widget'] as never,
-      sessionId: typeof v['sessionId'] === 'string' ? (v['sessionId'] as string) : undefined
+      sessionId: typeof v['sessionId'] === 'string' ? (v['sessionId'] as string) : undefined,
+      imagePath: typeof v['imagePath'] === 'string' && v['imagePath'] ? (v['imagePath'] as string) : undefined
     })
   })
 

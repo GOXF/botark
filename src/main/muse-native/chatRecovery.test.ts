@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { MUSE_STREAM_SUPERSEDED, MuseChatChannel, streamChat } from './chat'
+import { MUSE_STREAM_SUPERSEDED, MuseChatChannel, selectOptionWidget, streamChat } from './chat'
 import { historyAssistantsAfterTurn, parseHistoryTranscript, parseRichWidgets } from './chatExtractors'
 import type { MuseNativeGateway, SubscriptionHandle } from './gateway'
 
@@ -13,6 +13,8 @@ class FakeGateway extends EventEmitter {
   private activeSubEmit?: (e: Record<string, unknown>) => void
   blockReopen = false
   readonly requests: Array<{ method: string; params: unknown }> = []
+  readonly streamParams: Array<Record<string, unknown>> = []
+  readonly sessionFeeds: Array<{ params: Record<string, unknown>; emit: (e: Record<string, unknown>) => void }> = []
 
   isReady(): boolean {
     return this.ready
@@ -24,18 +26,23 @@ class FakeGateway extends EventEmitter {
 
   async subscribe(
     method: string,
-    _params: Record<string, unknown>,
+    params: Record<string, unknown>,
     onEvent: (e: Record<string, unknown>) => void,
     _signal?: AbortSignal,
     onDispatched?: () => void
   ): Promise<SubscriptionHandle> {
     if (method === 'chat.stream') {
+      this.streamParams.push(params)
       onDispatched?.()
       return {
         ack: Promise.resolve({ session_id: 'sess_1', message_id: 'usr_1' }),
         done: Promise.resolve(),
         cancel: () => undefined
       }
+    }
+    if (method === 'chat.subscribe' && params['session_id']) {
+      this.sessionFeeds.push({ params, emit: onEvent })
+      return { ack: Promise.resolve({ ok: true }), done: new Promise<void>(() => undefined), cancel: () => undefined }
     }
     if (this.blockReopen && this.subscribeCount > 0) {
       throw new Error('offline')
@@ -201,6 +208,47 @@ describe('Muse browser cards', () => {
     } finally {
       channel.stop()
     }
+  })
+})
+
+describe('streamChat session feed', () => {
+  it('sends an image pick the way Muse web does', async () => {
+    const gw = new FakeGateway()
+    const channel = new MuseChatChannel(gw as unknown as MuseNativeGateway)
+    const turn = selectOptionWidget(gw as unknown as MuseNativeGateway, channel, {
+      nodeId: 'dev_1', sessionId: 'sess_1', hostMessageId: 'host_1', selectedText: '选项1', optionIndex: 0,
+      imagePath: 'workspace/a.jpg',
+      widget: { kind: 'option', widgetId: 'w1', options: [], buttonStyle: 'dotted_lines', baseVersion: 0 }
+    }, () => undefined, { settleMs: 20, timeoutMs: 3000 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(gw.requests.find((r) => r.method === 'widgets.state.set')?.params).toMatchObject({
+      widget_id: 'w1', base_version: 0, state: { selectedIndex: 0, selectedPath: 'workspace/a.jpg' }
+    })
+    expect(gw.streamParams[0]).toMatchObject({ in_reply_to: 'host_1', reply_to_target: { type: 'image', path: 'workspace/a.jpg' } })
+    expect(gw.streamParams[0]?.['message_origin']).toBeUndefined()
+    gw.sessionFeeds[0]!.emit({ type: 'event', event: 'delta.message_done', seq: 9, ts_ms: Date.now(),
+      payload: { session_id: 'sess_1', message_id: 'a2', transcript: '收到' } })
+    await turn
+    channel.stop()
+  })
+
+  it('reads a reply that Muse only pushes to the session-scoped chat.subscribe', async () => {
+    const gw = new FakeGateway()
+    const channel = new MuseChatChannel(gw as unknown as MuseNativeGateway)
+    const turn = streamChat(gw as unknown as MuseNativeGateway, channel,
+      { text: 'hi', nodeId: 'dev_1', sessionId: 'sess_1' }, () => undefined, { settleMs: 20, timeoutMs: 3000 })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(gw.sessionFeeds).toHaveLength(1)
+    expect(gw.sessionFeeds[0]!.params).toMatchObject({ session_id: 'sess_1', after_chat_event_seq: 0 })
+    const emit = gw.sessionFeeds[0]!.emit
+    const at = Date.now()
+    emit({ type: 'event', event: 'delta.message_start', seq: 5, ts_ms: at, payload: { session_id: 'sess_1', message_id: 'a1' } })
+    emit({ type: 'event', event: 'delta.text_append', seq: 6, ts_ms: at, payload: { session_id: 'sess_1', message_id: 'a1', text: 'Hello' } })
+    emit({ type: 'event', event: 'delta.message_done', seq: 7, ts_ms: at, payload: { session_id: 'sess_1', message_id: 'a1', transcript: 'Hello there' } })
+    emit({ type: 'event', event: 'agent.status', seq: 8, ts_ms: at, payload: { session_id: 'sess_1', activity_code: 'idle' } })
+    const res = await turn
+    expect(res.text).toContain('Hello')
+    channel.stop()
   })
 })
 
