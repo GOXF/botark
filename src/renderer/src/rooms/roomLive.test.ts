@@ -39,7 +39,7 @@ describe('room live status (v24)', () => {
 
   it('words each member state', () => {
     expect(memberStatus({ column: 'idle', speaking: true, roomLine: '正在检查代码仓库。' })).toEqual({ column: 'run', line: '正在检查代码仓库。' })
-    expect(memberStatus({ column: 'run', speaking: false, working: ['售后核对'] }).line).toBe('正在做：售后核对')
+    expect(memberStatus({ column: 'run', speaking: false, workingTitles: ['售后核对'], workingCount: 1 }).line).toBe('正在做：售后核对')
     expect(memberStatus({ column: 'wait', speaking: false }).line).toBe('需要你处理')
     expect(memberStatus({ column: 'done', speaking: false, last: 'user: 好的' }).line).toBe('刚完成：好的')
     expect(memberStatus({ column: 'idle', speaking: false })).toEqual({ column: 'idle' })
