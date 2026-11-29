@@ -1,5 +1,5 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { memo, useMemo, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { ArkProjectStackSvg } from '@/components/ui/ArkGlyphs'
 import { cn } from '@/lib/cn'
@@ -11,6 +11,18 @@ import { BotListItem } from './BotListItem'
 import { ConfigureSectionsDialog } from './ConfigureSectionsDialog'
 import { GROUP_DRAG_MIME, SectionHeader } from './SectionHeader'
 import { t } from '@/lib/i18n'
+import { setFloatingGhost, slotFromPointer, useEdgeAutoScroll } from './sidebarDnd'
+
+/** Bot drop target: insert into `groupId` before `beforeId` (null = at the end). */
+type BotDrop = { groupId: string; beforeId: string | null }
+const sameDrop = (a: BotDrop | null, b: BotDrop | null) =>
+  a?.groupId === b?.groupId && a?.beforeId === b?.beforeId
+
+/** Hovering a collapsed section this long while dragging a bot opens it. */
+const EXPAND_DELAY = 550
+
+/** Insertion line: centred in the 2px gap between rows, with a dot at the start like Finder/Linear. */
+const LINE = 'pointer-events-none absolute inset-x-1.5 z-10 h-0.5 rounded-full bg-accent-500 before:absolute before:-top-[3px] before:-left-1 before:size-2 before:rounded-full before:border-2 before:border-accent-500 before:bg-canvas'
 
 /** ↑/↓ move between rows; Enter opens the focused one. */
 function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
@@ -54,7 +66,21 @@ export function BotList() {
   /** Section drop slot: insert before this group id (null = after the last section). */
   const [groupDropBefore, setGroupDropBefore] = useState<string | null | undefined>(undefined)
   const [dragId, setDragId] = useState<string | null>(null)
-  const [dropAt, setDropAt] = useState<string | null>(null)
+  const [dropAt, setDropAtState] = useState<BotDrop | null>(null)
+  const setDropAt = (next: BotDrop | null) => setDropAtState((prev) => (sameDrop(prev, next) ? prev : next))
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useEdgeAutoScroll(scrollRef, dragId !== null || dragGroup !== null)
+  const expandTimer = useRef<{ groupId: string; timer: number } | null>(null)
+  const clearExpand = () => {
+    if (expandTimer.current) window.clearTimeout(expandTimer.current.timer)
+    expandTimer.current = null
+  }
+  useEffect(() => clearExpand, [])
+  const endBotDrag = () => {
+    clearExpand()
+    setDragId(null)
+    setDropAt(null)
+  }
   const [memberOver, setMemberOver] = useState(false)
   const pinnedBots = useMemo(() => bots.filter((b) => b.pinned), [bots])
   const [configureOpen, setConfigureOpen] = useState(false)
@@ -119,12 +145,19 @@ export function BotList() {
         <div className="pointer-events-none absolute inset-x-2 top-1 z-10 rounded-lg bg-status-error/90 px-2 py-1 text-center text-[11.5px] font-medium text-white shadow">{desktopCopy("松开即可将该 Bot 移出群聊", "Drop here to remove this bot from the group chat")}</div>
       )}
       {/* -ml-2 pl-2: room for the hover grip left of section headers without moving them */}
-      <div className="-ml-2 min-h-0 flex-1 overflow-y-auto pl-2" onKeyDown={moveBetweenRows}>
+      <div ref={scrollRef} className="-ml-2 min-h-0 flex-1 overflow-y-auto pl-2" onKeyDown={moveBetweenRows}>
         <div
           className="flex flex-col gap-2.5 px-0 pt-0.5"
           // Section drops land here too, so releasing in the gap on the insertion line still counts.
-          onDragOver={(e) => dragGroup && e.preventDefault()}
+          onDragOver={(e) => (dragGroup || dragId) && e.preventDefault()}
           onDrop={(e) => {
+            if (dragId) {
+              // Released in the gap between sections: use the line that was showing.
+              e.preventDefault()
+              if (dropAt) reorderBot(dragId, dropAt.groupId, dropAt.beforeId)
+              endBotDrag()
+              return
+            }
             if (!dragGroup) return
             e.preventDefault()
             if (groupDropBefore !== undefined) reorderGroup(dragGroup, groupDropBefore)
@@ -166,6 +199,14 @@ export function BotList() {
             const isCollapsed = collapsed[group.id] === true
             const listId = `group-${group.id}`
             const nextId = sections[index + 1]?.group.id ?? null
+            /** Line before `beforeId` in this section, unless the drop would leave the bot where it is. */
+            const showLine = (beforeId: string | null) => {
+              if (!dragId || !dropAt || dropAt.groupId !== group.id || dropAt.beforeId !== beforeId) return false
+              const from = groupBots.findIndex((b) => b.id === dragId)
+              if (from < 0) return true
+              const after = groupBots[from + 1]?.id ?? null
+              return beforeId !== dragId && beforeId !== after
+            }
             return (
               <section
                 key={group.id}
@@ -186,14 +227,30 @@ export function BotList() {
                     setGroupDropBefore(e.clientY < rect.top + Math.min(rect.height / 2, 28) ? group.id : nextId)
                     return
                   }
-                  if (dragId) e.preventDefault()
+                  if (!dragId) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
+                  // Over the header: top of the section (or, when collapsed, its end, and open it soon).
+                  const onHeader = e.clientY < e.currentTarget.getBoundingClientRect().top + 30
+                  const first = groupBots.find((b) => b.id !== dragId)?.id ?? null
+                  setDropAt({ groupId: group.id, beforeId: onHeader && !isCollapsed ? first : null })
+                  if (isCollapsed && expandTimer.current?.groupId !== group.id) {
+                    clearExpand()
+                    expandTimer.current = {
+                      groupId: group.id,
+                      timer: window.setTimeout(() => {
+                        expandTimer.current = null
+                        if (useBotStore.getState().collapsedGroups[group.id]) toggleGroup(group.id)
+                      }, EXPAND_DELAY)
+                    }
+                  }
                 }}
                 onDrop={(e) => {
                   if (!dragId || e.defaultPrevented) return
                   e.preventDefault()
-                  reorderBot(dragId, group.id, null)
-                  setDragId(null)
-                  setDropAt(null)
+                  const target = dropAt ?? { groupId: group.id, beforeId: null }
+                  reorderBot(dragId, target.groupId, target.beforeId)
+                  endBotDrag()
                 }}
               >
                 <SectionHeader
@@ -207,9 +264,21 @@ export function BotList() {
                     setGroupDropBefore(undefined)
                   }}
                 />
+                {dragId && dropAt?.groupId === group.id && (isCollapsed || groupBots.every((b) => b.id === dragId)) && (
+                  <div aria-hidden className="pointer-events-none absolute inset-x-0.5 top-0 h-7 rounded-md bg-accent-500/10 ring-1 ring-accent-500/50" />
+                )}
                 {!isCollapsed && (
-                  <ul id={listId} className="mt-0.5 flex flex-col gap-0.5">
-                    {groupBots.map((bot) => (
+                  <ul
+                    id={listId}
+                    className="relative mt-0.5 flex min-h-1 flex-col gap-0.5"
+                    // The 2px gaps between rows belong to the list: keep the current line instead of jumping to the end.
+                    onDragOver={(e) => {
+                      if (!dragId) return
+                      e.preventDefault()
+                      e.stopPropagation()
+                    }}
+                  >
+                    {groupBots.map((bot, i) => (
                       <li
                         key={bot.id}
                         draggable
@@ -218,30 +287,34 @@ export function BotList() {
                           e.dataTransfer.effectAllowed = 'copyMove'
                           e.dataTransfer.setData('text/plain', bot.id)
                           e.dataTransfer.setData(BOT_DRAG_MIME, bot.id)
+                          setFloatingGhost(e, e.currentTarget)
                         }}
-                        onDragEnd={() => {
-                          setDragId(null)
-                          setDropAt(null)
-                        }}
+                        onDragEnd={endBotDrag}
                         onDragOver={(e) => {
                           if (!dragId) return
                           e.preventDefault()
-                          setDropAt(bot.id)
+                          e.stopPropagation()
+                          e.dataTransfer.dropEffect = 'move'
+                          clearExpand()
+                          const slot = slotFromPointer(e.clientY, e.currentTarget.getBoundingClientRect())
+                          const beforeId = slot === 'before' ? bot.id : (groupBots[i + 1]?.id ?? null)
+                          setDropAt({ groupId: group.id, beforeId })
                         }}
                         onDrop={(e) => {
                           e.preventDefault()
-                          if (dragId) reorderBot(dragId, group.id, bot.id)
-                          setDragId(null)
-                          setDropAt(null)
+                          e.stopPropagation()
+                          if (dragId && dropAt) reorderBot(dragId, dropAt.groupId, dropAt.beforeId)
+                          endBotDrag()
                         }}
                         className={cn(
-                          'relative',
-                          dragId === bot.id && 'opacity-40',
-                          dropAt === bot.id &&
-                            dragId !== bot.id &&
-                            'before:absolute before:inset-x-2 before:-top-px before:h-0.5 before:rounded-full before:bg-accent-500'
+                          'relative transition-opacity',
+                          dragId === bot.id && 'opacity-30'
                         )}
                       >
+                        {showLine(bot.id) && <span aria-hidden className={cn(LINE, '-top-[2px]')} />}
+                        {showLine(null) && i === groupBots.length - 1 && (
+                          <span aria-hidden className={cn(LINE, '-bottom-[2px]')} />
+                        )}
                         <BotRow bot={bot} layout="expanded" />
                       </li>
                     ))}
