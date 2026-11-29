@@ -27,6 +27,7 @@ import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
+import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
 
 export interface RoomTurnProgress {
   turn: number
@@ -893,8 +894,9 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           text: prompt,
           replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
           onAccepted: () => { accepted = true },
-          ...(trigger.attachments?.some((file) => file.dataBase64)
-            ? { attachments: trigger.attachments.filter((file) => file.dataBase64) }
+          // GOXF: only the files this platform takes; the rest reach it by name in the prompt.
+          ...(sendableAttachments(member.platform, trigger.attachments).length
+            ? { attachments: sendableAttachments(member.platform, trigger.attachments) }
             : {}),
           signal
         })
@@ -936,7 +938,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
 }
 
 /** GOXF: drop messages and keep each member's read cursor on the same next message. */
-function removeMessages(id: string, drop: (message: RoomMessage, index: number) => boolean) {
+export function removeMessages(id: string, drop: (message: RoomMessage, index: number) => boolean) {
   update(id, (r) => {
     const gone = r.messages.map(drop)
     const shift = (cursor: number) => cursor - gone.slice(0, cursor).filter(Boolean).length
@@ -998,7 +1000,7 @@ export async function submitBrief(
 ) {
   reconcileRooms(id)
   const room = roomById(id)
-  const text = input.trim() || (attachments.length ? '请看图片。' : references.length ? '请查看随附资料。' : '')
+  const text = input.trim() || (attachments.length ? attachmentOnlyText(attachments) : references.length ? '请查看随附资料。' : '')
   if (!room || !text) return
   const message: RoomMessage = {
     id: messageId, author, text, createdAt: Date.now(),

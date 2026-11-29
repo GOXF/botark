@@ -42,7 +42,7 @@ import { SlackPanel } from './SlackPanel'
 import { HandoffPanel } from './HandoffViews'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
-import { MemberStatusChip, MemberStatusLine } from './RoomMemberStatus'
+import { MemberStatusLine } from './RoomMemberStatus'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -258,10 +258,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                             ringClassName="ring-main"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <p className="min-w-0 truncate text-[13px] font-medium text-ink">{m.name}</p>
-                              {statuses[m.botId] && <MemberStatusChip column={statuses[m.botId]!.column} />}
-                            </div>
+                            <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
                             <MemberStatusLine status={statuses[m.botId]}
                               fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
                           </div>

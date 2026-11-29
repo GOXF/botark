@@ -1,6 +1,7 @@
 import type { AttachmentMeta, MuseMediaPart, MuseOptionWidget, MuseRichWidget, MuseToolCall, PlatformId } from '@adapters/types'
 import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
+import { attachmentLabel } from './roomAttachments'
 
 export interface RoomMember {
   botId: string
@@ -30,7 +31,7 @@ export interface RoomMessage {
   author: string
   text: string
   references?: RoomReference[]
-  /** Pictures pasted with a human message; sent to the member that answers it. Not persisted with their data. */
+  /** Files pasted with a human message; sent to the member that answers it (if its platform takes them). Not persisted with their data. */
   attachments?: AttachmentMeta[]
   authorBotId?: string
   notice?: boolean
@@ -56,6 +57,8 @@ export interface RoomMessage {
     /** The 本轮… notice posted for this failure, removed with it. */
     noticeId?: string
   }>
+  /** GOXF: the user's emoji reactions, kept locally. */
+  reactions?: string[]
 }
 
 export interface CollabRoom {
@@ -255,7 +258,7 @@ export function classifyRoomReply(reply: string, speakerId: string, roster: Room
 function messageWithReferences(message: RoomMessage, text = message.text): string {
   return [
     text,
-    ...(message.attachments ?? []).map((file) => `[图片: ${file.name}]`),
+    ...(message.attachments ?? []).map(attachmentLabel),
     ...(message.references ?? []).map((ref) => `[Reference: ${ref.label}]\n${ref.text}`)
   ].join('\n\n')
 }

@@ -2,6 +2,7 @@ import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { HarkBrowserCard } from '../hark/HarkBrowserCard'
 import { HarkAskCards, useHarkAsks } from '../hark/HarkAskCard'
 import { MuseBrowserCard } from '../muse/MuseBrowserCard'
+import { museBrowserHint } from '../muse/museBrowserHint'
 import { lazy, memo, Suspense, useCallback, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AttachmentMeta, PlatformId } from '@adapters/types'
@@ -29,7 +30,6 @@ const NO_MESSAGES: ChatMessage[] = []
 const NO_ACCOUNTS: BotAccount[] = []
 const ChatComposer = memo(Composer)
 const ChatWebSession = memo(WebSessionPane)
-const MUSE_BROWSER_HINT = /浏览器|云电脑|(?:^|[_\W])(?:browser|computer|open[_ ]url|navigate|screenshot)(?=$|[_\W])/i
 
 const STARTERS = [
   t('What can you help me with?'),
@@ -244,11 +244,7 @@ export function ChatArea({
     ? messages.findLast((message) => message.role === 'bot' && message.accountId === activeAccount?.id)
     : undefined
   const latestMessage = messages.at(-1)
-  const museBrowserHint = Boolean(latestMessage && latestMessage.accountId === activeAccount?.id && (
-    latestMessage.richWidgets?.some((widget) => widget.kind === 'session_card' && widget.cardType !== 'vault') ||
-    latestMessage.tools?.some((tool) => MUSE_BROWSER_HINT.test(`${tool.name} ${tool.toolType ?? ''}`)) ||
-    MUSE_BROWSER_HINT.test(latestMessage.text)
-  ))
+  const museBrowserActive = latestMessage?.accountId === activeAccount?.id && museBrowserHint(latestMessage)
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -269,7 +265,7 @@ export function ChatArea({
               conversationId={bot.id} messages={messages} focusMessage={focusChatMessage} />
             {bot.platformId === 'meta-muse' && activeAccount && canSend && (
               <MuseBrowserCard accountId={activeAccount.id} sessionId={bot.activeSessionId}
-                replyId={latestMuseReply?.id} typing={typing} activeHint={museBrowserHint} />
+                replyId={latestMuseReply?.id} typing={typing} activeHint={museBrowserActive} />
             )}
             {messages.length === 0 && !typing ? (
               <ConversationIntro
