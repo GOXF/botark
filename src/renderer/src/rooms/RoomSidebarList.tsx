@@ -4,9 +4,9 @@ import { ChevronRight, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 
 import { useShallow } from 'zustand/react/shallow'
 import { ArkExportDocSvg, ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
 import { Button } from '@/components/ui/Button'
-import { BotAvatar } from '@/components/ui/Avatar'
 import { BotRow } from '@/components/sidebar/BotList'
 import { AddRoomMembersDialog } from './AddRoomMembersDialog'
+import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { Dialog } from '@/components/ui/Dialog'
 import { TextInput } from '@/components/ui/Field'
 import { InlineEdit } from '@/components/ui/InlineEdit'
@@ -79,35 +79,6 @@ function openSidebarRoom(id: string) {
   const { settingsOpen, setSettingsOpen, selectBot } = useBotStore.getState()
   if (settingsOpen) setSettingsOpen(false)
   selectBot(id)
-}
-
-/** GOXF: a group shows one avatar like a conversation row: the first member, plus a member-count badge. */
-function RoomLeadAvatar({ room, speaking }: { room: CollabRoom; speaking: boolean }) {
-  const lead = room.members[0]
-  const bot = useBotStore((s) => (lead ? s.bots.find((b) => b.id === lead.botId) : undefined))
-  return (
-    <span className="relative inline-flex shrink-0">
-      <BotAvatar
-        emoji={bot?.emoji ?? '🤖'}
-        seed={bot?.id ?? lead?.botId ?? room.id}
-        avatar={bot?.avatar}
-        avatarShape={bot?.avatarShape}
-        avatarColor={bot?.avatarColor}
-        platformId={lead?.platform}
-        isWorking={speaking}
-        size="md"
-        ringClassName="ring-canvas"
-      />
-      {room.members.length > 1 && (
-        <span
-          aria-label={`${room.members.length} 位成员`}
-          className="absolute -right-1 -bottom-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink/55 px-1 text-[10px] leading-none font-semibold text-canvas tabular-nums ring-2 ring-canvas"
-        >
-          {room.members.length}
-        </span>
-      )}
-    </span>
-  )
 }
 
 const RoomSidebarItem = memo(function RoomSidebarItem({
@@ -195,7 +166,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
             selected && compact && 'ring-1 ring-line-strong'
           )}
         >
-          <RoomLeadAvatar room={room} speaking={Boolean(speaker)} />
+          <RoomAvatarCluster members={room.members} speaking={Boolean(speaker)} size="md" ringClassName="ring-canvas" />
           {compact ? (
             <>
               {room.pinned && <Pin aria-hidden className="absolute top-0.5 left-0.5 size-3 text-ink-muted" />}

@@ -169,7 +169,7 @@ function PlainCardView({ card }: { card: Card }) {
         {bot ? (
           <BotAvatar emoji={bot.emoji} seed={bot.id} avatar={bot.avatar} avatarShape={bot.avatarShape} avatarColor={bot.avatarColor} platformId={bot.platformId} size="xs" />
         ) : room ? (
-          <RoomAvatarCluster members={room.members.slice(0, 3)} size="xs" />
+          <RoomAvatarCluster members={room.members} size="xs" />
         ) : null}
         <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{card.title}</span>
         {card.room && <span className="shrink-0 rounded-full bg-hover px-1.5 text-[11px] text-ink-muted">群聊</span>}
