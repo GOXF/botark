@@ -438,3 +438,9 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 已合并 #17（7c887dc，squash）：群聊回复多条分开认 [HANDOFF]/[FINAL]（新 `rooms/replyParts.ts`，去重已发内容）；迟到回复照常分类、派单（`continueWithLatePost` + `submitBrief({continueFrom})`）；Hark 成员回复超时 30 分钟。v25 效果图入库；v24 效果图去掉示例账号名。
 - 测试版 v0.17.1-goxf.dev.7c887dc。未真机。
 - 进行中：#18 重构 + 四路补齐协作功能（见各草稿 PR）。缺口清单在项目私有笔记。
+
+### 2026-11-29 13:00 北京 · 协作补齐会话功能（25 项）
+- 依次 squash 合并：#18 重构（75f01e8，RoomView 拆出 RoomCreate/RoomTranscript；代理测试改用 1 号端口修 CI 偶发 407）→ #20 成员动态条/需要你卡/审批卡/Hark 状态行/浏览器卡挪底部 dock（69315e5）→ #21 新消息提示/长回复折叠/右侧阅读/分页/日期线/思考提示（dfe43a2）→ #22 重试/任意附件/草稿保留/右键菜单/表情/分享页/掉线提示，输入框拆到 RoomComposer（be5aed6）→ #19 选项按钮/富组件/Grok 表单卡（d0ebffb）。
+- 门槛：typecheck、vitest 1117 通过、build 通过。测试版 v0.17.1-goxf.dev.d0ebffb。未真机。
+- 未确认：输入框上方 dock + 掉线提示叠起来的高度；翻页后最上方多一条日期线；人发图片点开放大（RoomPictures 已被 RoomAttachments 取代）未验；同一成员「重试」出现两处；管理员群里点选项会先交给管理员；Grok 表单提交后不自动跟一轮。
+- 待拆：roomStore.ts 1233 行、RoomInspectorPanel.tsx 472 行。
