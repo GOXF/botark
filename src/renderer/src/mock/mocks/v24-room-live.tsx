@@ -81,7 +81,7 @@ function MembersNow() {
             <BotAvatar emoji="🤖" seed={m.seed} platformId="hark" size="xs" />
             <div className="min-w-0">
               <p className="truncate text-[13px] font-medium text-ink">{m.name}</p>
-              <p className="truncate text-[11px] text-ink-muted">Hark · 4_razz_halters@i…</p>
+              <p className="truncate text-[11px] text-ink-muted">Hark · 示例账号</p>
             </div>
           </li>
         ))}
