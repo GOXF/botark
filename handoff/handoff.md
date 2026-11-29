@@ -426,4 +426,10 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 
 ## 2026-11-29 11:00 北京
 - 已合并 #15（f828af8）：Hark 后台工作时聊天底部显示状态。原因：旁白 `{line, visible, answered:true}` 被丢弃。另以侧栏「工作中」兜底显示「后台工作中…」。新文件 `useHarkChatLive.ts`、`HarkWorkBadge.tsx`。
-- 测试版 v0.17.1-goxf.dev.f828af8（构建中）。未真机验证。
+- 测试版 v0.17.1-goxf.dev.f828af8（已出包）。未真机验证。
+
+### 2026-11-29 11:45 北京
+- 已合并 #16（c188dbe，squash）：群聊显示成员实时状态。中间气泡显示已写内容 + 实时一行；顶部「@名字 · 正在…」；右侧成员状态标签（同任务板 classifyBot）+ 在做什么，标题「N 位在忙」。新文件 `rooms/roomLive.ts`、`memberStatus.ts`、`RoomMemberStatus.tsx`、`RoomLiveBubble.tsx`。
+- 测试版 v0.17.1-goxf.dev.c188dbe（构建中）。未真机验证。
+- 未确认：无 sessionId 的 activity 算到该账号，同账号同时在别处跑时可能串行。
+- 待拆：RoomView 1337、roomStore 1185、RoomInspectorPanel 475 行。
