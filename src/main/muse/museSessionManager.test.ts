@@ -159,9 +159,10 @@ describe('Muse session lifecycle', () => {
     type Internals = { sessions: Map<string, { botId: string; activeSessionId?: string }> }
     const session = (manager as unknown as Internals).sessions.get('account')!
     session.activeSessionId = 'direct-session'
-    const rpc = vi.spyOn(manager, 'rpc').mockResolvedValue({ session_id: 'room-session' })
-    await expect(manager.startSession('account')).resolves.toEqual({ sessionId: 'room-session' })
-    expect(rpc).toHaveBeenCalledWith('account', 'session.start', { method: '/api/session/start', params: {} })
+    const rpc = vi.spyOn(manager, 'rpc')
+    const { sessionId } = await manager.startSession('account')
+    expect(sessionId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(rpc).not.toHaveBeenCalled()
     expect(session.activeSessionId).toBe('direct-session')
     expect(session.botId).toBe('direct-bot')
     rpc.mockRestore()
