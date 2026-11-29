@@ -433,3 +433,8 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 测试版 v0.17.1-goxf.dev.c188dbe（构建中）。未真机验证。
 - 未确认：无 sessionId 的 activity 算到该账号，同账号同时在别处跑时可能串行。
 - 待拆：RoomView 1337、roomStore 1185、RoomInspectorPanel 475 行。
+
+### 2026-11-29 12:20 北京
+- 已合并 #17（7c887dc，squash）：群聊回复多条分开认 [HANDOFF]/[FINAL]（新 `rooms/replyParts.ts`，去重已发内容）；迟到回复照常分类、派单（`continueWithLatePost` + `submitBrief({continueFrom})`）；Hark 成员回复超时 30 分钟。v25 效果图入库；v24 效果图去掉示例账号名。
+- 测试版 v0.17.1-goxf.dev.7c887dc。未真机。
+- 进行中：#18 重构 + 四路补齐协作功能（见各草稿 PR）。缺口清单在项目私有笔记。
