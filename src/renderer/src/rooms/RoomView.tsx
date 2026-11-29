@@ -1,16 +1,19 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { RoomLiveBubble } from './RoomLiveBubble'
 import { useRoomLive } from './roomLive'
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { livePhrase } from './roomReading'
+import { RoomReadingLayout } from './RoomReadingPane'
+import { RoomJumpToLatest, RoomLoadEarlier } from './RoomScrollControls'
+import { useRoomScroll } from './useRoomScroll'
+import { useCallback, useEffect } from 'react'
 import {
   ChevronRight,
   Pin,
   PinOff
 } from 'lucide-react'
 import { TranscriptSearchBar, TranscriptSearchButton } from '@/components/chat/TranscriptSearchBar'
-import { revealTranscriptRow } from '@/lib/transcriptFocus'
-import { focusRoomMessage, ROOM_FOCUS_EVENT, takeRoomMessageFocus } from './roomFocus'
-import { HarkBrowserCard } from '@/components/hark/HarkBrowserCard'
+import { focusRoomMessage } from './roomFocus'
+import { RoomMemberDock } from './RoomMemberDock'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkComposeNewSvg,
@@ -35,25 +38,33 @@ import {
   togglePinRoom,
   useRooms
 } from './roomStore'
-import { markHandoffRead, takePendingFocus } from './handoff'
+import { markHandoffRead } from './handoff'
 import { HandoffBreadcrumb } from './HandoffViews'
 
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
 import { RoomTranscript } from './RoomTranscript'
 import { RoomComposer } from './RoomComposer'
 import { RoomShareDialog } from './RoomShareDialog'
+import type { RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
 
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
 
+const NO_MESSAGES: RoomMessage[] = []
+
+/** GOXF 阅读体验: the room with its right-side reading canvas. */
 export function RoomView({ id }: { id: string }) {
+  return <RoomReadingLayout roomId={id}><RoomConversation id={id} /></RoomReadingLayout>
+}
+
+function RoomConversation({ id }: { id: string }) {
   useDesktopLocale()
   const t = useT()
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
   const progress = useRooms((s) => s.turnProgress[id])
-  const liveLine = useRoomLive((s) => s.live[id]?.line)
+  const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
@@ -62,32 +73,7 @@ export function RoomView({ id }: { id: string }) {
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
 
-  const transcriptRef = useRef<HTMLDivElement>(null)
-  const followLatest = useRef(true)
-
-  useLayoutEffect(() => {
-    followLatest.current = true
-    const receiveFocus = () => {
-      const messageId = takeRoomMessageFocus(id)
-      if (!messageId) return
-      const row = transcriptRef.current?.querySelector<HTMLElement>(`[data-room-message-id="${CSS.escape(messageId)}"]`)
-      if (row) {
-        followLatest.current = false
-        revealTranscriptRow(row)
-      }
-    }
-    receiveFocus()
-    window.addEventListener(ROOM_FOCUS_EVENT, receiveFocus)
-    return () => window.removeEventListener(ROOM_FOCUS_EVENT, receiveFocus)
-  }, [id])
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const transcript = transcriptRef.current
-      if (transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [id, room?.messages.length, speaker])
+  const scroll = useRoomScroll(id, room?.messages ?? NO_MESSAGES)
 
   const insertMention = useCallback((memberName: string) => insertRoomMention(id, memberName), [id])
 
@@ -99,14 +85,6 @@ export function RoomView({ id }: { id: string }) {
   useEffect(() => {
     if (room?.handoffUnread) markHandoffRead(id)
   }, [id, room?.handoffUnread])
-
-  useEffect(() => {
-    const messageId = takePendingFocus(id)
-    if (!messageId) return
-    const el = transcriptRef.current?.querySelector<HTMLElement>(`[data-room-message="${CSS.escape(messageId)}"]`)
-    el?.scrollIntoView({ block: 'center' })
-    el?.animate([{ backgroundColor: 'var(--color-accent-50)' }, { backgroundColor: 'transparent' }], { duration: 1600 })
-  }, [id])
 
   if (!room) return <CreateRoom />
 
@@ -259,34 +237,31 @@ export function RoomView({ id }: { id: string }) {
           </div>
         </div>
       ) : (
-        <div ref={transcriptRef} onScroll={(event) => {
-          const view = event.currentTarget
-          followLatest.current = view.scrollHeight - view.scrollTop - view.clientHeight < 120
-        }} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-          <div className="flex flex-col gap-5">
-            <RoomTranscript
-              roomId={room.id}
-              members={room.members}
-              messages={room.messages}
-              finalId={room.finalId}
-              onMentionReply={insertMention}
-              onExport={exportMessage}
-            />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={scroll.scrollRef} onScroll={scroll.onScroll} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <div className="flex flex-col gap-5">
+              <RoomLoadEarlier hidden={scroll.hidden} onLoad={scroll.loadEarlier} />
+              <RoomTranscript
+                roomId={room.id}
+                members={room.members}
+                messages={scroll.visibleMessages}
+                finalId={room.finalId}
+                onMentionReply={insertMention}
+                onExport={exportMessage}
+              />
 
-            {speaker && (
-              <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
-                tools={liveTools} onStop={() => stopRoom(id)} />
-            )}
-
-            {/* GOXF: a Hark member's browser shows here too, as in its own chat. */}
-            {room.members.filter((m) => m.platform === 'hark' && m.sessionId).map((m) => (
-              <div key={JSON.stringify([m.accountId, m.sessionId])} className="mx-auto w-full max-w-[780px]">
-                <HarkBrowserCard accountId={m.accountId} sessionId={m.sessionId} />
-              </div>
-            ))}
+              {speaker && (
+                <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
+                  tools={liveTools} onStop={() => stopRoom(id)} />
+              )}
+            </div>
           </div>
+          <RoomJumpToLatest away={scroll.away} unseen={scroll.unseen} onJump={scroll.jumpToLatest} />
         </div>
       )}
+
+      {/* GOXF v25: members' browsers, 成员动态 and the cards that need you, over the composer. */}
+      <RoomMemberDock room={room} speaker={speaker} />
 
       <RoomComposer key={id} room={room} speaker={speaker} audience={audience} />
       <RoomShareDialog room={room} />
