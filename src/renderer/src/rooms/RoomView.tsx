@@ -1,6 +1,10 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { RoomLiveBubble } from './RoomLiveBubble'
 import { useRoomLive } from './roomLive'
+import { livePhrase } from './roomReading'
+import { RoomReadingLayout } from './RoomReadingPane'
+import { RoomJumpToLatest, RoomLoadEarlier } from './RoomScrollControls'
+import { useRoomScroll } from './useRoomScroll'
 import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
@@ -11,8 +15,7 @@ import {
   Square
 } from 'lucide-react'
 import { TranscriptSearchBar, TranscriptSearchButton } from '@/components/chat/TranscriptSearchBar'
-import { revealTranscriptRow } from '@/lib/transcriptFocus'
-import { focusRoomMessage, ROOM_FOCUS_EVENT, takeRoomMessageFocus } from './roomFocus'
+import { focusRoomMessage } from './roomFocus'
 import { HarkBrowserCard } from '@/components/hark/HarkBrowserCard'
 import { AttachmentChips } from '@/components/chat/AttachmentChips'
 import { createAttachmentDraft, type DraftAttachment } from '@/components/chat/attachmentDraft'
@@ -52,7 +55,7 @@ import {
   useRooms
 } from './roomStore'
 import { WorkspaceTools } from './WorkspaceTools'
-import { markHandoffRead, takePendingFocus } from './handoff'
+import { markHandoffRead } from './handoff'
 import { HandoffBreadcrumb } from './HandoffViews'
 
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
@@ -61,16 +64,22 @@ import { onlyPictures, ReferenceList, RoomTranscript, saveImage, type ImagePrevi
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
 
 const MAX_COMPOSER_HEIGHT = 200
+const NO_MESSAGES: RoomMessage[] = []
 const trailingMention = new RegExp(`${mentionStartPattern}([^@＠\\r\\n]*)$`, 'u')
 
+/** GOXF 阅读体验: the room with its right-side reading canvas. */
 export function RoomView({ id }: { id: string }) {
+  return <RoomReadingLayout roomId={id}><RoomConversation id={id} /></RoomReadingLayout>
+}
+
+function RoomConversation({ id }: { id: string }) {
   useDesktopLocale()
   const t = useT()
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
   const progress = useRooms((s) => s.turnProgress[id])
-  const liveLine = useRoomLive((s) => s.live[id]?.line)
+  const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
@@ -87,8 +96,7 @@ export function RoomView({ id }: { id: string }) {
   const [dragging, setDragging] = useState(false)
   const [multiline, setMultiline] = useState(false)
   const [mentionCursor, setMentionCursor] = useState(0)
-  const transcriptRef = useRef<HTMLDivElement>(null)
-  const followLatest = useRef(true)
+  const scroll = useRoomScroll(id, room?.messages ?? NO_MESSAGES)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const resize = useCallback(() => {
@@ -102,30 +110,6 @@ export function RoomView({ id }: { id: string }) {
   useLayoutEffect(() => {
     resize()
   }, [id, text, resize])
-
-  useLayoutEffect(() => {
-    followLatest.current = true
-    const receiveFocus = () => {
-      const messageId = takeRoomMessageFocus(id)
-      if (!messageId) return
-      const row = transcriptRef.current?.querySelector<HTMLElement>(`[data-room-message-id="${CSS.escape(messageId)}"]`)
-      if (row) {
-        followLatest.current = false
-        revealTranscriptRow(row)
-      }
-    }
-    receiveFocus()
-    window.addEventListener(ROOM_FOCUS_EVENT, receiveFocus)
-    return () => window.removeEventListener(ROOM_FOCUS_EVENT, receiveFocus)
-  }, [id])
-
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const transcript = transcriptRef.current
-      if (transcript && followLatest.current) transcript.scrollTop = transcript.scrollHeight
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [id, room?.messages.length, speaker])
 
   useEffect(() => {
     const onAppend = (event: Event) => {
@@ -176,14 +160,6 @@ export function RoomView({ id }: { id: string }) {
   useEffect(() => {
     if (room?.handoffUnread) markHandoffRead(id)
   }, [id, room?.handoffUnread])
-
-  useEffect(() => {
-    const messageId = takePendingFocus(id)
-    if (!messageId) return
-    const el = transcriptRef.current?.querySelector<HTMLElement>(`[data-room-message="${CSS.escape(messageId)}"]`)
-    el?.scrollIntoView({ block: 'center' })
-    el?.animate([{ backgroundColor: 'var(--color-accent-50)' }, { backgroundColor: 'transparent' }], { duration: 1600 })
-  }, [id])
 
   const mentionMatch = trailingMention.exec(text)
   const rawQuery = mentionMatch?.[1] ?? ''
@@ -396,15 +372,14 @@ export function RoomView({ id }: { id: string }) {
           </div>
         </div>
       ) : (
-        <div ref={transcriptRef} onScroll={(event) => {
-          const view = event.currentTarget
-          followLatest.current = view.scrollHeight - view.scrollTop - view.clientHeight < 120
-        }} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scroll.scrollRef} onScroll={scroll.onScroll} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           <div className="flex flex-col gap-5">
+            <RoomLoadEarlier hidden={scroll.hidden} onLoad={scroll.loadEarlier} />
             <RoomTranscript
               roomId={room.id}
               members={room.members}
-              messages={room.messages}
+              messages={scroll.visibleMessages}
               finalId={room.finalId}
               onMentionReply={insertMention}
               onExport={exportMessage}
@@ -422,6 +397,8 @@ export function RoomView({ id }: { id: string }) {
               </div>
             ))}
           </div>
+        </div>
+        <RoomJumpToLatest away={scroll.away} unseen={scroll.unseen} onJump={scroll.jumpToLatest} />
         </div>
       )}
 
