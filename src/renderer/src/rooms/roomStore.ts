@@ -25,6 +25,7 @@ import {
 import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackRoomTurn } from './roomLive'
+import { joinReplyParts, postedBodies } from './replyParts'
 
 export interface RoomTurnProgress {
   turn: number
@@ -650,6 +651,8 @@ export const NO_REPLY_ERROR = '已送达，但没有收到回复'
 
 /** GOXF: how long a group turn waits in silence for a reply once the member took the message. */
 export const ROOM_REPLY_TIMEOUT_MS = 10 * 60_000
+/** GOXF: Hark often works (browser, builds) for well over 10 minutes before its first message. */
+export const HARK_ROOM_REPLY_TIMEOUT_MS = 30 * 60_000
 /** GOXF: after a delivered turn went unanswered, a reply that still turns up is put in the group. */
 const LATE_REPLY_WINDOW_MS = 20 * 60_000
 
@@ -687,9 +690,16 @@ function watchLateReply(
   }
   const post = () => {
     stop()
-    const text = [...texts.values()].join('\n\n').trim()
-    if (!text) return
+    const room = roomById(roomId)
+    if (!room) return
+    const joined = joinReplyParts([...texts.values()], postedBodies(room.messages, member.botId))
+    const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
+    const text = classified?.text.trim()
+    const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
+    if (!classified || (!text && !targets.length)) return
+    const postId = createId('post')
     update(roomId, (r) => {
+      if (classified.kind === 'final') r = { ...r, finalId: postId }
       const trigger = r.messages.find((m) => m.id === triggerId)
       const failure = trigger?.failures?.find((f) => f.botId === member.botId)
       return {
@@ -700,10 +710,15 @@ function watchLateReply(
             .map((m) => m.id === triggerId && m.failures
               ? { ...m, failures: m.failures.filter((f) => f.botId !== member.botId) }
               : m),
-          { id: createId('post'), author: member.name, authorBotId: member.botId, text, createdAt: Date.now() }
+          {
+            id: postId, author: member.name, authorBotId: member.botId, text: classified.text, createdAt: Date.now(),
+            ...(classified.kind === 'final' ? { final: true } : {})
+          }
         ]
       }
     })
+    // The late reply's handoffs still go out, as if it had arrived in time.
+    if (targets.length) continueWithLatePost(roomId, postId, targets)
   }
   const unsubscribe = adapter.onMessage((m) => {
     if (m.conversationId !== conversationId || m.accountId !== member.accountId || !m.text.trim()) return
@@ -712,6 +727,22 @@ function watchLateReply(
     settle = setTimeout(post, 3_000)
   })
   const expire = setTimeout(stop, LATE_REPLY_WINDOW_MS)
+}
+
+/** GOXF: hand a late reply's @/HANDOFF on — into the running round, or a new one started from that post. */
+function continueWithLatePost(roomId: string, postId: string, targets: string[]) {
+  const room = roomById(roomId)
+  const post = room?.messages.find((m) => m.id === postId)
+  if (!room || !post) return
+  const members = targets.flatMap((botId) => room.members.filter((m) => m.botId === botId))
+  if (!members.length) return
+  const live = runs.get(roomId)
+  if (live?.queue) {
+    for (const member of members)
+      if (!live.queue.some((q) => q.member.botId === member.botId)) live.queue.push({ member, trigger: post, handoff: post })
+    return
+  }
+  void submitBrief(roomId, post.text, { author: post.author, messageId: post.id, continueFrom: members })
 }
 
 async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal) {
@@ -850,7 +881,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           agentId: member.agentId,
           hermesSessionKey,
           text: prompt,
-          replyTimeoutMs: ROOM_REPLY_TIMEOUT_MS,
+          replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
           onAccepted: () => { accepted = true },
           ...(trigger.attachments?.some((file) => file.dataBase64)
             ? { attachments: trigger.attachments.filter((file) => file.dataBase64) }
@@ -870,7 +901,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
         )
     })
     signal.throwIfAborted()
-    const text = [...replies.values()].join('\n\n')
+    const text = joinReplyParts([...replies.values()], postedBodies(roomById(room.id)?.messages ?? [], member.botId))
     if (!text && !media.length) {
       watchLateReply(room.id, member, adapter, conversationId, trigger.id)
       throw new RoomTurnError(NO_REPLY_ERROR, true)
@@ -940,7 +971,7 @@ export function resendRoomMessage(id: string, messageId: string) {
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
@@ -951,6 +982,8 @@ export async function submitBrief(
     start?: boolean
     /** GOXF: typed while a round runs — goes to whoever is answering (or the administrator) next, without interrupting. */
     followUp?: boolean
+    /** GOXF: the post is already in the room (a late reply); start a round with these members on it. */
+    continueFrom?: RoomMember[]
   } = {}
 ) {
   reconcileRooms(id)
@@ -987,9 +1020,11 @@ export async function submitBrief(
   const signal = controller.signal
   runs.set(id, run)
   try {
-    update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
+    const existing = continueFrom && room.messages.find((m) => m.id === messageId)
+    if (existing) update(id, (r) => ({ ...r, finalId: undefined }))
+    else update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
-    const initial = coordinator ? [coordinator] : mentions(text, room.members)
+    const initial = existing ? [...continueFrom] : coordinator ? [coordinator] : mentions(text, room.members)
     if (!initial.length && room.mode === 'auto') {
       const { accounts } = useBotStore.getState()
       const first = room.members.find((member) => {
@@ -1000,7 +1035,7 @@ export async function submitBrief(
       if (first) initial.push(first)
     }
     const queue: Array<{ member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage }> =
-      initial.map((member) => ({ member, trigger: message }))
+      initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}) }))
     run.queue = queue
     if (room.members.length === 0) {
       setError(id, '群聊没有可对话的成员')
