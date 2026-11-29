@@ -51,18 +51,10 @@ export function dayBreaks(messages: ReadonlyArray<RoomMessage>): Set<string> {
 }
 
 /** Same rule as MessageBubble: a long or structured reply reads as an article card. */
-export function isLongRoomReply(text: string): boolean {
-  return text.length > 360 && (/(^|\n)#{1,4}\s+|\n\|.+\|\n|```/.test(text) || text.length > 800)
-}
+export { isLongReply as isLongRoomReply, firstHeading as replyTitle } from '@/lib/replySplit'
 
 /** Longer than this, the article card shows a preview with 展开全文. */
 export const ARTICLE_PREVIEW_CHARS = 720
-
-/** The reply's first heading, or undefined when it has none. */
-export function replyTitle(text: string): string | undefined {
-  const match = /^(?:---[\s\S]*?---\s*)?#+\s+(.+)$/m.exec(text)
-  return match?.[1]?.replace(/[*`]/g, '').trim() || undefined
-}
 
 /** Live status phrase with its emoji, like TypingIndicator ("🔎 正在检查代码仓库。"). */
 export function livePhrase(live: { line?: string; emoji?: string } | undefined): string {

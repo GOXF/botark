@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button'
 import { ConnectorIcon } from '@/components/ui/ConnectorIcon'
 import { SwitchPill } from '@/components/ui/Controls'
 import { Select } from '@/components/ui/Select'
+import { firstHeading, splitLongReply } from '@/lib/replySplit'
 import { MarkdownText } from './MarkdownText'
 import { getMessageMedia, MediaPreview, UserAttachmentItem, WorkspaceImage } from './MediaPreview'
 import { SessionInteractiveCard } from './SessionInteractiveCard'
@@ -1087,12 +1088,11 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
       .catch(() => setReactedEmoji(null))
   }
 
-  const isLongMarkdownReport =
-    !mine &&
-    message.text.length > 360 &&
-    (/(^|\n)#{1,4}\s+|\n\|.+\|\n|```/.test(message.text) || message.text.length > 800)
-  const reportTitleMatch = !mine ? /^(?:---[\s\S]*?---\s*)?#+\s+(.+)$/m.exec(message.text) : null
-  const reportTitle = reportTitleMatch?.[1]?.replace(/[*`]/g, '').trim() || desktopCopy("文章 / 报告文档", "Articles / Report Documents")
+  // GOXF 阅读体验: same split as the group chat — a short opening stays a bubble, the long part is the card.
+  const replySplit = !mine ? splitLongReply(message.text) : null
+  const isLongMarkdownReport = Boolean(replySplit)
+  const reportText = replySplit?.article ?? message.text
+  const reportTitle = (replySplit ? replySplit.title : !mine && firstHeading(message.text)) || desktopCopy("文章 / 报告文档", "Articles / Report Documents")
 
   const copyMessageText = () => {
     if (!message.text) return
@@ -1283,6 +1283,23 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
       {/* 3. Message text or structured inline Article / Document Card */}
       {message.text &&
         (isLongMarkdownReport ? (
+          <>
+          {replySplit?.lead && (
+            <div className="mb-1.5 max-w-[78%] rounded-[18px] bg-bubble px-3.5 py-2 text-[14px] leading-6 text-ink">
+              <MarkdownText
+                text={replySplit.lead}
+                suppressWorkspaceImages={media.length > 0}
+                onLinkClick={handleMarkdownLinkClick}
+                onFileLinkClick={(path, label) =>
+                  openDocument({
+                    accountId: message.accountId,
+                    title: label || path.split('/').pop() || 'Document',
+                    path
+                  })
+                }
+              />
+            </div>
+          )}
           <div className="w-full max-w-[82%] overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
             {/* Article Card Header */}
             <div className="flex items-center justify-between gap-3 border-b border-line bg-sunken/40 px-4 py-2.5">
@@ -1292,7 +1309,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
                   openDocument({
                     accountId: message.accountId,
                     title: reportTitle,
-                    markdown: message.text,
+                    markdown: reportText,
                     mimeType: 'text/markdown'
                   })
                 }
@@ -1303,11 +1320,11 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13.5px] font-semibold text-ink">{reportTitle}</span>
-                  <span className="block truncate text-[11px] text-ink-muted">{desktopCopy("Markdown 文章卡片 · ", "Markdown article · ")}{message.text.length}{desktopCopy(" 字 · 支持右侧画布沉浸阅读", " characters · Read in the side panel")}</span>
+                  <span className="block truncate text-[11px] text-ink-muted">{desktopCopy("Markdown 文章卡片 · ", "Markdown article · ")}{reportText.length}{desktopCopy(" 字 · 支持右侧画布沉浸阅读", " characters · Read in the side panel")}</span>
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1.5">
-                {message.text.length > 720 && (
+                {reportText.length > 720 && (
                   <button
                     type="button"
                     onClick={() => setArticleExpanded((v) => !v)}
@@ -1323,7 +1340,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
                     openDocument({
                       accountId: message.accountId,
                       title: reportTitle,
-                      markdown: message.text,
+                      markdown: reportText,
                       mimeType: 'text/markdown'
                     })
                   }
@@ -1337,11 +1354,11 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
             <div
               className={cn(
                 'relative px-5 py-4 text-[14px] leading-[1.68] text-ink',
-                !articleExpanded && message.text.length > 720 && 'max-h-[340px] overflow-hidden'
+                !articleExpanded && reportText.length > 720 && 'max-h-[340px] overflow-hidden'
               )}
             >
               <MarkdownText
-                text={message.text}
+                text={replySplit?.body ?? reportText}
                 suppressWorkspaceImages={media.length > 0}
                 onLinkClick={handleMarkdownLinkClick}
                 onFileLinkClick={(path, label) =>
@@ -1352,25 +1369,25 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
                   })
                 }
               />
-              {!articleExpanded && message.text.length > 720 && (
+              {!articleExpanded && reportText.length > 720 && (
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-surface via-surface/85 to-transparent" />
               )}
             </div>
 
-            {!articleExpanded && message.text.length > 720 && (
+            {!articleExpanded && reportText.length > 720 && (
               <div className="flex items-center justify-between border-t border-line/70 bg-sunken/25 px-4 py-1.5 text-[11.5px] text-ink-secondary">
                 <button
                   type="button"
                   onClick={() => setArticleExpanded(true)}
                   className="font-medium text-ink-secondary hover:text-ink"
-                >{desktopCopy("点击展开完整长文（共 ", "Expand full text (")}{message.text.length}{desktopCopy(" 字）", " characters)")}</button>
+                >{desktopCopy("点击展开完整长文（共 ", "Expand full text (")}{reportText.length}{desktopCopy(" 字）", " characters)")}</button>
                 <button
                   type="button"
                   onClick={() =>
                     openDocument({
                       accountId: message.accountId,
                       title: reportTitle,
-                      markdown: message.text,
+                      markdown: reportText,
                       mimeType: 'text/markdown'
                     })
                   }
@@ -1379,6 +1396,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
               </div>
             )}
           </div>
+          </>
         ) : (
           <div
             className={cn(
