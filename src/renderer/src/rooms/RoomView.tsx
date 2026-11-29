@@ -1,67 +1,50 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { RoomLiveBubble } from './RoomLiveBubble'
 import { useRoomLive } from './roomLive'
-import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import {
-  ArrowUp,
   ChevronRight,
   Pin,
-  PinOff,
-  Square
+  PinOff
 } from 'lucide-react'
 import { TranscriptSearchBar, TranscriptSearchButton } from '@/components/chat/TranscriptSearchBar'
 import { revealTranscriptRow } from '@/lib/transcriptFocus'
 import { focusRoomMessage, ROOM_FOCUS_EVENT, takeRoomMessageFocus } from './roomFocus'
 import { HarkBrowserCard } from '@/components/hark/HarkBrowserCard'
-import { AttachmentChips } from '@/components/chat/AttachmentChips'
-import { createAttachmentDraft, type DraftAttachment } from '@/components/chat/attachmentDraft'
-import { ImageLightbox } from '@/components/chat/ImageLightbox'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkComposeNewSvg,
   ArkDrawerToggleSvg,
   ArkExportDocSvg,
-  ArkMentionLoopSvg,
   ArkSlackWeaveSvg
 } from '@/components/ui/ArkGlyphs'
-import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
-import { Menu, MenuContent, MenuItem, MenuTrigger, MENU_SURFACE } from '@/components/ui/Menu'
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/Menu'
 import { cn } from '@/lib/cn'
 import { useT } from '@/lib/i18n'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
-import {
-  mentionStartPattern,
-  normalizeMentionName,
-  roomRecipient,
-  type RoomMessage,
-  type RoomReference
-} from './model'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
   roomSlackDestination,
   stopRoom,
-  submitBrief,
   togglePinRoom,
   useRooms
 } from './roomStore'
-import { WorkspaceTools } from './WorkspaceTools'
 import { markHandoffRead, takePendingFocus } from './handoff'
 import { HandoffBreadcrumb } from './HandoffViews'
 
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
-import { onlyPictures, ReferenceList, RoomTranscript, saveImage, type ImagePreview } from './RoomTranscript'
+import { RoomTranscript } from './RoomTranscript'
+import { RoomComposer } from './RoomComposer'
+import { RoomShareDialog } from './RoomShareDialog'
+import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
 
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
-
-const MAX_COMPOSER_HEIGHT = 200
-const trailingMention = new RegExp(`${mentionStartPattern}([^@＠\\r\\n]*)$`, 'u')
 
 export function RoomView({ id }: { id: string }) {
   useDesktopLocale()
@@ -79,29 +62,8 @@ export function RoomView({ id }: { id: string }) {
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
 
-  const [text, setText] = useState('')
-  const [references, setReferences] = useState<RoomReference[]>([])
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
-  const [draft] = useState(() => createAttachmentDraft(setAttachments))
-  const [preview, setPreview] = useState<ImagePreview | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [multiline, setMultiline] = useState(false)
-  const [mentionCursor, setMentionCursor] = useState(0)
   const transcriptRef = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-
-  const resize = useCallback(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, MAX_COMPOSER_HEIGHT)}px`
-    setMultiline(el.scrollHeight > 40)
-  }, [])
-
-  useLayoutEffect(() => {
-    resize()
-  }, [id, text, resize])
 
   useLayoutEffect(() => {
     followLatest.current = true
@@ -127,46 +89,7 @@ export function RoomView({ id }: { id: string }) {
     return () => cancelAnimationFrame(frame)
   }, [id, room?.messages.length, speaker])
 
-  useEffect(() => {
-    const onAppend = (event: Event) => {
-      const detail = (event as CustomEvent<{ roomId: string; reference: RoomReference }>).detail
-      if (!detail || detail.roomId !== id) return
-      setReferences((prev) => [...prev, detail.reference])
-      requestAnimationFrame(() => {
-        resize()
-        textareaRef.current?.focus()
-      })
-    }
-    window.addEventListener('botark:room-append-draft', onAppend)
-    const onRestore = (event: Event) => {
-      const detail = (event as CustomEvent<{ roomId: string; message: RoomMessage }>).detail
-      if (!detail || detail.roomId !== id) return
-      setText(detail.message.text)
-      setReferences(detail.message.references ?? [])
-      requestAnimationFrame(() => {
-        resize()
-        textareaRef.current?.focus()
-      })
-    }
-    window.addEventListener('botark:room-restore-draft', onRestore)
-    return () => {
-      window.removeEventListener('botark:room-append-draft', onAppend)
-      window.removeEventListener('botark:room-restore-draft', onRestore)
-    }
-  }, [id, resize])
-
-  const insertMention = useCallback((memberName: string) => {
-    setText((previous) => {
-      const start = trailingMention.exec(previous)?.index
-      return start !== undefined
-        ? `${previous.slice(0, start)}@${memberName} `
-        : `${previous}${previous && !/\s$/.test(previous) ? ' ' : ''}@${memberName} `
-    })
-    setMentionCursor(0)
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus()
-    })
-  }, [])
+  const insertMention = useCallback((memberName: string) => insertRoomMention(id, memberName), [id])
 
   const exportMessage = useCallback((messageId: string) => {
     const current = useRooms.getState().rooms.find((r) => r.id === id)
@@ -185,71 +108,12 @@ export function RoomView({ id }: { id: string }) {
     el?.animate([{ backgroundColor: 'var(--color-accent-50)' }, { backgroundColor: 'transparent' }], { duration: 1600 })
   }, [id])
 
-  const mentionMatch = trailingMention.exec(text)
-  const rawQuery = mentionMatch?.[1] ?? ''
-  const query = normalizeMentionName(rawQuery)
-  const closeAfterExact =
-    Boolean(mentionMatch) &&
-    /\s$/.test(rawQuery) &&
-    room?.members.some((m) => normalizeMentionName(m.name) === query) &&
-    !room.members.some((m) => {
-      const name = normalizeMentionName(m.name)
-      return name.startsWith(`${query} `) || name.startsWith(`${query}·`)
-    })
-  const mentionCandidates =
-    room && mentionMatch && !closeAfterExact
-      ? room.members.filter((m) =>
-          normalizeMentionName(m.name).includes(query)
-        )
-      : []
-
-  const recipient = room?.members.find((m) => m.botId === room.coordinatorId)?.name ?? room?.title ?? ''
-  const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, recipient, mentionCandidates.length > 0)
   if (!room) return <CreateRoom />
-
-  const pictures = draft.forSend()
-  const canSend = Boolean(pictures && (text.trim() || references.length || pictures.length))
-  const submit = () => {
-    if (!canSend || !pictures) return
-    void submitBrief(id, text, { references, attachments: pictures, followUp: true })
-    setText('')
-    setReferences([])
-    draft.clear()
-    setMentionCursor(0)
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (prompts.handleKey(e)) return
-    if (mentionCandidates.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        setMentionCursor((c) => (c + 1) % mentionCandidates.length)
-        return
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setMentionCursor((c) => (c - 1 + mentionCandidates.length) % mentionCandidates.length)
-        return
-      }
-      if ((e.key === 'Enter' || e.key === 'Tab') && !e.nativeEvent.isComposing) {
-        e.preventDefault()
-        const picked = mentionCandidates[mentionCursor] ?? mentionCandidates[0]
-        if (picked) insertMention(picked.name)
-        return
-      }
-    }
-
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      submit()
-    }
-  }
 
   const speakingMember = speaker ? room.members.find((m) => m.name === speaker) : undefined
   const speakingBot = speakingMember
     ? bots.find((b) => b.id === speakingMember.botId)
     : undefined
-  const hermesAccount = room.members.find((m) => m.platform === 'hermes')?.accountId
   const slackDestination = roomSlackDestination(room)
   const slackLabel = (slackDestination?.channel ?? room.slackChannel ?? audience?.replace(/^Slack\s+/, ''))?.trim()
 
@@ -322,6 +186,8 @@ export function RoomView({ id }: { id: string }) {
               <MenuContent align="end">
                 <MenuItem onSelect={() => exportRoomMarkdownFile(room)}>{t('Download Markdown (.md)')}</MenuItem>
                 <MenuItem onSelect={() => exportRoomJsonFile(room)}>{t('Download JSON (.json)')}</MenuItem>
+                <MenuSeparator />
+                <MenuItem onSelect={() => openRoomShare(id)}>{desktopCopy("生成分享页…", "Create share page…")}</MenuItem>
               </MenuContent>
             </Menu>
           )}
@@ -383,10 +249,7 @@ export function RoomView({ id }: { id: string }) {
                 size="sm"
                 onClick={() => {
                   const lead = room.members[0]?.name
-                  setText(lead ? `@${lead} ${sc.prompt}` : sc.prompt)
-                  requestAnimationFrame(() => {
-                    textareaRef.current?.focus()
-                  })
+                  setRoomDraft(id, lead ? `@${lead} ${sc.prompt}` : sc.prompt)
                 }}
                 className="h-8 text-[13px] font-normal"
               >
@@ -425,170 +288,8 @@ export function RoomView({ id }: { id: string }) {
         </div>
       )}
 
-      {/* Clean Grok Pill Composer */}
-      <div className="shrink-0 px-6 pt-2 pb-5">
-        <div className="relative mx-auto max-w-[820px] px-2">
-          {prompts.menu}
-          {mentionCandidates.length > 0 && (
-            <div
-              role="listbox"
-              aria-label={desktopCopy("提及成员", "Mention members")}
-              className={cn(
-                'absolute bottom-full left-2 z-30 mb-2 flex w-64 flex-col gap-0.5 p-1.5',
-                MENU_SURFACE,
-                'animate-pop-lift'
-              )}
-            >
-              {mentionCandidates.map((m, idx) => {
-                const bot = bots.find((b) => b.id === m.botId)
-                const active = idx === mentionCursor
-                return (
-                  <button
-                    key={m.botId}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onMouseEnter={() => setMentionCursor(idx)}
-                    onClick={() => insertMention(m.name)}
-                    className={cn(
-                      'flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors',
-                      active ? 'bg-hover text-ink' : 'text-ink-secondary hover:bg-hover'
-                    )}
-                  >
-                    <BotAvatar
-                      emoji={bot?.emoji ?? '🤖'}
-                      seed={bot?.id ?? m.botId}
-                      avatar={bot?.avatar}
-                      avatarShape={bot?.avatarShape}
-                      avatarColor={bot?.avatarColor}
-                      platformId={m.platform}
-                      size="xs"
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium text-ink">
-                      {m.name}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
-          {preview && (
-            <ImageLightbox src={preview.src} alt={preview.name} filename={preview.name}
-              onSave={() => saveImage(preview)} onClose={() => setPreview(null)} />
-          )}
-          <div
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('Files')) {
-                e.preventDefault()
-                e.stopPropagation()
-                setDragging(true)
-              }
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(e) => {
-              if (!onlyPictures(e.dataTransfer.files).length) return
-              e.preventDefault()
-              e.stopPropagation()
-              setDragging(false)
-              void draft.add(onlyPictures(e.dataTransfer.files))
-            }}
-            className={cn(
-              'border border-line-strong bg-surface p-[7px] shadow-card transition-[border-color,box-shadow,border-radius] duration-200',
-              multiline || attachments.length > 0 ? 'rounded-[18px]' : 'rounded-[22px]',
-              'focus-within:border-ink/20',
-              dragging && 'border-accent-600 ring-4 ring-accent-100'
-            )}
-          >
-            <AttachmentChips attachments={attachments} onRemove={(fileId) => draft.remove(fileId)} onPreview={setPreview} />
-            {references.length > 0 && (
-              <ReferenceList references={references} onRemove={(index) =>
-                setReferences((prev) => prev.filter((_, i) => i !== index))
-              } />
-            )}
-            <div className="flex items-end gap-0.5">
-              <IconButton
-                label={desktopCopy("提及成员 (@)", "Mention members (@)")}
-                onClick={() => {
-                  setText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@`)
-                  requestAnimationFrame(() => textareaRef.current?.focus())
-                }}
-              >
-                <ArkMentionLoopSvg />
-              </IconButton>
-
-              {prompts.button}
-              <WorkspaceTools
-                scope={id}
-                recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
-                hermesAccount={hermesAccount}
-                variant="popover"
-                append={(reference) => {
-                  setReferences((prev) => [...prev, reference])
-                  requestAnimationFrame(() => {
-                    resize()
-                    textareaRef.current?.focus()
-                  })
-                }}
-              />
-
-              <textarea
-                {...prompts.textareaProps}
-                ref={textareaRef}
-                value={text}
-                rows={1}
-                onChange={(e) => {
-                  prompts.sync(e.currentTarget)
-                  setText(e.target.value)
-                  setMentionCursor(0)
-                }}
-                onKeyDown={onKeyDown}
-                onPaste={(e) => {
-                  if (onlyPictures(e.clipboardData.files).length > 0) {
-                    e.preventDefault()
-                    void draft.add(onlyPictures(e.clipboardData.files))
-                  }
-                }}
-                placeholder={
-                  !room.coordinatorId && room.mode === 'manual'
-                    ? desktopCopy("当前为手动 @ 模式，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
-                    : desktopCopy("发消息，或输入 @ 点名接力…", "Send a message or @mention a member…")
-                }
-                aria-label={desktopCopy("发消息到 {0}", "Message {0}", [(room.title)])}
-                className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"
-              />
-
-              {speaker && !canSend ? (
-                <button
-                  type="button"
-                  onClick={() => stopRoom(id)}
-                  aria-label={desktopCopy("停止", "Stop")}
-                  title={desktopCopy("停止", "Stop")}
-                  className="press-icon grid size-8 shrink-0 place-items-center rounded-full bg-ink text-canvas hover:bg-ink/85"
-                >
-                  <Square className="size-3.5 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={submit}
-                  disabled={!canSend}
-                  aria-label={desktopCopy("发送", "Send")}
-                  title={desktopCopy("发送（Enter）", "Send (Enter)")}
-                  className={cn(
-                    'press-icon grid size-8 shrink-0 place-items-center rounded-full transition-colors',
-                    canSend
-                      ? 'bg-accent-600 text-white hover:bg-accent-700'
-                      : 'bg-hover text-ink-faint'
-                  )}
-                >
-                  <ArrowUp className="size-4" strokeWidth={2.25} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <RoomComposer key={id} room={room} speaker={speaker} audience={audience} />
+      <RoomShareDialog room={room} />
     </div>
   )
 }
