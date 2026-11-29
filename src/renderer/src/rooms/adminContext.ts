@@ -16,8 +16,10 @@ export interface MemberSnapshot {
   /** Latest line of the member's own conversation, already flattened. */
   last?: string
   lastAt?: number
-  /** Titles of the member's Hark projects that are working right now. */
+  /** Titles of the member's Hark projects that are working right now (the id when a title is missing). */
   working?: string[]
+  /** Only the working projects that have a real title (for the UI, which never shows ids). */
+  workingTitles?: string[]
 }
 
 const label = (c: BoardColumn) => BOARD_COLUMNS.find((x) => x.id === c)?.label ?? c
@@ -54,12 +56,14 @@ export function snapshotMembers(members: RoomMember[], exceptBotId?: string): Me
       accountStatus: accounts[bot.activeAccountId]?.status, lastDelivery: last?.delivery,
       lastRole: last?.role, unread: bot.unread
     }
-    const working = bot.platformId === 'hark'
-      ? bot.accountIds.flatMap((acc) => Object.entries(work.projects[acc] ?? {}).filter(([, p]) => p.working).map(([cid]) => titles[cid] || cid))
+    const workingIds = bot.platformId === 'hark'
+      ? bot.accountIds.flatMap((acc) => Object.entries(work.projects[acc] ?? {}).filter(([, p]) => p.working).map(([cid]) => cid))
       : []
+    const working = workingIds.map((cid) => titles[cid] || cid)
+    const workingTitles = workingIds.map((cid) => titles[cid]).filter((t): t is string => !!t)
     const text = last?.text.replace(/\s+/g, ' ').trim()
     return {
-      name: m.name, column: classifyBot(signals), working,
+      name: m.name, column: classifyBot(signals), working, workingTitles,
       ...(text ? { last: (last!.role === 'user' ? 'user: ' : '') + text, lastAt: last!.createdAt } : {})
     }
   })
