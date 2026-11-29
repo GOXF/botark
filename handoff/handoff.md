@@ -454,3 +454,8 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 合并后 typecheck、renderer 465 测试通过。测试版 v0.17.1-goxf.dev.59e2a98。均未真机。
 - 未确认：一对一「等待任务完成」最多多留约 45s；#26 贴入消息进入后续轮次上下文；群聊关闭期间的其他项目回复不补贴；#27 开头 >400 字时仍按旧规则。
 - 待拆：roomStore.ts、RoomInspectorPanel.tsx、MessageBubble.tsx。
+
+### 2026-11-29 16:40 北京
+- 已合并 #29（3dbbdf9，squash）：代理池订阅 http:// 地址弹确认后可导入（`HTTP_APPROVAL_NEEDED`，刷新时 http 源自动放行；https 仍拒绝被重定向到 http）；下载超时 20→60 秒，失败重试一次，报错提示可粘贴节点链接。
+- 测试版 v0.17.1-goxf.dev.3dbbdf9。未真机。
+- 另：Muse 新建会话报 `invalid session origin or lifecycle`（startSession 发空 params，上游 v0.17.1 也一样）；Hark 不能访问 muse.ai，等用户抓 session/start 请求体再改 `museSessionManager.ts`。
