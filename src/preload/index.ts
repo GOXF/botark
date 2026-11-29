@@ -182,7 +182,7 @@ const bridge: BotHubBridge = {
       return () => ipcRenderer.removeListener(GOXF_PROXYSUB_CHANNELS.kernelEvent, handler)
     },
     list: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.list),
-    importSource: (input) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.importSource, input),
+    importSource: (input, allowHttp) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.importSource, input, allowHttp === true),
     refreshSource: (id) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.refreshSource, id),
     removeSource: (id) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.removeSource, id),
     setAutoRefresh: (on) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.setAutoRefresh, on),
