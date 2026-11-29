@@ -213,6 +213,17 @@ export type MuseRichWidget =
       items: Array<{ id: string; title: string; subtitle?: string; sendText?: string; url?: string }>
     }
   | {
+      /** GOXF: a Muse card we show as title + text + one button (links, navigation, invites, …). */
+      kind: 'info_card'
+      widgetId: string
+      sourceKind: string
+      title: string
+      subtitle?: string
+      body?: string
+      url?: string
+      buttonLabel?: string
+    }
+  | {
       kind: 'voice_options'
       widgetId: string
       voices: Array<{ id: string; name: string; description?: string; selected?: boolean }>
