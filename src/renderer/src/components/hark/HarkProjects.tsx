@@ -4,7 +4,6 @@ import {
   Archive,
   ArchiveRestore,
   ExternalLink,
-  Loader2,
   Pencil,
   Plus,
   Trash2
@@ -27,8 +26,9 @@ import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { useOverlayLock } from '@/lib/overlay'
 import { useBotStore } from '@/store/botStore'
-import type { HarkProjectWork } from '@/lib/harkWork'
-import { noteHarkRun, useHarkWork } from '@/services/harkWork'
+import { useHarkWork } from '@/services/harkWork'
+import { useHarkChatLive } from './useHarkChatLive'
+import { WorkDot, WorkLabel } from './HarkWorkBadge'
 import { useConversationTitles } from '@/services/workspaceSync'
 import { conversationRowProps, openInEmptyPane } from '@/components/workspace/conversationDnd'
 
@@ -40,24 +40,6 @@ async function rpc(request: HarkRpcRequest) {
 
 const PROJECTS_CHANGED = 'bothub:hark-projects'
 
-/** GOXF: Hark-style state per project: spinner "工作中", amber "完成" until opened. */
-function WorkDot({ work, current }: { work?: HarkProjectWork; current: boolean }) {
-  if (work?.working) return <Loader2 aria-hidden className="size-3 shrink-0 animate-spin text-status-busy" />
-  return (
-    <span
-      className={cn(
-        'size-1.5 shrink-0 rounded-full',
-        work?.doneAt ? 'bg-status-attention' : current ? 'bg-accent-600' : 'bg-ink-faint'
-      )}
-    />
-  )
-}
-
-function WorkLabel({ work }: { work?: HarkProjectWork }) {
-  if (work?.working) return <span className="shrink-0 text-[10.5px] font-medium text-status-busy-ink">工作中</span>
-  if (work?.doneAt) return <span className="shrink-0 text-[10.5px] font-medium text-status-attention-ink">完成</span>
-  return null
-}
 
 const DEFAULT_TAG = (
   <span className="shrink-0 rounded-full bg-hover px-1.5 text-[10px] leading-4 text-ink-muted">默认</span>
@@ -189,49 +171,7 @@ export function HarkProjects({
     useConversationTitles.setState(Object.fromEntries(serverProjects.map((p) => [p.id, p.title])))
   }, [serverProjects])
 
-  useEffect(() => {
-    const hark = getBridge()?.hark
-    const conversationId = bot.activeSessionId
-    if (!compact || !connected || !conversationId || !hark) return
-    const subscription = crypto.randomUUID()
-    let liveBusy = false
-    const off = hark.onEvent((e) => {
-      if (e.type === 'projectHistory' && e.subscription === subscription) {
-        const store = useBotStore.getState()
-        store.applyHarkHistory(botId, accountId, conversationId, e.messages)
-        // GOXF: a pending ask (code / sign-in / approval) wins over the live line: 「需要你：…」.
-        const ask = e.asks?.[0]
-        if (ask) {
-          liveBusy = true
-          store.setActivity(accountId, { code: 'waiting', text: `需要你：${ask.prompt}`.slice(0, 120), emoji: null, busy: true })
-        } else if (e.live?.busy) {
-          noteHarkRun(accountId, conversationId)
-          liveBusy = true
-          store.setTyping(botId, true)
-          // GOXF: two feeds write this line (the send tail and this project stream); an empty
-          // reading must not wipe the live sentence the other one just set.
-          const prev = store.activity[accountId]
-          const keep = prev && prev.code === 'thinking' ? prev.text : null
-          store.setActivity(accountId, { code: 'thinking', text: e.live.text || keep || null, emoji: null, busy: true })
-        } else if (e.live && liveBusy) {
-          liveBusy = false
-          store.setTyping(botId, false)
-          store.setActivity(accountId, null)
-        }
-      }
-    })
-    void rpc({ op: 'observeProject', accountId, conversationId, subscription }).catch((e) =>
-      setError(String(e instanceof Error ? e.message : e))
-    )
-    return () => {
-      off()
-      if (liveBusy) {
-        useBotStore.getState().setTyping(botId, false)
-        useBotStore.getState().setActivity(accountId, null)
-      }
-      void rpc({ op: 'leaveProject', accountId, subscription }).catch(() => {})
-    }
-  }, [compact, connected, accountId, botId, bot.activeSessionId])
+  useHarkChatLive({ enabled: Boolean(compact && connected), accountId, botId, conversationId: bot.activeSessionId, onError: setError })
 
   async function perform(action: () => Promise<void>) {
     setBusy(true)

@@ -92,6 +92,11 @@ it('reads Hark narration objects ({ line, working, answered }) like the web app'
   expect(state.liveStatus()).toEqual({ busy: true, text: '正在查询数据库记录。' })
   state.applyFrame(JSON.stringify({ type: 'patches', data: [{ op: 'narration_update', value: { visible: true, answered: true } }] }))
   expect(state.liveStatus()).toEqual({ busy: false, text: '' })
+  // Answered but still working in the background: the web app keeps the line.
+  state.applyFrame(JSON.stringify({ type: 'snapshot', data: { messages: [], narration: JSON.stringify({ line: '正在后台运行测试与构建。', visible: true, answered: true }) } }))
+  expect(state.liveStatus()).toEqual({ busy: true, text: '正在后台运行测试与构建。' })
+  state.applyFrame(JSON.stringify({ type: 'patches', data: [{ op: 'narration_update', value: { line: '旧的一行', answered: true } }] }))
+  expect(state.liveStatus().text).toBe('')
   state.applyFrame(JSON.stringify({ type: 'snapshot', data: { messages: [], narration: JSON.stringify({ live: true, working: true }) } }))
   expect(state.liveStatus().busy).toBe(true)
 })
