@@ -121,7 +121,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         key: `room:${room.id}`,
         title: room.title,
         subtitle: [memberCount, ...names].join(' · '),
-        lead: <RoomAvatarCluster members={room.members.slice(0, 2)} size="xs" />,
+        lead: <RoomAvatarCluster members={room.members} size="xs" />,
         badges: (pinned || admin) && (
           <span className="flex shrink-0 items-center gap-1.5 text-[11px] font-medium">
             {pinned && (
@@ -186,7 +186,7 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         key: `room-msg:${room.id}:${message.id}`,
         title: room.title,
         subtitle: <>{highlight(sender, wanted)} · {highlight(snippet, wanted)}</>,
-        lead: <RoomAvatarCluster members={room.members.slice(0, 2)} size="xs" />,
+        lead: <RoomAvatarCluster members={room.members} size="xs" />,
         run: () => {
           selectBot(room.id)
           const { webSessionOpen, closeWebSession } = useBotStore.getState()

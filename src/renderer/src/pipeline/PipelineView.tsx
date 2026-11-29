@@ -56,7 +56,7 @@ function ExecutorLine({ ex, time }: { ex?: Executor; time: number }) {
           {bot ? (
             <BotAvatar emoji={bot.emoji} seed={bot.id} avatar={bot.avatar} avatarShape={bot.avatarShape} avatarColor={bot.avatarColor} platformId={bot.platformId} size="xs" />
           ) : room ? (
-            <RoomAvatarCluster members={room.members.slice(0, 3)} size="xs" />
+            <RoomAvatarCluster members={room.members} size="xs" />
           ) : null}
           <span className="min-w-0 truncate font-medium text-ink">{bot?.name ?? room?.title ?? ex.name}</span>
           <span className="shrink-0 rounded-full bg-hover px-1.5 text-[11px] text-ink-muted">{ex.kind === 'room' ? '群组' : 'Bot'}</span>

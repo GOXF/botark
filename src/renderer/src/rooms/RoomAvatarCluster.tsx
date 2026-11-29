@@ -5,79 +5,65 @@ import type { RoomMember } from './model'
 
 export interface RoomAvatarClusterProps {
   members: ReadonlyArray<RoomMember>
+  /** A member speaking makes the lead avatar animate. */
   speakingName?: string
+  /** Overrides speakingName: whether anyone in the group is speaking. */
+  speaking?: boolean
   size?: 'xs' | 'sm' | 'md' | 'lg'
   ringClassName?: string
   className?: string
 }
 
-const AVATAR_SIZE = {
-  xs: 'xs',
-  sm: 'xs',
-  md: 'sm',
-  lg: 'md'
-} as const
+const AVATAR_SIZE = { xs: 'sm', sm: 'sm', md: 'md', lg: 'lg' } as const
 
-const OVERLAP = {
-  xs: '-space-x-2',
-  sm: '-space-x-2',
-  md: '-space-x-2.5',
-  lg: '-space-x-3'
+const BADGE = {
+  xs: '-right-1 -bottom-0.5 h-3.5 min-w-3.5 text-[9px]',
+  sm: '-right-1 -bottom-0.5 h-3.5 min-w-3.5 text-[9px]',
+  md: '-right-1 -bottom-0.5 h-4 min-w-4 text-[10px]',
+  lg: '-right-0.5 bottom-0 h-6 min-w-6 text-[12px]'
 } as const
 
 /**
- * Overlapping living 3D `BotAvatar` cluster representing a multi-agent room.
+ * GOXF: a group chat shows one avatar like a conversation row — the first
+ * member, plus a member-count badge (same as the sidebar), everywhere.
  */
 export function RoomAvatarCluster({
   members,
   speakingName,
+  speaking,
   size = 'sm',
   ringClassName = 'ring-main',
   className
 }: RoomAvatarClusterProps) {
-  const bots = useBotStore((s) => s.bots)
   const list = Array.isArray(members) ? members : []
-  const limit = size === 'lg' ? 6 : size === 'xs' ? 2 : 3
-  const visible = list.slice(0, limit)
-  const overflow = list.length - visible.length
+  const lead = list[0]
+  const bot = useBotStore((s) => (lead ? s.bots.find((b) => b.id === lead.botId) : undefined))
+  const working = speaking ?? Boolean(speakingName && list.some((m) => m.name === speakingName))
 
   return (
-    <span className={cn('inline-flex shrink-0 items-center', OVERLAP[size], className)}>
-      {visible.map((m) => {
-        const bot = bots.find((b) => b.id === m.botId)
-        const isSpeaking = speakingName === m.name
-        return (
-          <span
-            key={m.botId}
-            className={cn(
-              'relative inline-flex rounded-full ring-2',
-              ringClassName,
-              isSpeaking && 'z-10'
-            )}
-          >
-            <BotAvatar
-              emoji={bot?.emoji ?? '🤖'}
-              seed={bot?.id ?? m.botId}
-              avatar={bot?.avatar}
-              avatarShape={bot?.avatarShape}
-              avatarColor={bot?.avatarColor}
-              platformId={m.platform}
-              isWorking={isSpeaking}
-              followPointer={size === 'lg'}
-              size={AVATAR_SIZE[size]}
-            />
-          </span>
-        )
-      })}
-      {overflow > 0 && (
+    <span className={cn('relative inline-flex shrink-0', className)}>
+      <BotAvatar
+        emoji={bot?.emoji ?? '🤖'}
+        seed={bot?.id ?? lead?.botId ?? 'room'}
+        avatar={bot?.avatar}
+        avatarShape={bot?.avatarShape}
+        avatarColor={bot?.avatarColor}
+        platformId={lead?.platform}
+        isWorking={working}
+        followPointer={size === 'lg'}
+        size={AVATAR_SIZE[size]}
+        ringClassName={ringClassName}
+      />
+      {list.length > 1 && (
         <span
+          aria-label={`${list.length} 位成员`}
           className={cn(
-            'relative inline-grid place-items-center rounded-full bg-hover font-semibold text-ink-secondary tabular-nums ring-2',
+            'absolute grid place-items-center rounded-full bg-ink/55 px-1 leading-none font-semibold text-canvas tabular-nums ring-2',
             ringClassName,
-            size === 'lg' ? 'size-9 text-[12px]' : 'size-6 text-[10px]'
+            BADGE[size]
           )}
         >
-          +{overflow}
+          {list.length}
         </span>
       )}
     </span>
