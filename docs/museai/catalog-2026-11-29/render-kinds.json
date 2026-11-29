@@ -1,0 +1,496 @@
+[
+ {
+  "kind": "html",
+  "label": "HTML 小组件",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "html",
+   "downloadable",
+   "fallback_text"
+  ],
+  "notes": "原始HTML由隔离iframe呈现；交互还有iframe桥，不是普通文本。"
+ },
+ {
+  "kind": "file",
+  "label": "文件",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "file.path",
+   "file.label",
+   "file.mime",
+   "file.missing",
+   "file.byte_len"
+  ],
+  "notes": "媒体描述路径须sandbox://workspace/；PPTX可只是file，不能据扩展名认作slides。"
+ },
+ {
+  "kind": "image",
+  "label": "普通图片",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "images[].path",
+   "images[].label",
+   "images[].mime",
+   "images[].width",
+   "images[].height",
+   "images[].variants.original"
+  ],
+  "notes": "数组1–12个；与image_options不是同一种卡。"
+ },
+ {
+  "kind": "video",
+  "label": "视频",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "videos[].path",
+   "videos[].label",
+   "videos[].mime",
+   "videos[].duration_ms",
+   "videos[].variants.original"
+  ],
+  "notes": "数组1–12个；原始文件与预览媒体资源可能不同。"
+ },
+ {
+  "kind": "audio",
+  "label": "音频",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "audio.path",
+   "audio.label",
+   "audio.mime",
+   "audio.duration_ms",
+   "audio.byte_len"
+  ],
+  "notes": "与voice_options试听及语音通话不是同一种形态。"
+ },
+ {
+  "kind": "slides",
+  "label": "演示文稿",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "deck.path",
+   "deck.label",
+   "slug"
+  ],
+  "notes": "当前源码要求有效deck媒体描述和非空slug；本次生成PPTX实际只返回file。"
+ },
+ {
+  "kind": "local_map",
+  "label": "本地地点地图",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "html",
+   "typed_data.schema_version",
+   "typed_data.schemaVersion",
+   "typed_data.elements",
+   "typed_data.motivation"
+  ],
+  "notes": "typed_data元素含rich_place/marker；此次未拿到可验证地点ID和坐标，未实测。"
+ },
+ {
+  "kind": "marketplace_map",
+  "label": "商品/Marketplace地图",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "typed_data.schema_version",
+   "typed_data.kind",
+   "typed_data.elements",
+   "typed_data.motivation"
+  ],
+  "notes": "元素为marketplace_listing；源码校验listing_id/name/url及可选坐标、图片。"
+ },
+ {
+  "kind": "option",
+  "label": "文字选项",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "options",
+   "button_style",
+   "custom_input.placeholder"
+  ],
+  "notes": "可嵌入delta.text_append.widgets；选中状态selectedText。"
+ },
+ {
+  "kind": "image_options",
+  "label": "图片选项",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "images[].path",
+   "images[].image_id",
+   "multi_select"
+  ],
+  "notes": "单选/多选；本次实测单选；索引零基，展示编号一基。"
+ },
+ {
+  "kind": "shopping_cart",
+  "label": "购物车",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "source/supporting-data-parsers.json中的437913模块cart解析器"
+  ],
+  "notes": "没有为抓包加购或下单；此项只是字段解析源码与路由。"
+ },
+ {
+  "kind": "shopping_results",
+  "label": "商品搜索结果",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "products",
+   "title",
+   "subtitle",
+   "provider",
+   "attribution",
+   "collection"
+  ],
+  "notes": "真实候选卡已收到；不执行购买或加购。"
+ },
+ {
+  "kind": "shopping_results_v2",
+  "label": "商品搜索结果v2",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "products",
+   "title",
+   "subtitle",
+   "provider",
+   "attribution",
+   "collection"
+  ],
+  "notes": "同一核心products解码器；不把v1样本当v2。"
+ },
+ {
+  "kind": "idea",
+  "label": "已有点子卡",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "id",
+   "title",
+   "summary",
+   "idea_id",
+   "items",
+   "tags",
+   "show_do_it_button",
+   "sharing"
+  ],
+  "notes": "本轮从真实 api.idea-cards.list 获得已有点子 ID，展示原生 idea 卡并捕获 delta.presentation；只展示、未执行。上轮“没有点子”是助手当时回答，不是服务端或前端不支持。"
+ },
+ {
+  "kind": "letter",
+  "label": "简报信件卡",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "title",
+   "emoji",
+   "byline",
+   "content.type",
+   "content.data.id",
+   "content.data.path",
+   "body_preview"
+  ],
+  "notes": "content.type必须briefing；不是任意邮件草稿。工具未能创建新感谢信letter卡。"
+ },
+ {
+  "kind": "space_proposal",
+  "label": "空间创建提案",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [],
+  "notes": "wire data按proposal对象透传；没有批准提案或创建空间。"
+ },
+ {
+  "kind": "space_build_completed",
+  "label": "空间构建完成",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [],
+  "notes": "wire data按spaceBuildCompleted对象透传；未为抓包构建空间。"
+ },
+ {
+  "kind": "avatar_share",
+  "label": "头像分享卡",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "button_text",
+   "title",
+   "subtitle",
+   "fallback_text",
+   "video_variant"
+  ],
+  "notes": "已展示卡片；未点击分享按钮或向其他人发送。"
+ },
+ {
+  "kind": "text_with_button",
+  "label": "带按钮文字",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "text",
+   "text_format",
+   "header",
+   "button",
+   "secondary_buttons"
+  ],
+  "notes": "按钮结构由eg/eh解析；没有为了覆盖随意执行按钮副作用。"
+ },
+ {
+  "kind": "complimentary_subscription",
+  "label": "赠送订阅卡",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "text",
+   "text_format",
+   "header",
+   "button",
+   "secondary_buttons"
+  ],
+  "notes": "复用带按钮文字解析，另限制buttonUrl为空；不领取或升级订阅。"
+ },
+ {
+  "kind": "generic_list",
+  "label": "通用结构化列表",
+  "render_layer": "presentation",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "items[].title",
+   "items[].type",
+   "items[].data",
+   "more_items",
+   "title",
+   "subtitle",
+   "provider"
+  ],
+  "notes": "行type含generic/calendar/email/flight/file/link/send_message；租车可嵌在generic行car_rental_data。"
+ },
+ {
+  "kind": "internal_link_action_card",
+  "label": "站内动作/连接器授权卡",
+  "render_layer": "presentation",
+  "coverage": "history_sample_captured",
+  "wire_data_field_hints": [
+   "title",
+   "subtitle",
+   "type",
+   "data",
+   "image_url"
+  ],
+  "notes": "历史样本已抓，所有动作URL额外替换AUTH_URL；未操作授权、凭据、账号连接或旅客资料。"
+ },
+ {
+  "kind": "external_link",
+  "label": "外部链接卡",
+  "render_layer": "presentation",
+  "coverage": "history_sample_captured",
+  "wire_data_field_hints": [
+   "url",
+   "title",
+   "shopping_checkout"
+  ],
+  "notes": "源码限https；历史样本已抓，不代表目标站业务接口已验证。"
+ },
+ {
+  "kind": "professional_consent",
+  "label": "专业工具授权确认",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "schema_version",
+   "status",
+   "consent_scope",
+   "entry_point",
+   "tool_family",
+   "correlation_id"
+  ],
+  "notes": "schema_version=1，tool_family为ads/mso；不替用户授予权限。"
+ },
+ {
+  "kind": "browser_task",
+  "label": "浏览器任务卡",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "browser_task_id",
+   "session_id",
+   "display_state",
+   "status",
+   "preview_available",
+   "latest_screenshot",
+   "latest_tab",
+   "current_site",
+   "version"
+  ],
+  "notes": "同id持续更新；browser_activity是旧别名；data.version不必随更新递增。"
+ },
+ {
+  "kind": "phone_call",
+  "label": "电话任务卡",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "phone_call_id"
+  ],
+  "notes": "源数据透传phoneCall并要求phone_call_id；没有拨打真实电话。"
+ },
+ {
+  "kind": "navigation",
+  "label": "导航卡",
+  "render_layer": "widget",
+  "coverage": "history_sample_captured",
+  "wire_data_field_hints": [
+   "title",
+   "summary",
+   "icon",
+   "image_path",
+   "cta.label",
+   "ui_control.action",
+   "ui_control.target",
+   "ui_control.mode",
+   "ui_control.params"
+  ],
+  "notes": "主要是前端导航指令；不等同一个独立后端回复接口。"
+ },
+ {
+  "kind": "idea_group",
+  "label": "点子组",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "ideas[].idea_id",
+   "ideas[].show_do_it_button",
+   "ideas[].summary_hidden",
+   "ideas[].sharing",
+   "navigation"
+  ],
+  "notes": "本轮给出现有两个点子 ID 后仍未生成原生点子组；助手表示当前只有单个 idea 展示工具。不等于网页不支持该渲染类型。"
+ },
+ {
+  "kind": "voice_options",
+  "label": "声音选择卡",
+  "render_layer": "widget",
+  "coverage": "runtime_sample_captured",
+  "wire_data_field_hints": [
+   "options[].voice_id",
+   "options[].name",
+   "options[].label",
+   "browse_all",
+   "sample_line"
+  ],
+  "notes": "已抓声音卡、3条试听预热请求；点击试听可复用缓存。未点击使用这个语音。"
+ },
+ {
+  "kind": "peloton_classes",
+  "label": "Peloton课程原生组件",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "title",
+   "subtitle",
+   "classes[].class_id",
+   "classes[].title",
+   "classes[].instructor_name",
+   "classes[].duration_minutes",
+   "classes[].thumbnail_url"
+  ],
+  "notes": "须由json/native_widget/peloton_classes/version=1包装；直接wire kind=peloton_classes走fallback。"
+ },
+ {
+  "kind": "fallback",
+  "label": "客户端降级渲染",
+  "render_layer": "client_fallback",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "fallback_text",
+   "supported_clients"
+  ],
+  "notes": "客户端合成的render kind，不是普通服务器原生卡；未知类型/不支持客户端/校验失败可能进入此分支。"
+ },
+ {
+  "kind": "hotel_results",
+  "label": "酒店结果（旧）",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "schema_version",
+   "search_ref",
+   "hotels",
+   "returned_count",
+   "trip",
+   "captured_at",
+   "limits",
+   "see_all_action",
+   "attribution"
+  ],
+  "notes": "旧版decoder期待Expedia provider；本账号本次未拿到原生酒店卡。"
+ },
+ {
+  "kind": "hotel_results_v2",
+  "label": "酒店结果v2",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "schema_version",
+   "provider",
+   "search_ref",
+   "hotels",
+   "returned_count",
+   "trip",
+   "captured_at",
+   "limits",
+   "see_all_action",
+   "attribution"
+  ],
+  "notes": "独立provider校验；搜索未触发native，不把浏览器任务当酒店卡。"
+ },
+ {
+  "kind": "shared_space",
+  "label": "共享空间卡",
+  "render_layer": "widget",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "version",
+   "share_id",
+   "host_muse",
+   "space_id",
+   "title",
+   "sender_name"
+  ],
+  "notes": "version=1；没有创建、分享、加入空间。"
+ },
+ {
+  "kind": "pairing_launcher",
+  "label": "Muse配对/邀请卡",
+  "render_layer": "presentation",
+  "coverage": "code_only",
+  "wire_data_field_hints": [
+   "version",
+   "action",
+   "title",
+   "body",
+   "button_label",
+   "person_name",
+   "level",
+   "invitation_url",
+   "muse_id",
+   "delivery_id",
+   "person_photo_sha256",
+   "space_only"
+  ],
+  "notes": "action invite/accept/confirm；没有发邀请、接受邀请或建立信任关系。"
+ }
+]
