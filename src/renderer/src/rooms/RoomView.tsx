@@ -1,5 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { RoomLiveBubble } from './RoomLiveBubble'
+import { RoomMemberStreams } from './RoomMemberStreams'
 import { useRoomLive } from './roomLive'
 import { livePhrase } from './roomReading'
 import { RoomReadingLayout } from './RoomReadingPane'
@@ -254,13 +255,14 @@ function RoomConversation({ id }: { id: string }) {
                 <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
                   tools={liveTools} onStop={() => stopRoom(id)} />
               )}
+              <RoomMemberStreams roomId={id} members={room.members} speaker={speaker} />
             </div>
           </div>
           <RoomJumpToLatest away={scroll.away} unseen={scroll.unseen} onJump={scroll.jumpToLatest} />
         </div>
       )}
 
-      {/* GOXF v25: members' browsers, 成员动态 and the cards that need you, over the composer. */}
+      {/* GOXF v25: members' browsers and the cards that need you, over the composer. */}
       <RoomMemberDock room={room} speaker={speaker} />
 
       <RoomComposer key={id} room={room} speaker={speaker} audience={audience} />

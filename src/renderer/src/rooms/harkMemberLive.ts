@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { HARK_BACKGROUND_LINE, harkLiveReading } from '@/components/hark/harkLiveReading'
 import { getBridge } from '@/lib/bridge'
@@ -60,8 +60,13 @@ function put(key: string, entry: HarkLiveEntry | undefined) {
   })
 }
 
-/** Watches one Hark project while mounted and keeps its line in useHarkMemberLive. */
-export function useWatchHarkProject(accountId: string, conversationId: string): void {
+/**
+ * Watches one Hark project while mounted and keeps its line in useHarkMemberLive.
+ * `onMessages` gets each frame's messages (the room reads replies from them).
+ */
+export function useWatchHarkProject(accountId: string, conversationId: string, onMessages?: (messages: unknown[]) => void): void {
+  const onMessagesRef = useRef(onMessages)
+  useEffect(() => { onMessagesRef.current = onMessages })
   useEffect(() => {
     const hark = getBridge()?.hark
     if (!hark || !accountId || !conversationId) return
@@ -76,6 +81,7 @@ export function useWatchHarkProject(accountId: string, conversationId: string): 
     }
     const off = hark.onEvent((e) => {
       if (e.type !== 'projectHistory' || e.subscription !== subscription) return
+      onMessagesRef.current?.(e.messages)
       const reading = harkLiveReading(e)
       if (reading.kind === 'waiting') {
         streamBusy = true

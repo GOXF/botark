@@ -59,6 +59,10 @@ export interface RoomMessage {
   }>
   /** GOXF: the user's emoji reactions, kept locally. */
   reactions?: string[]
+  /** GOXF: a member's reply posted from another of its projects (not this room's session). */
+  sourceConversationId?: string
+  /** That project's title when it was posted. */
+  sourceTitle?: string
 }
 
 export interface CollabRoom {

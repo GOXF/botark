@@ -39,6 +39,7 @@ import { isShareable } from './roomShare'
 import { openRoomShare, quoteRoomMessage, recallToComposer } from './roomComposerEvents'
 import { HighlightMentions, ReferenceList, ToolExecutionCard } from './RoomMessageParts'
 import { articleTarget, RoomReplyBody } from './RoomReplyBody'
+import { RoomSourceLine } from './RoomSourceLine'
 import { useOpenRoomDocument } from './RoomReadingPane'
 import { RoomDayDivider } from './RoomScrollControls'
 import { dayBreaks } from './roomReading'
@@ -226,6 +227,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
         />
       </div>
       <div className="min-w-0 flex-1">
+        <RoomSourceLine message={message} />
         <div className="mb-1 flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
           {message.createdAt && <span className="text-[11px] text-ink-muted tabular-nums">{formatClock(message.createdAt)}</span>}
