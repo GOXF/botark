@@ -75,12 +75,9 @@ beforeAll(async () => {
   await once(authProxy, 'listening')
   authProxyUrlBase = `127.0.0.1:${(authProxy.address() as AddressInfo).port}`
 
-  // Allocate and immediately close an ephemeral port to test ECONNREFUSED deterministically.
-  const temp = createServer()
-  temp.listen(0, '127.0.0.1')
-  await once(temp, 'listening')
-  deadPort = (temp.address() as AddressInfo).port
-  await new Promise<void>((resolve) => temp.close(() => resolve()))
+  // GOXF: port 1 is privileged and unused, so nothing (not even a parallel test) can grab it; a freed
+  // ephemeral port could be reused by another test file's proxy and answer 407 instead of refusing.
+  deadPort = 1
 })
 
 afterAll(async () => {
