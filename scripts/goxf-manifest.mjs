@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // GOXF fork: delta-update manifest for the portable folder (read by src/main/goxfUpdater.ts).
 // Usage: node scripts/goxf-manifest.mjs <programDir> <version> <out.json>
-// Lists every file under programDir except BotArk-Data: { path (forward slashes), sha256, size }.
+// Lists every file under programDir except the data folder (BotArkData, old BotArk-Data): { path (forward slashes), sha256, size }.
 import { createHash } from 'node:crypto'
 import { createReadStream, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -26,7 +26,7 @@ for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) 
   if (!entry.isFile()) continue
   const full = join(entry.parentPath ?? entry.path, entry.name)
   const path = relative(dir, full).split(sep).join('/')
-  if (path === 'BotArk-Data' || path.startsWith('BotArk-Data/')) continue
+  if (/^(BotArkData|BotArk-Data)(\/|$)/.test(path)) continue
   files.push({ path, sha256: await sha256(full), size: statSync(full).size })
 }
 if (files.length === 0) throw new Error(`no files under ${dir}`)

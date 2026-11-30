@@ -36,11 +36,13 @@ export function deliveryAfterError(
   accepted: boolean,
   kind: "no-reply" | "timeout" | "other",
   detail: string
-): { delivery: "failed" | "no-reply"; error: string } {
+): { delivery: "failed" | "no-reply" | "sent"; error: string | undefined } {
   if (kind === "no-reply") return { delivery: "no-reply", error: formatDeliveryError(detail, detail) }
-  if (SUPERSEDED_ERROR_RE.test(detail)) {
+  // GOXF 2026-11-30: callers may pass the already-formatted copy; a newer message took over the wait, so a
+  // delivered one is simply sent (its reply arrives with the newer turn) and shows no warning.
+  if (SUPERSEDED_ERROR_RE.test(detail) || detail.trim() === SUPERSEDED_SEND_TEXT) {
     return accepted
-      ? { delivery: "no-reply", error: SUPERSEDED_REPLY_TEXT }
+      ? { delivery: "sent", error: undefined }
       : { delivery: "failed", error: SUPERSEDED_SEND_TEXT }
   }
   const cleanDetail = formatDeliveryError(detail, detail)

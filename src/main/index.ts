@@ -1,11 +1,11 @@
 // GOXF fork: must stay the first import (moves userData next to a portable exe before anything reads it).
-import { isPortable } from './goxfPortable'
+import './goxfPortable'
 import { DISPLAY_LOCALE_CHANNEL } from '@shared/displayLocale'
 import { getNativeDisplayLocale, setNativeDisplayLocale } from './nativeDisplayCopy'
 import { registerSlackIpc, stopSlack } from './slack/slackIpc'
 import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, ipcMain, Menu, type Rectangle } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -119,27 +119,6 @@ app.on('open-url', (event, url) => {
   event.preventDefault()
   dispatchCueCallback(url)
 })
-
-// Seamless upgrade from legacy "bothub" userData directory: if an existing user
-// already has accounts/sessions in Application Support/bothub and no new botark
-// directory yet, preserve their exact userData directory automatically.
-try {
-  const appData = app.getPath('appData')
-  const newUserData = join(appData, 'botark')
-  const legacyUserData = join(appData, 'bothub')
-  const legacyHasData =
-    existsSync(join(legacyUserData, 'Partitions')) ||
-    existsSync(join(legacyUserData, 'grok-sand-tokens.json'))
-  const newHasData =
-    existsSync(join(newUserData, 'Partitions')) ||
-    existsSync(join(newUserData, 'grok-sand-tokens.json')) ||
-    existsSync(join(newUserData, 'cue-tokens.json'))
-  if (!isPortable() && existsSync(legacyUserData) && (legacyHasData || !existsSync(newUserData)) && !newHasData) {
-    app.setPath('userData', legacyUserData)
-  }
-} catch {
-  /* ignore */
-}
 
 // Two instances share userData and race on every JSON store and on
 // Chromium's profile; hand the second launch over to the first.

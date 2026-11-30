@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
-import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type SendReceipt } from '@adapters/types'
+import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
 import { getBridge } from '@/lib/bridge'
 import { cancelPlatformTurn, useBotStore } from '@/store/botStore'
@@ -12,10 +12,12 @@ import {
   freshRoomSession,
   isGlobalAdmin,
   isHumanRoomMessage,
+  isFinal,
   mentions,
   normalizeMentionName,
   refusesRoomFrame,
   roomRecipient,
+  stripFinalPrefix,
   turnPrompt,
   type CollabRoom,
   type RoomMember,
@@ -24,7 +26,7 @@ import {
 } from './model'
 import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
-import { clearRoomLive, trackRoomTurn } from './roomLive'
+import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
@@ -45,6 +47,7 @@ interface RoomState {
   slackDestinations: Record<string, SlackDestination | undefined>
   rooms: CollabRoom[]
   speakers: Record<string, string | undefined>
+  liveReplies: Record<string, RoomMessage | undefined>
   turnProgress: Record<string, RoomTurnProgress | undefined>
   /** GOXF: tool calls of the reply being written right now, per room. */
   liveTools: Record<string, MuseToolCall[] | undefined>
@@ -59,19 +62,31 @@ function roomStorageBacking(): Storage | undefined {
   }
 }
 
+const ROOMS_STORAGE_KEY = 'botark-collaboration-rooms'
 let storedRooms: {
   backing: Storage
   name: string
-  value: string | null
   rooms?: CollabRoom[]
   version?: number
 } | undefined
-const safeRoomStorage = createSafeStorage(roomStorageBacking, () => { storedRooms = undefined })
+const safeRoomStorage = createSafeStorage(roomStorageBacking, () => { storedRooms = undefined }, { debounceMs: 350 })
+
+export const flushRoomPersistence = safeRoomStorage.flush
+
+export function clearRoomPersistence(): void {
+  storedRooms = undefined
+  safeRoomStorage.removeItem(ROOMS_STORAGE_KEY)
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener?.('pagehide', flushRoomPersistence)
+}
+
 const roomStorage: PersistStorage<Pick<RoomState, 'rooms'>> = {
   getItem(name) {
     const backing = roomStorageBacking()
     const value = safeRoomStorage.getItem(name)
-    storedRooms = backing ? { backing, name, value } : undefined
+    storedRooms = backing ? { backing, name } : undefined
     return value ? JSON.parse(value) : null
   },
   setItem(name, item) {
@@ -80,12 +95,11 @@ const roomStorage: PersistStorage<Pick<RoomState, 'rooms'>> = {
     const previous = storedRooms?.backing === backing && storedRooms.name === name ? storedRooms : undefined
     if (previous?.rooms === item.state.rooms && previous.version === item.version) return
     // Picture data stays in memory only: localStorage is small, and the member already received it.
-    const value = JSON.stringify(item, (key, v) =>
+    storedRooms = { backing, name, rooms: item.state.rooms, version: item.version }
+    safeRoomStorage.setItem(name, () => JSON.stringify(item, (key, v) =>
       key === 'dataBase64' ? undefined
         : key === 'media' && Array.isArray(v) ? v.filter((part: MuseMediaPart) => !part.path?.startsWith('data:'))
-          : dropInlineWidgetData(key, v))
-    storedRooms = { backing, name, value, rooms: item.state.rooms, version: item.version }
-    if (value !== previous?.value) safeRoomStorage.setItem(name, value)
+          : dropInlineWidgetData(key, v)))
   },
   removeItem(name) {
     storedRooms = undefined
@@ -98,6 +112,7 @@ export const useRooms = create<RoomState>()(
     (): RoomState => ({
       rooms: [],
       speakers: {},
+      liveReplies: {},
       turnProgress: {},
       liveTools: {},
       errors: {},
@@ -105,7 +120,7 @@ export const useRooms = create<RoomState>()(
       externalAudiences: {}
     }),
     {
-      name: 'botark-collaboration-rooms',
+      name: ROOMS_STORAGE_KEY,
       storage: roomStorage,
       partialize: (s) => ({ rooms: s.rooms }),
       onRehydrateStorage: () => (state) => {
@@ -758,6 +773,19 @@ function continueWithLatePost(roomId: string, postId: string, targets: string[])
   void submitBrief(roomId, post.text, { author: post.author, messageId: post.id, continueFrom: members })
 }
 
+type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 'sessionId'>
+
+/** Upstream #89: the agent/session a Grok file link or picture belongs to, so its preview can be fetched. */
+function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sessionId?: string): RoomMessage['mediaSource'] {
+  const source = incoming.find((m) => m.media?.length || (member.platform === 'grok' && /grok(?:att|store|doc):\/\//i.test(m.text)))
+  return source ? {
+    accountId: member.accountId,
+    platform: member.platform,
+    agentId: source.agentId ?? member.agentId,
+    sessionId: source.sessionId ?? sessionId
+  } : undefined
+}
+
 async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal) {
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
@@ -797,8 +825,10 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     for (const tool of list) tools.set(tool.id, tool)
     useRooms.setState((s) => ({ liveTools: { ...s.liveTools, [room.id]: [...tools.values()] } }))
   }
+  const incoming = new Map<string, RoomIncomingReply>()
   const stopMessages = adapter.onMessage((m) => {
     if (m.conversationId !== conversationId || m.accountId !== member.accountId) return
+    if (m.text.trim() || m.media?.length) incoming.set(m.id, m)
     if (m.text.trim()) replies.set(m.id, m.text)
     addTools(m.tools)
     widgets.add(m)
@@ -815,10 +845,15 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     : undefined
   let sessionId = member.sessionId
   const stopLive = trackRoomTurn(room.id, adapter, member.accountId, conversationId, () => sessionId)
+  // Upstream #89: Grok streams its reply on the bridge, not as adapter deltas.
+  const stopGrokLive = member.platform === 'grok'
+    ? trackGrokRoomStream(room.id, member.accountId, conversationId, member.agentId, signal)
+    : undefined
   const unsubscribe = () => {
     stopMessages()
     stopDeltas?.()
     stopLive()
+    stopGrokLive?.()
   }
   const hermesSessionKey = member.platform === 'hermes'
     ? member.hermesSessionKey || `${room.id}-${member.botId}` : undefined
@@ -924,8 +959,13 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
       watchLateReply(room.id, member, adapter, conversationId, trigger.id)
       throw new RoomTurnError(NO_REPLY_ERROR, true)
     }
+    const resolvedSessionId = receipt.sessionId || sessionId
+    // Upstream #89: a Grok [FINAL] in its own last bubble still ends the round, keeping the bubbles before it.
+    const tail = [...incoming.values()].findLast((m) => m.text.trim())?.text
+    const finalBubble = member.platform === 'grok' && tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {
-      text, sessionId: receipt.sessionId || sessionId, hermesSessionKey,
+      text, finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
+      mediaSource: roomMediaSource([...incoming.values()], member, resolvedSessionId),
       tools: [...tools.values()], media, widgets: widgets.snapshot()
     }
   } catch (error) {
@@ -1091,6 +1131,7 @@ export async function submitBrief(
         speakers: { ...s.speakers, [id]: member.name },
         turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit: current.limit } }
       }))
+      const postId = createId('post')
       const pending = memberReply(current, member, next.trigger, signal)
       pendingTurns.set(pendingKey, pending)
       let reply: Awaited<typeof pending>
@@ -1143,20 +1184,25 @@ export async function submitBrief(
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
-      const classified = classifyRoomReply(reply.text, member.botId, current.members, latest)
+      const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0 || hasWidgets(reply.widgets))
       const currentMembers = new Map(latest.members.map((m) => [m.botId, m]))
       const targets = classified.kind === 'post' ? classified.botIds : []
       const done = classified.kind === 'final'
       const toolRequest = classified.kind === 'tool'
+      const postText = reply.finalBubble
+        ? [done ? '[FINAL]' : '', reply.text.slice(0, -reply.finalBubble.length).trimEnd(),
+            done ? stripFinalPrefix(classified.text) : classified.text].filter(Boolean).join('\n\n')
+        : classified.text
       const post: RoomMessage = {
-        id: createId('post'),
+        id: postId,
         author: member.name,
         authorBotId: member.botId,
         ...(done ? { final: true } : {}),
         ...(toolRequest ? { localOnly: true } : {}),
-        text: classified.text,
+        text: postText,
         ...(reply.tools.length ? { tools: reply.tools } : {}),
         ...(reply.media.length ? { media: reply.media } : {}),
+        ...(reply.mediaSource ? { mediaSource: reply.mediaSource } : {}),
         ...reply.widgets,
         createdAt: Date.now()
       }
@@ -1169,11 +1215,14 @@ export async function submitBrief(
           ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey
         } : m)
         : latest.members
-      update(id, (r) => ({
-        ...r,
-        finalId: done ? post.id : undefined,
-        messages: appendPost ? [...r.messages, post] : r.messages,
-        members
+      useRooms.setState((s) => ({
+        rooms: s.rooms.map((r) => r.id === id ? {
+          ...r,
+          finalId: done ? post.id : undefined,
+          messages: appendPost ? [...r.messages, post] : r.messages,
+          members
+        } : r),
+        liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
       // A follow-up typed during this turn still gets its answer.
       if (done && !queue.some(({ trigger }) => isHumanRoomMessage(trigger))) break

@@ -2,7 +2,7 @@
  * GOXF fork: the user-installed Mihomo kernel and its processes.
  *
  * - Kernel: pinned official asset (goxfMihomoAssets), SHA-256 checked, unpacked
- *   into userData/mihomo/bin (portable: BotArk-Data). Never on PATH, never
+ *   into userData/mihomo/bin (portable: BotArkData). Never on PATH, never
  *   downloaded without the user pressing a button.
  * - Processes: one per Mihomo-served pool entry, loopback mixed inbound with
  *   random credentials, loopback controller with a random secret. The config goes

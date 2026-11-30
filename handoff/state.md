@@ -1,11 +1,10 @@
-# 当前状态（2026-11-29 17:12 北京）
+# 当前状态（2026-11-30 22:40 北京）
 
-- 版本：0.17.1 / goxfBuild 15；goxf/portable 最新合并 #30（e72e15b），测试版 v0.17.1-goxf.dev.e72e15b。
-- 进行中：无开着的 PR。
-- 待用户确认：
-  - Muse 额度真机验证方式。
-  - 英文界面下我们独有的文字要不要翻译。
-- 未验证（都没上真机）：#15–#30 全部；#30 草稿会话发首条前不在列表、hook 模式不能发到指定 session；#26 贴入消息进入后续轮次上下文；一对一「等待任务完成」最多多留约 45s。
-- 已知问题：群聊 Hark 成员 forbidden 真实原因待下次出现时看 perf.log。
+- 版本：0.18.0 / goxfBuild 15；goxf/portable 最新合并 #38（73446a3），测试版 v0.18.0-goxf.dev.73446a3（出包中）。
+- 进行中：#34（Muse RPC 表 / idea 卡）开着，非草稿。
+- 本轮合并：#37 同步上游 v0.18.0；#38 便携版改用上游实现，旧 BotArk-Data 启动时自动改名 BotArkData（规则见 decisions.md 2026-11-30）。
+- 未验证（都没上真机）：#24–#28、#35–#38。重点：旧数据目录自更新到 0.18.0 后账号/会话还在；Grok 群聊实时气泡只出文字，文件定稿后才出现；Muse 审批卡不显示的原因（等 perf.log 的 muse-approvals / muse-activity 行）。
+- 退回 v0.17.1-goxf 及更早：先退出，把 BotArkData 改回 BotArk-Data。
 - 待拆大文件：roomStore.ts、RoomInspectorPanel.tsx、MessageBubble.tsx。
-- 下一步：下一版待办见 handoff/next.md（Issue #2–#7）；真机验证一轮测试版。
+- 搁置：长聊天性能修复（做了一半，有搜索跳转不滚动回归，等用户「开工」）。
+- 下一步：真机验证 v0.18.0 测试版；下一版待办见 handoff/next.md。

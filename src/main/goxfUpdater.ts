@@ -13,7 +13,7 @@
  *                  manual relaunch from grabbing the files mid-swap (see exitIfUpdating)
  *                otherwise: open the release page
  * Channel stable/test (see goxfUpdateLogic) is persisted in <userData>/goxf-update.json.
- * Every update writes BotArk-Data/update.log; update-pending.json lets the next start tell a failed swap.
+ * Every update writes BotArkData/update.log; update-pending.json lets the next start tell a failed swap.
  * Exposes the same registerUpdaterIpc/startAutoUpdater as ./updater so index.ts only swaps one import.
  */
 import { spawn } from 'node:child_process'
@@ -144,7 +144,7 @@ function takePendingFailure(): string | null {
       return null
     }
     logUpdate(`update to ${target} did not take; still ${currentVersion()}`)
-    return `上次更新到 v${target} 没有成功，已保留 v${currentVersion()}。详情见 BotArk-Data/update.log`
+    return `上次更新到 v${target} 没有成功，已保留 v${currentVersion()}。详情见 BotArkData/update.log`
   } catch {
     return null
   }
@@ -170,7 +170,7 @@ export function exitIfUpdating(): void {
   process.exit(0)
 }
 
-/** 'exe' = single portable exe (launcher env), 'zip' = unpacked folder with BotArk-Data beside BotArk.exe. */
+/** 'exe' = single portable exe (launcher env), 'zip' = unpacked folder with BotArkData beside BotArk.exe. */
 const portableKind = (): PortableKind => (PORTABLE_FILE ? 'exe' : PORTABLE_DIR ? 'zip' : null)
 const portableSelfUpdate = (): boolean => process.platform === 'win32' && portableKind() !== null
 
@@ -540,7 +540,7 @@ async function installPortable(): Promise<void> {
     renameSync(partial, ready)
     logUpdate(`downloaded ${changed ? `delta (${changed.length} files)` : 'full'}: ${asset.name}`)
     const exeName = basename(process.execPath)
-    const logFile = join(dir, 'BotArk-Data', 'update.log')
+    const logFile = join(PORTABLE_DATA_DIR ?? join(dir, 'BotArkData'), 'update.log')
     if (zipMode) {
       broadcastGoxf({ type: 'portable-extracting', version: target })
       await unzip(ready, stage, abort.signal)
@@ -574,7 +574,7 @@ async function installPortable(): Promise<void> {
         backupDir: join(dir, UPDATE_BACKUP_DIR),
         srcDir: src,
         files: changed?.map((f) => f.path),
-        keep: ['BotArk-Data', UPDATE_STAGE_DIR, UPDATE_BACKUP_DIR, basename(ready)]
+        keep: ['BotArkData', 'BotArk-Data', UPDATE_STAGE_DIR, UPDATE_BACKUP_DIR, basename(ready)]
       }, changed ? process.execPath : join(src!, exeName))
     } else {
       const body = buildReplaceScript({ oldExe: PORTABLE_FILE!, newExe: ready, pid: process.pid, logFile })

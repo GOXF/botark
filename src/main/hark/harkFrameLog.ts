@@ -1,6 +1,6 @@
 /**
  * GOXF fork only: a small diagnostic log of Hark /sync/conversation frames.
- * Writes <BotArk-Data>/hark-frames.log (portable builds only) so we can see which
+ * Writes <BotArkData>/hark-frames.log (portable builds only) so we can see which
  * field carries the web app's live status line when BotArk shows only 「处理中…」.
  * Records op names, snapshot keys and any narration/activity/status-like values, capped at 1 MB.
  */
@@ -10,8 +10,17 @@ import { PORTABLE_DATA_DIR } from '../goxfPortable'
 
 const MAX_BYTES = 4 * 1024 * 1024
 const TASK_KEYS = ['requests', 'threads', 'activeWork', 'activeActivity', 'log', 'windows'] as const
-const TASK_OPS = /request|work|activity|helper|thread|tool|panel|window|entry_add|log/i
+const TASK_OPS = /request|work|activity|helper|thread|tool|panel|window|entry_add|log|ask/i
 const INTERESTING = /narrat|activit|status|wait|progress|thinking|line|label/i
+
+/** GOXF 2026-11-30: Hark's asks are form definitions; drop anything that could hold what the user typed. */
+const ASK_VALUE_KEY = /^(response|answer|answers|code|password|secretValue|apiKey|token)$/i
+export function redactAsks(v: unknown, depth = 0): unknown {
+  if (Array.isArray(v)) return v.map((x) => redactAsks(x, depth + 1))
+  if (!v || typeof v !== 'object' || depth > 8) return v
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>)
+    .map(([k, x]) => [k, ASK_VALUE_KEY.test(k) ? '[redacted]' : redactAsks(x, depth + 1)]))
+}
 
 function write(text: string): void {
   if (!PORTABLE_DATA_DIR) return
@@ -59,12 +68,15 @@ export function logHarkFrame(conversationId: string, raw: string): void {
     write(`${conv} snapshot keys=${Object.keys(data).join(',')} ${JSON.stringify(pick(data)).slice(0, 1500)}`)
     // v25 任务: how Hark groups concurrent work (per request) — keep these whole.
     for (const key of TASK_KEYS) if (key in data) write(`${conv} snapshot.${key} ${JSON.stringify(data[key]).slice(0, 20_000)}`)
+    // GOXF 2026-11-30: keep Hark's ask forms (secure_screen shape) so a new form type can be wired from a real sample.
+    if (data['asks'] && Object.keys(data['asks'] as object).length) write(`${conv} snapshot.asks ${JSON.stringify(redactAsks(data['asks'])).slice(0, 20_000)}`)
   } else if (parsed['type'] === 'patches') {
     const list = Array.isArray(parsed['data']) ? (parsed['data'] as Array<Record<string, unknown>>) : []
     for (const p of list) {
       const op = String(p['op'] ?? '')
       if (op === 'message_update' && !INTERESTING.test(JSON.stringify(Object.keys((p['fields'] ?? {}) as object)))) continue
-      write(`${conv} ${op} ${TASK_OPS.test(op) ? JSON.stringify(p).slice(0, 4000) : JSON.stringify(pick(p)).slice(0, 800)}`)
+      const body = /^ask_/.test(op) || p['entry'] === 'ask' ? redactAsks(p) : p
+      write(`${conv} ${op} ${TASK_OPS.test(op) ? JSON.stringify(body).slice(0, 4000) : JSON.stringify(pick(p)).slice(0, 800)}`)
     }
   } else {
     write(`${conv} type=${String(parsed['type'])}`)

@@ -89,7 +89,7 @@ module.exports = {
     artifactName: '${productName}-${version}-${arch}.${ext}'
   },
   win: {
-    // GOXF fork: + portable (data lives in <exe dir>/BotArk-Data, see src/main/goxfPortable.ts).
+    // GOXF fork: + portable (data lives in <exe dir>/BotArkData, see src/main/goxfPortable.ts).
     target: [
       { target: 'nsis', arch: ['x64'] },
       { target: 'portable', arch: ['x64'] }

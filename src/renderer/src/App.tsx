@@ -9,7 +9,6 @@ import { startWorkspaceSync } from '@/services/workspaceSync'
 import { startPopoutHost } from '@/services/popoutSync'
 import { usePanes } from '@/store/paneStore'
 import { AppShell } from '@/components/layout/AppShell'
-import { InfoPanel } from '@/components/info/InfoPanel'
 import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
@@ -30,6 +29,7 @@ const RoomView = lazy(() => import('@/rooms/RoomView').then(({ RoomView }) => ({
 const RoomInspectorPanel = lazy(() =>
   import('@/rooms/RoomInspectorPanel').then(({ RoomInspectorPanel }) => ({ default: RoomInspectorPanel }))
 )
+const InfoPanel = lazy(() => import('@/components/info/InfoPanel').then(({ InfoPanel }) => ({ default: InfoPanel })))
 const AddBotDialog = lazy(() => import('@/components/add-bot/AddBotDialog').then(({ AddBotDialog }) => ({ default: AddBotDialog })))
 const OnboardingDialog = lazy(() =>
   import('@/components/onboarding/OnboardingGuide').then(({ OnboardingDialog }) => ({ default: OnboardingDialog }))
@@ -38,7 +38,7 @@ const CommandPalette = lazy(() =>
   import('@/components/palette/CommandPalette').then(({ CommandPalette }) => ({ default: CommandPalette }))
 )
 
-function OnDemandDialog({ open, children }: { open: boolean; children: ReactNode }) {
+function OnDemandMount({ open, children }: { open: boolean; children: ReactNode }) {
   const [hasOpened, setHasOpened] = useState(open)
   useEffect(() => {
     if (open) setHasOpened(true)
@@ -289,24 +289,24 @@ export default function App() {
               <Suspense fallback={null}>
                 {view === 'board' ? (
                   boardPicked && <ProjectDetail key={boardPicked.conversationId} project={boardPicked} highlight={boardPicked.taskId} onClose={() => setBoardPicked(undefined)} />
-                ) : view === 'collab' && activeRoom ? <RoomInspectorPanel room={activeRoom} /> : <InfoPanel />}
+                ) : view === 'collab' && activeRoom ? <RoomInspectorPanel room={activeRoom} /> : <OnDemandMount open={infoOpen}><InfoPanel /></OnDemandMount>}
               </Suspense>
             </ErrorBoundary>
           }
         />
       </div>
-      <OnDemandDialog open={addBotOpen}>
+      <OnDemandMount open={addBotOpen}>
         <AddBotDialog />
-      </OnDemandDialog>
-      <OnDemandDialog open={onboardingOpen}>
+      </OnDemandMount>
+      <OnDemandMount open={onboardingOpen}>
         <OnboardingDialog />
-      </OnDemandDialog>
-      <OnDemandDialog open={libraryOpen}>
+      </OnDemandMount>
+      <OnDemandMount open={libraryOpen}>
         <PromptLibraryDialog />
-      </OnDemandDialog>
-      <OnDemandDialog open={paletteOpen}>
+      </OnDemandMount>
+      <OnDemandMount open={paletteOpen}>
         <CommandPalette />
-      </OnDemandDialog>
+      </OnDemandMount>
     </>
   )
 }

@@ -238,7 +238,7 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
               <form className="flex w-full items-center gap-2" autoComplete="off"
                 onSubmit={(e) => { e.preventDefault(); void submitSecret(ask) }}>
                 <div className="relative min-w-0 flex-1">
-                  <TextInput value={key[ask.id] ?? ''} placeholder="令牌" aria-label="令牌"
+                  <TextInput value={key[ask.id] ?? ''} placeholder={ask.secret.placeholder || '令牌'} aria-label={ask.secret.placeholder || '令牌'}
                     type={showPw[ask.id] ? 'text' : 'password'} autoComplete="new-password" className="pr-9"
                     onChange={(e) => setKey((k) => ({ ...k, [ask.id]: e.target.value }))} />
                   <IconButton size="sm" label={showPw[ask.id] ? '隐藏' : '显示'}

@@ -12,6 +12,8 @@ import { useBotStore } from '@/store/botStore'
 import type { ChatMediaPart, ChatMessage } from '@/types'
 import type { NativeDocumentTarget } from './NativeDocumentDialog'
 
+type MediaScope = Pick<NativeDocumentTarget, 'agentId' | 'sessionId'>
+
 function isHttp(path: string): boolean {
   return /^https?:\/\//i.test(path)
 }
@@ -218,7 +220,7 @@ async function downloadDotMedia(accountId: string, part: ChatMediaPart) {
   return { dataBase64: d.dataBase64, mimeType: d.mimeType, filename: d.filename || d.name }
 }
 
-async function downloadGrokMedia(accountId: string, part: ChatMediaPart) {
+async function downloadGrokMedia(accountId: string, part: ChatMediaPart, scope?: MediaScope) {
   const grok = getBridge()?.grok
   if (!grok?.rpc) throw new Error('Grok download unavailable')
   const storeState = useBotStore.getState()
@@ -229,7 +231,8 @@ async function downloadGrokMedia(accountId: string, part: ChatMediaPart) {
   const dl = await grok.rpc({
     accountId,
     op: 'downloadAttachment',
-    agentId: ownerBot?.selectedAgentId,
+    agentId: scope?.agentId ?? ownerBot?.selectedAgentId,
+    sessionId: scope?.sessionId,
     path: part.path,
     name: part.name
   })
@@ -264,7 +267,8 @@ async function downloadCueMedia(accountId: string, part: ChatMediaPart) {
 
 async function fetchPlatformMediaBytes(
   accountId: string,
-  part: ChatMediaPart
+  part: ChatMediaPart,
+  scope?: MediaScope
 ): Promise<{ dataBase64: string; mimeType: string; filename?: string } | null> {
   const rawPath = (part.path || '').trim()
   if (rawPath.startsWith('data:')) {
@@ -288,7 +292,7 @@ async function fetchPlatformMediaBytes(
     return downloadDotMedia(accountId, part)
   }
   if (isGrokMedia(accountId, rawPath)) {
-    return downloadGrokMedia(accountId, part)
+    return downloadGrokMedia(accountId, part, scope)
   }
   if (isCueMedia(accountId, rawPath)) {
     return downloadCueMedia(accountId, part)
@@ -310,7 +314,8 @@ export function WorkspaceImage({
   part,
   accountId,
   mine,
-  tile
+  tile,
+  scope
 }: {
   part: ChatMediaPart
   accountId?: string
@@ -318,6 +323,7 @@ export function WorkspaceImage({
   mine?: boolean
   /** One of several pictures: an equal-height tile, clickable anywhere. */
   tile?: boolean
+  scope?: MediaScope
 }) {
   useDesktopLocale()
   const initialDirectSrc =
@@ -345,7 +351,7 @@ export function WorkspaceImage({
     let cancelled = false
     void (async () => {
       try {
-        const fetched = await fetchPlatformMediaBytes(accountId, part)
+        const fetched = await fetchPlatformMediaBytes(accountId, part, scope)
         if (cancelled) return
         if (!fetched?.dataBase64) {
           setFailed(true)
@@ -370,7 +376,7 @@ export function WorkspaceImage({
     return () => {
       cancelled = true
     }
-  }, [accountId, part, src, failed, retryNonce])
+  }, [accountId, part, scope, src, failed, retryNonce])
 
   const [fitWidth, setFitWidth] = useState<number | null>(null)
   const [aspect, setAspect] = useState<number>()
@@ -461,10 +467,12 @@ export function WorkspaceImage({
 function WorkspaceAV({
   part,
   accountId,
+  scope,
   kind
 }: {
   part: ChatMediaPart
   accountId?: string
+  scope?: MediaScope
   kind: 'audio' | 'video'
 }) {
   useDesktopLocale()
@@ -472,8 +480,8 @@ function WorkspaceAV({
   const directSrc = /^data:(?:audio|video)\//i.test(path) || (isHttp(path) && !needsAuthProxyHttpUrl(path)) ? path : null
   const [retryNonce, setRetryNonce] = useState(0)
   const source = useMemo(() => ({
-    accountId, part: { path, name, mimeType, imageId, kind: mediaKind }, kind, retryNonce
-  }), [accountId, path, name, mimeType, imageId, mediaKind, kind, retryNonce])
+    accountId, part: { path, name, mimeType, imageId, kind: mediaKind }, kind, scope, retryNonce
+  }), [accountId, path, name, mimeType, imageId, mediaKind, kind, scope, retryNonce])
   const [proxySrc, setProxySrc] = useState<{ source: typeof source; url: string }>()
   const [failedSource, setFailedSource] = useState<typeof source>()
   const [proxySource, setProxySource] = useState<typeof source>()
@@ -490,7 +498,7 @@ function WorkspaceAV({
     let objectUrl: string | null = null
     void (async () => {
       try {
-        const fetched = await fetchPlatformMediaBytes(owner, media)
+        const fetched = await fetchPlatformMediaBytes(owner, media, source.scope)
         if (cancelled) return
         if (!fetched?.dataBase64) {
           setFailedSource(source)
@@ -585,11 +593,13 @@ function WorkspaceAV({
 export const MediaPreview = memo(function MediaPreview({
   parts,
   accountId,
+  scope,
   onOpenDoc,
   mine
 }: {
   parts: ChatMediaPart[]
   accountId?: string
+  scope?: MediaScope
   onOpenDoc?: (target: NativeDocumentTarget) => void
   mine?: boolean
 }) {
@@ -618,7 +628,7 @@ export const MediaPreview = memo(function MediaPreview({
     try {
       const rawPath = (part.path || '').trim()
       const isHttpUrl = /^https?:\/\//i.test(rawPath)
-      const fetched = await fetchPlatformMediaBytes(accountId, part)
+      const fetched = await fetchPlatformMediaBytes(accountId, part, scope)
 
       const dataBase64 = fetched?.dataBase64 || ''
       const mimeType = fetched?.mimeType || part.mimeType || 'application/octet-stream'
@@ -665,6 +675,17 @@ export const MediaPreview = memo(function MediaPreview({
           ? part.mimeType || desktopCopy("可预览 / 下载文件", "Files you can preview or download")
           : part.path
         const key = part.path || part.name || 'part'
+        const openPart = () => {
+          if (!accountId || !onOpenDoc) return
+          onOpenDoc({
+            accountId,
+            title: part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || 'Document',
+            path: part.path,
+            mimeType: part.mimeType,
+            agentId: scope?.agentId,
+            sessionId: scope?.sessionId
+          })
+        }
         return (
           <li
             key={key}
@@ -675,25 +696,16 @@ export const MediaPreview = memo(function MediaPreview({
             )}
           >
             {looksLikeImage(part) ? (
-              <WorkspaceImage part={part} accountId={accountId} mine={mine} tile={allImages} />
+              <WorkspaceImage part={part} accountId={accountId} mine={mine} tile={allImages} scope={scope} />
             ) : looksLikeAudio(part) ? (
-              <WorkspaceAV part={part} accountId={accountId} kind="audio" />
+              <WorkspaceAV part={part} accountId={accountId} scope={scope} kind="audio" />
             ) : looksLikeVideo(part) ? (
-              <WorkspaceAV part={part} accountId={accountId} kind="video" />
+              <WorkspaceAV part={part} accountId={accountId} scope={scope} kind="video" />
             ) : (
               <div className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px]">
                 <button
                   type="button"
-                  onClick={() => {
-                    if (accountId && onOpenDoc) {
-                      onOpenDoc({
-                        accountId,
-                        title: part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || 'Document',
-                        path: part.path,
-                        mimeType: part.mimeType
-                      })
-                    }
-                  }}
+                  onClick={openPart}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-85"
                 >
                   <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-50 text-accent-600">
@@ -733,16 +745,7 @@ export const MediaPreview = memo(function MediaPreview({
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => {
-                      if (accountId && onOpenDoc) {
-                        onOpenDoc({
-                          accountId,
-                          title: part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || 'Document',
-                          path: part.path,
-                          mimeType: part.mimeType
-                        })
-                      }
-                    }}
+                    onClick={openPart}
                     className="text-accent-600"
                   >
                     <Maximize2 /> {desktopCopy("预览", "Preview")}

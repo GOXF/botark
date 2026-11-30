@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import type { AdapterEvent, PlatformAdapter } from '@adapters/types'
+import { getBridge } from '@/lib/bridge'
+import { stripFinalPrefix } from './model'
 
 /**
  * GOXF: what the member answering in a group chat is doing right now, like its
@@ -64,4 +66,27 @@ export function trackRoomTurn(
       patch(roomId, { line: text || undefined, emoji: (text && event.activity.emoji) || undefined })
     }
   })
+}
+
+/**
+ * Upstream #89: Grok streams a room turn's reply on its bridge (not as adapter
+ * deltas), so feed those snapshots into the same live bubble.
+ */
+export function trackGrokRoomStream(
+  roomId: string,
+  accountId: string,
+  conversationId: string,
+  agentId: string | undefined,
+  signal: AbortSignal
+): () => void {
+  const parts = new Map<string, string>()
+  return getBridge()?.grok?.onEvent?.((event) => {
+    if (signal.aborted || event.type !== 'stream' || event.conversationId !== conversationId ||
+        event.accountId !== accountId || (agentId && event.agentId !== agentId)) return
+    // Each event is the whole bubble so far (it may be rewritten), so replace rather than grow.
+    const text = stripFinalPrefix(event.text)
+    if (text.trim()) parts.set(event.messageId, text)
+    else parts.delete(event.messageId)
+    patch(roomId, { text: [...parts.values()].join('\n\n') || undefined })
+  }) ?? (() => {})
 }

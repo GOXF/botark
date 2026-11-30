@@ -46,3 +46,41 @@ describe('GOXF: 令牌 asks', () => {
     expect(ask!.hint).toBe('填 keyless-url.txt 里 /mcp/ 后面那一段')
   })
 })
+
+describe('GOXF: secure_screen key asks (2026-11-30)', () => {
+  const screenAsk = (secret: Record<string, unknown>, components: unknown[]) => ({
+    id: 'k', requestId: 'r', dispatchId: 'd', status: 'pending', prompt: 'bridge-dev 钥匙（40 位）',
+    raw: { request: { site: 'bridge-dev.example.com', screen: { secret, components } } }
+  })
+
+  it('an api_key screen gets the inline one-field form, its hint and its field label', () => {
+    const [ask] = pendingHarkAsks([screenAsk({ type: 'api_key', scope: 'bridge-dev.example.com' }, [
+      { type: 'text', text: '只填链接 /mcp/ 后面那 40 位' },
+      { type: 'input', id: 'apiKey', label: 'API Key' }
+    ])])
+    expect(ask!.kind).toBe('credential')
+    expect(ask!.secret).toEqual({ scope: 'bridge-dev.example.com', label: 'bridge-dev 钥匙（40 位）', placeholder: 'API Key' })
+    expect(ask!.login).toBeUndefined()
+    expect(ask!.hint).toBe('只填链接 /mcp/ 后面那 40 位')
+  })
+
+  it('scope falls back to the site; instructions still work as the hint', () => {
+    const [ask] = pendingHarkAsks([screenAsk({ type: 'api_key' }, [{ type: 'instructions', text: '看说明' }])])
+    expect(ask!.secret!.scope).toBe('bridge-dev.example.com')
+    expect(ask!.hint).toBe('看说明')
+  })
+
+  it('login, code and card screens get no key field', () => {
+    for (const type of ['login', 'one_time_code', 'card']) {
+      const [ask] = pendingHarkAsks([screenAsk({ type }, [{ type: 'input', id: 'x' }])])
+      expect(ask!.secret).toBeUndefined()
+    }
+  })
+
+  it('a legacy 钥匙 ask is a key, not an approval', () => {
+    const [ask] = pendingHarkAsks([{ id: 'a', requestId: 'r', prompt: 'bridge-prod 钥匙', domain: 'example.com', status: 'pending' }])
+    expect(ask!.kind).toBe('credential')
+    expect(ask!.secret).toEqual({ scope: 'example.com', label: 'bridge-prod 钥匙' })
+    expect(ask!.login).toBeUndefined()
+  })
+})

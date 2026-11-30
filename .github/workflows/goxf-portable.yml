@@ -6,8 +6,8 @@ name: GOXF Portable
 #                                                              only the newest 5 dev prereleases (and tags) are kept
 #   manual dispatch                                          → run artifact only
 # Assets per release (read by src/main/goxfUpdater.ts):
-#   BotArk-Portable-<v>-win-x64.zip                full program folder (+ empty BotArk-Data)
-#   manifest-BotArk-Portable-<v>-win-x64.json      every program file: path, sha256, size (BotArk-Data excluded)
+#   BotArk-Portable-<v>-win-x64.zip                full program folder (+ .botark-portable marker)
+#   manifest-BotArk-Portable-<v>-win-x64.json      every program file: path, sha256, size (BotArkData excluded)
 #   patch-BotArk-Portable-<v>-win-x64.zip          the whole resources/ folder; applied file-by-file when the
 #                                                  runtime (everything outside resources/) matches the manifest
 #   *Portable*.exe                                 single-exe build
@@ -135,7 +135,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --config electron-builder.config.cjs --win portable dir --x64 --publish never
-      - name: Zip the unpacked folder (BotArk-Data inside marks it portable) + delta manifest and patch
+      - name: Zip the unpacked folder (.botark-portable marks it portable) + delta manifest and patch
         shell: pwsh
         run: |
           $ver = $env:GOXF_TAG.Substring(1)
@@ -146,8 +146,9 @@ jobs:
           Compress-Archive -Path release/win-unpacked/resources -DestinationPath "release/patch-$name.zip"
           $root = Join-Path $env:RUNNER_TEMP $name
           Copy-Item -Recurse release/win-unpacked $root
-          New-Item -ItemType Directory -Path (Join-Path $root 'BotArk-Data') | Out-Null
-          Set-Content -Encoding utf8 -Path (Join-Path $root 'BotArk-Data/README.txt') -Value 'BotArk portable data folder. Keep it next to BotArk.exe; copy the whole folder to move BotArk with your accounts.'
+          # Upstream's marker: data goes to BotArkData next to BotArk.exe (created on first start).
+          # No empty BotArkData folder: an update from an old build must not shadow its BotArk-Data.
+          Set-Content -Encoding utf8 -Path (Join-Path $root '.botark-portable') -Value 'BotArk portable: data lives in BotArkData next to BotArk.exe. Copy the whole folder to move BotArk with your accounts.'
           Compress-Archive -Path $root -DestinationPath "release/$name.zip"
       - name: Publish fork release
         if: github.event_name == 'push'

@@ -12,7 +12,7 @@ import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { useT, t } from '@/lib/i18n'
 import { clearVaultCredentials } from '@/lib/vaultClient'
-import { stopRoom, useRooms } from '@/rooms/roomStore'
+import { clearRoomPersistence, stopRoom, useRooms } from '@/rooms/roomStore'
 import { useBotStore } from '@/store/botStore'
 import { usePanes, type WorkspaceView } from '@/store/paneStore'
 import { usePrefsStore, type Locale, type ThemePref } from '@/store/prefsStore'
@@ -43,7 +43,7 @@ async function purgeCredentials() {
   await Promise.all(rooms.map((room) => attempt(room.title, () => stopRoom(room.id))))
   await attempt(t('Collaboration rooms'), () => {
     useRooms.setState({ rooms: [], speakers: {}, turnProgress: {}, errors: {}, externalAudiences: {} })
-    localStorage.removeItem('botark-collaboration-rooms')
+    clearRoomPersistence()
     if (localStorage.getItem('botark-collaboration-rooms') !== null) {
       throw new Error(t('Could not remove the saved collaboration rooms'))
     }
