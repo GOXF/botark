@@ -2,6 +2,12 @@
 
 All notable changes to **BotArk** (formerly BotHub) are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- **Portable packages and portable data directory** (#87): added a Windows `portable` target (`BotArk-Portable-<version>-x64.exe`) alongside the NSIS installer. Startup resolves the data directory in order of `--user-data-dir=<path>`, `PORTABLE_EXECUTABLE_DIR`, or a sibling `BotArkData` folder / `.botark-portable` marker (next to the executable on Windows/Linux, or next to `BotArk.app` on macOS). Portable mode skips the legacy `BotHub` migration, creates missing directories, and falls back to the default `userData` with a warning when the location is read-only.
+
 ## [0.17.1] - 2026-11-28
 
 ### Changed

@@ -210,7 +210,16 @@ BotArk 直接对接各平台原生通信协议，右侧操作台（`⌘I`）会�
 | **macOS（Apple 芯片 M1–M4）** | `BotArk-<版本号>-arm64.dmg` | ✅ **Apple Developer ID 签名与官方公证**，拖入「应用程序」双击直开，无拦截提示 |
 | **macOS（Intel 芯片）** | `BotArk-<版本号>-x64.dmg` | ✅ **Apple Developer ID 签名与官方公证**，安装即用 |
 | **Windows 10 / 11（64 位）** | `BotArk-Setup-<版本号>-x64.exe` | NSIS 一键安装向导（版本升级自动保留本地账号数据） |
+| **Windows 10 / 11 便携版（64 位）** | `BotArk-Portable-<版本号>-x64.exe` | 免安装，账号、会话与设置全部保存在同目录的 `BotArkData` 文件夹 |
 | **Android 8.0+** | `BotArk-<版本号>-android.apk` | 官方签名安装包，支持独立直连与桌面端扫码同步 |
+
+#### 便携模式
+
+- 在 **Windows** 上，将 `BotArk-Portable-<版本号>-x64.exe` 放到任意可写文件夹或 U 盘直接运行。程序会在 `.exe` 同目录自动创建 `BotArkData`，所有账号、会话与设置都保存在其中。
+- 在 **macOS** 上，将 `BotArk-<版本号>-arm64.zip` 或 `BotArk-<版本号>-x64.zip` 解压到可写文件夹或 U 盘，在 `BotArk.app` 同级目录新建空的 `BotArkData` 文件夹（或空的 `.botark-portable` 文件），再打开 `BotArk.app`。
+- 如需手动指定数据目录，可在启动时添加 `--user-data-dir=<路径>` 参数，该参数的优先级高于便携模式与旧版 `BotHub` 数据迁移。
+
+若便携目录为只读（例如只读镜像），BotArk 会输出警告并回退到默认 `userData` 目录，不会在启动时崩溃。
 
 ### 2. 添加首个账号或组建协作室
 

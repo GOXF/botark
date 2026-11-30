@@ -3,7 +3,6 @@ import { getNativeDisplayLocale, setNativeDisplayLocale } from './nativeDisplayC
 import { registerSlackIpc, stopSlack } from './slack/slackIpc'
 import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, ipcMain, Menu, shell } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -32,6 +31,7 @@ import { applyAllStoredProxies } from './muse/accountProxy'
 import { closeAllLocalProxyBridges } from './localProxyBridge'
 import { hardenVaultFilePermissions, registerVaultIpc } from './securityVault'
 import { getAppWindowIcon } from './appIcon'
+import { resolveUserDataDir } from './portableDataDir'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -105,26 +105,19 @@ app.on('open-url', (event, url) => {
   dispatchCueCallback(url)
 })
 
-// Seamless upgrade from legacy "bothub" userData directory: if an existing user
-// already has accounts/sessions in Application Support/bothub and no new botark
-// directory yet, preserve their exact userData directory automatically.
-try {
-  const appData = app.getPath('appData')
-  const newUserData = join(appData, 'botark')
-  const legacyUserData = join(appData, 'bothub')
-  const legacyHasData =
-    existsSync(join(legacyUserData, 'Partitions')) ||
-    existsSync(join(legacyUserData, 'grok-sand-tokens.json'))
-  const newHasData =
-    existsSync(join(newUserData, 'Partitions')) ||
-    existsSync(join(newUserData, 'grok-sand-tokens.json')) ||
-    existsSync(join(newUserData, 'cue-tokens.json'))
-  if (existsSync(legacyUserData) && (legacyHasData || !existsSync(newUserData)) && !newHasData) {
-    app.setPath('userData', legacyUserData)
-  }
-} catch {
-  /* ignore */
+const userDataResolution = resolveUserDataDir({
+  argv: process.argv,
+  env: process.env,
+  platform: process.platform,
+  execPath: process.execPath,
+  exePath: app.getPath('exe'),
+  appDataPath: app.getPath('appData'),
+  defaultUserDataPath: app.getPath('userData')
+})
+if (userDataResolution.warning) {
+  console.warn(userDataResolution.warning)
 }
+app.setPath('userData', userDataResolution.dir)
 
 // Two instances share userData and race on every JSON store and on
 // Chromium's profile; hand the second launch over to the first.
