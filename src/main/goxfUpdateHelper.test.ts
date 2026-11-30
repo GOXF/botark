@@ -9,7 +9,7 @@ import { HELPER_SOURCE, type HelperJob } from './goxfUpdateHelper'
 function setup(): { root: string; app: string; data: string; job: Omit<HelperJob, 'mode'> } {
   const root = mkdtempSync(join(tmpdir(), 'botark-helper-'))
   const app = join(root, 'BotArk')
-  const data = join(app, 'BotArk-Data')
+  const data = join(app, 'BotArkData')
   mkdirSync(join(app, 'resources'), { recursive: true })
   mkdirSync(data)
   writeFileSync(join(app, 'BotArk.exe'), 'old exe')
@@ -30,7 +30,7 @@ function setup(): { root: string; app: string; data: string; job: Omit<HelperJob
       zipFile: join(app, '.botark-update.zip'),
       stageDir: join(app, '.botark-update-stage'),
       backupDir: join(app, '.botark-update-old'),
-      keep: ['BotArk-Data', '.botark-update-stage', '.botark-update-old', '.botark-update.zip']
+      keep: ['BotArkData', 'BotArk-Data', '.botark-update-stage', '.botark-update-old', '.botark-update.zip']
     }
   }
 }
@@ -45,7 +45,7 @@ function run(root: string, job: HelperJob): string {
 }
 
 describe('update helper', () => {
-  it('full: replaces the app, keeps BotArk-Data, writes ready, drops the lock and zip', () => {
+  it('full: replaces the app, keeps BotArkData, writes ready, drops the lock and zip', () => {
     const { root, app, data, job } = setup()
     const src = join(job.stageDir, 'BotArk')
     mkdirSync(join(src, 'resources'), { recursive: true })

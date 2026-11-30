@@ -1,5 +1,5 @@
 // GOXF fork: must stay the first import (moves userData next to a portable exe before anything reads it).
-import { isPortable } from './goxfPortable'
+import './goxfPortable'
 import { DISPLAY_LOCALE_CHANNEL } from '@shared/displayLocale'
 import { getNativeDisplayLocale, setNativeDisplayLocale } from './nativeDisplayCopy'
 import { registerSlackIpc, stopSlack } from './slack/slackIpc'
@@ -45,7 +45,6 @@ import { hasPopouts, registerPopoutIpc, restorePopouts } from './goxfPopout'
 import { openInApp, registerInAppIpc } from './goxfInApp'
 import { allowHarkLiveViewFrames } from './goxfLiveView'
 import { hideToTray, registerTrayIpc, startTray } from './goxfTray'
-import { resolveUserDataDir } from './portableDataDir'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -120,24 +119,6 @@ app.on('open-url', (event, url) => {
   event.preventDefault()
   dispatchCueCallback(url)
 })
-
-// GOXF fork: goxfPortable (first import) already pinned userData for our portable builds; upstream's
-// resolver handles --user-data-dir and the legacy bothub dir for everything else.
-if (!isPortable()) {
-  const userDataResolution = resolveUserDataDir({
-    argv: process.argv,
-    env: process.env,
-    platform: process.platform,
-    execPath: process.execPath,
-    exePath: app.getPath('exe'),
-    appDataPath: app.getPath('appData'),
-    defaultUserDataPath: app.getPath('userData')
-  })
-  if (userDataResolution.warning) {
-    console.warn(userDataResolution.warning)
-  }
-  app.setPath('userData', userDataResolution.dir)
-}
 
 // Two instances share userData and race on every JSON store and on
 // Chromium's profile; hand the second launch over to the first.

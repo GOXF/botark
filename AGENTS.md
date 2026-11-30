@@ -15,7 +15,7 @@
 
 ## 机器与身份
 - 云电脑：写代码、跑门槛、开 PR。
-- 一台本地 Windows 机器，身份 = 开发：只做真机事项（运行、zip 便携版自更新 BotArk-Data\update.log、perf.log、真实账号登录）。路径、通道见服务器。测试包解压到单独目录，用它自己的 BotArk-Data；命令用绝对路径。
+- 一台本地 Windows 机器，身份 = 开发：只做真机事项（运行、zip 便携版自更新 BotArkData\update.log、perf.log、真实账号登录）。路径、通道见服务器。测试包解压到单独目录，用它自己的 BotArkData；命令用绝对路径。
 
 ## 发版
 见 skills/release：合并即出测试版并报版本号；正式版先升 goxfBuild、打 tag，要用户同意。
@@ -24,7 +24,7 @@
 设计规范 docs/goxf-design.md。界面改动先出效果图（skills/ui-mock），用户说「开工」才写代码。
 
 ## 红线
-- 不碰用户自己在用的 BotArk 和它的 BotArk-Data；不动用户已开的窗口，不碰桌面 1。
+- 不碰用户自己在用的 BotArk 和它的 BotArkData（旧版叫 BotArk-Data）；不动用户已开的窗口，不碰桌面 1。
 - 不用用户的真实账号替他发消息、开项目，测试前先问。
 - 服务器只读取，改动要用户同意。
 - 例外（用户 2026-11-28 定）：服务器地址和 root 账号名可以出现在本公开仓库；令牌、密码、真实数据仍不进仓库。

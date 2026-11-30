@@ -1,13 +1,13 @@
 /**
  * GOXF zip self-update without PowerShell.
  *
- * The app writes HELPER_SOURCE to BotArk-Data/update-helper.cjs plus a job file, then runs it with an
+ * The app writes HELPER_SOURCE to BotArkData/update-helper.cjs plus a job file, then runs it with an
  * Electron exe in Node mode (ELECTRON_RUN_AS_NODE=1): the new staged BotArk.exe for a full update, the
  * current one for a delta (a delta never touches the runtime, and Node mode opens no app.asar).
  * The helper logs to update.log with the same appendFileSync the app uses, and writes `ready` first,
  * so the app only quits once the helper is really running.
  *
- * Full:  move every old top-level entry (except BotArk-Data and our temp files) aside, copy the new
+ * Full:  move every old top-level entry (except BotArkData / old BotArk-Data and our temp files) aside, copy the new
  *        app in (copy, not move: the helper itself runs from the staged folder), relaunch.
  * Delta: move each changed resources/ file aside and the staged one in, relaunch.
  * Any failure puts the old files back and relaunches the old version.
@@ -114,7 +114,7 @@ try {
     log('moved ' + undo.length + ' old entries aside')
     phase = 'in'
     for (const name of fs.readdirSync(job.srcDir)) {
-      if (name === 'BotArk-Data') continue
+      if (name === 'BotArkData' || name === 'BotArk-Data') continue
       retry('copy ' + name, () => fs.cpSync(path.join(job.srcDir, name), path.join(job.appDir, name), { recursive: true, force: true }))
     }
   } else {

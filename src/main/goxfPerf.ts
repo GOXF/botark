@@ -1,6 +1,6 @@
 /**
  * GOXF fork only: startup time + memory log for portable builds.
- * Writes to <BotArk-Data>/perf.log so a real Windows run gives numbers
+ * Writes to <BotArkData>/perf.log so a real Windows run gives numbers
  * before we optimize memory or speed. No-op outside portable mode.
  */
 import { appendFileSync, statSync, renameSync } from 'node:fs'

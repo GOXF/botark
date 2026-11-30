@@ -26,3 +26,9 @@
 
 ## 2026-11-29 采用通用对接规范
 - 规则进 AGENTS.md，交接拆成 state / decisions / log，项目技能进 skills/，私密信息和机器身份放服务器 /root/ops/projects/botark.md。理由：任何 AI 只发开场白就能接手，内容不丢、不乱。
+
+## 2026-11-30 便携版改用上游实现
+- 数据目录判定用上游 `portableDataDir.ts`（`--user-data-dir` / `BotArkData` / `.botark-portable`），`goxfPortable.ts` 只做薄壳并仍是第一个 import，额外锁 sessionData。
+- 旧 `BotArk-Data` 启动时原地改名为 `BotArkData`（新目录不存在或只有 README 才改；两边都有数据则不动、用新的；改名失败则本次直接用旧目录）。理由：用户要跟上游，数据不能丢。
+- 自用更新器、zip 文件夹版、增量补丁、goxf 产物名保留；过渡期更新器两个名字都当数据目录保留。zip 包改放 `.botark-portable` 标记，不再带空数据文件夹（防止旧版更新时空文件夹挡住旧数据）。
+- 退回 v0.17.1-goxf 及更早：先退出，把 `BotArkData` 改回 `BotArk-Data`（目录里有说明文件）。
