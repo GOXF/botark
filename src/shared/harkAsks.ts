@@ -11,7 +11,7 @@ export interface HarkAskView {
   /** Set when the ask is a site sign-in BotArk can fill natively (POST /secrets, then tool-response {secretId}). */
   login?: { scope: string; label: string; fields: string[] }
   /** Set when the ask wants one key / token (saved to the Hark vault as an api_key, then its id handed to the tool). */
-  secret?: { scope: string; label: string }
+  secret?: { scope: string; label: string; placeholder?: string }
   /** Hark's own line under the title (where to find the value). */
   hint?: string
   /** secure_screen one-time code: saved to the vault like a login (type one_time_code), then its id handed over. */
@@ -34,7 +34,7 @@ const DONE = /^(answered|resolved|completed|done|cancel+ed|expired|closed|submit
 export function askKind(hint = '', prompt = ''): HarkAskKind {
   const s = `${hint} ${prompt}`
   if (/\b(otp|2fa|mfa|totp|one[-_ ]?time|verification[-_ ]?code|code)\b|验证码|動態碼|两步验证/i.test(s)) return 'code'
-  if (/password|passkey|login|sign[-_ ]?in|credential|card|payment|secret|api[-_ ]?key|token|vault|登录|密码|卡号|密钥|令牌|口令/i.test(s)) return 'credential'
+  if (/password|passkey|login|sign[-_ ]?in|credential|card|payment|secret|api[-_ ]?key|token|vault|登录|密码|卡号|密钥|钥匙|令牌|口令/i.test(s)) return 'credential'
   return 'confirm'
 }
 
@@ -64,7 +64,7 @@ export function loginSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['login'] {
   const req = ((raw['request'] ?? raw['userInputRequest'] ?? raw) || {}) as Record<string, unknown>
   const type = `${str(req['secretType'])} ${str(req['type'])} ${str(req['kind'])} ${a.displayHint ?? ''}`.toLowerCase()
   if (/card|payment|api[-_ ]?key|token|cvv|cvc/.test(type)) return undefined
-  if (/card|卡号|payment|api[-_ ]?key|密钥|token|令牌|口令/i.test(a.prompt ?? '')) return undefined
+  if (/card|卡号|payment|api[-_ ]?key|密钥|钥匙|token|令牌|口令/i.test(a.prompt ?? '')) return undefined
   const scope = str(req['scope']) || str(req['secretScope']) || a.domain || ''
   if (!scope) return undefined
   const rawFields = Array.isArray(req['fields']) ? (req['fields'] as unknown[]) : []
@@ -76,19 +76,42 @@ export function loginSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['login'] {
 
 /** A key or token ask: one hidden field. A card stays on the web form. */
 export function secretSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['secret'] {
-  if (kind !== 'credential' || str(screenOf(a).secret['type'])) return undefined
+  if (kind !== 'credential') return undefined
+  const sc = screenOf(a)
+  const screenType = str(sc.secret['type'])
+  if (screenType) {
+    // GOXF 2026-11-30: secure_screen key asks (secret.type api_key …) get the same one-field form as the old shape.
+    if (/login|one_time_code|card|payment|cvv|cvc/i.test(screenType) || !/api[-_ ]?key|token|secret|key/i.test(screenType)) return undefined
+    const input = screenComponents(a).find((c) => /input/i.test(str(c['type'])))
+    const placeholder = input ? str(input['placeholder']) || str(input['label']) || undefined : undefined
+    return {
+      scope: str(sc.secret['scope']) || sc.site || a.domain || '',
+      label: str(sc.secret['label']) || str(sc.secret['name']) || a.prompt || 'API key',
+      ...(placeholder ? { placeholder } : {})
+    }
+  }
   const req = ((a.raw?.['request'] ?? a.raw?.['userInputRequest'] ?? a.raw) || {}) as Record<string, unknown>
   const s = `${str(req['secretType'])} ${str(req['type'])} ${a.displayHint ?? ''} ${a.prompt ?? ''}`
-  if (/card|payment|卡号|cvv|cvc/i.test(s) || !/api[-_ ]?key|token|secret|密钥|令牌|口令/i.test(s)) return undefined
+  if (/card|payment|卡号|cvv|cvc/i.test(s) || !/api[-_ ]?key|token|secret|密钥|钥匙|令牌|口令/i.test(s)) return undefined
   return { scope: str(req['scope']) || str(req['secretScope']) || a.domain || '', label: str(req['label']) || a.prompt || 'API key' }
+}
+
+function screenComponents(a: RawAsk): Record<string, unknown>[] {
+  const req = obj(a.raw?.['request'] ?? a.raw?.['userInputRequest'] ?? a.raw)
+  const screen = obj(req['screen'])
+  return Array.isArray(screen['components']) ? (screen['components'] as unknown[]).map(obj) : []
 }
 
 function askHint(a: RawAsk): string | undefined {
   const req = ((a.raw?.['request'] ?? a.raw?.['userInputRequest'] ?? a.raw) || {}) as Record<string, unknown>
   const screen = obj(req['screen'])
-  const comps = Array.isArray(screen['components']) ? (screen['components'] as unknown[]).map(obj) : []
-  const text = comps.find((c) => str(c['type']) === 'instructions')
-  const h = str(req['description']) || (text ? str(text['text']) : '') || str(req['instructions']) || str(req['helpText']) || str(req['body'])
+  // GOXF 2026-11-30: secure_screen puts the line under the title in a text-like component (instructions, text, markdown…)
+  // or on the screen itself; inputs and buttons are not hints.
+  const text = screenComponents(a).find((c) => /instruction|text|markdown|paragraph|description|body|note|help/i.test(str(c['type']))
+    && !/input|button|submit/i.test(str(c['type'])))
+  const fromText = text ? str(text['text']) || str(text['content']) || str(text['markdown']) || str(text['value']) : ''
+  const h = str(req['description']) || fromText || str(screen['description']) || str(screen['subtitle']) || str(screen['body'])
+    || str(req['instructions']) || str(req['helpText']) || str(req['body'])
   return h && h !== a.prompt ? h.slice(0, 300) : undefined
 }
 
