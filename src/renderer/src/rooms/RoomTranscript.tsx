@@ -243,7 +243,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
         {cleanText && <RoomReplyBody text={cleanText} onOpenDoc={openDoc} />}
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
-            <MediaParts parts={message.media} accountId={member?.accountId}
+            <MediaParts parts={message.media} accountId={message.mediaSource?.accountId ?? member?.accountId} scope={message.mediaSource}
               onOpenDoc={(target) => openDoc(target)} />
           </div>
         )}

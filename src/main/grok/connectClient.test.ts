@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createCursorChecksum,
   GrokConnectClient,
+  GrokConnectError,
   GROK_SAND_CLIENT_VERSION,
   GROK_SERVICES,
   GROK_USER_MESSAGE_INITIATOR,
@@ -176,8 +177,19 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
       }
     })
 
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init)
+      expect(request.headers.get('content-type')).toBe('application/connect+json')
+      const requestBytes = Buffer.from(await request.arrayBuffer())
+      expect(requestBytes).toEqual(encodeConnectFrame(0, {
+        cursors: [{ agent_id: 'agent-1', after_updated_seq: '4' }],
+        include_unlisted_agents: true,
+        inline_body_max_bytes: 262_144
+      }))
+      return new Response(stream, { status: 200 })
+    })
     const client = new GrokConnectClient({
-      fetchImpl: (async () => new Response(stream, { status: 200 })) as typeof fetch,
+      fetchImpl,
       auth: { accessToken: 'tok_redacted_test', machineId: 'machine-1' }
     })
 
@@ -218,5 +230,60 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
     }
     expect(cancel).toHaveBeenCalledOnce()
     expect(stream.locked).toBe(false)
+  })
+
+  it('rejects an oversized frame length from the 5-byte header alone and cancels the stream', async () => {
+    const header = Buffer.alloc(5)
+    header[0] = 0x00
+    header.writeUInt32BE(0xffff_ffff, 1)
+    let fallbackClose: ReturnType<typeof setTimeout> | undefined
+    const cancel = vi.fn(() => {
+      if (fallbackClose) clearTimeout(fallbackClose)
+    })
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(header)
+        fallbackClose = setTimeout(() => controller.close(), 50)
+      },
+      cancel
+    })
+    const client = new GrokConnectClient({
+      auth: { accessToken: 'fixture' },
+      fetchImpl: async () => new Response(stream)
+    })
+
+    const frames = client.watchTranscripts({ cursors: [] })
+    await expect(frames.next()).rejects.toBeInstanceOf(GrokConnectError)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(stream.locked).toBe(false)
+  })
+
+  it('decodes a 2 MiB JSON frame delivered in 1 KiB chunks within 500 ms', async () => {
+    const text = 'x'.repeat(2 * 1024 * 1024)
+    const expected = { agentId: 'agent-large', text }
+    const wire = encodeConnectFrame(0x00, expected)
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < wire.length; offset += 1024) {
+          controller.enqueue(wire.subarray(offset, offset + 1024))
+        }
+        controller.enqueue(encodeConnectFrame(0x02, {}))
+        controller.close()
+      }
+    })
+    const client = new GrokConnectClient({
+      auth: { accessToken: 'fixture' },
+      fetchImpl: async () => new Response(stream)
+    })
+
+    const started = performance.now()
+    const seen: Array<Record<string, unknown>> = []
+    for await (const frame of client.watchTranscripts({ cursors: [] })) {
+      seen.push(frame)
+    }
+    const elapsedMs = performance.now() - started
+
+    expect(seen).toEqual([expected])
+    expect(elapsedMs).toBeLessThan(500)
   })
 })

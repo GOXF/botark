@@ -30,6 +30,7 @@ export interface RoomMessage {
   id: string
   author: string
   text: string
+  mediaSource?: Pick<RoomMember, 'accountId' | 'platform' | 'agentId' | 'sessionId'>
   references?: RoomReference[]
   /** Files pasted with a human message; sent to the member that answers it (if its platform takes them). Not persisted with their data. */
   attachments?: AttachmentMeta[]
@@ -234,7 +235,7 @@ type RoomReply =
   | { kind: 'final'; text: string }
   | { kind: 'post'; text: string; botIds: string[] }
 
-export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom): RoomReply {
+export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom, hasMedia = false): RoomReply {
   if (isToolRequest(reply)) return { kind: 'tool', text: reply }
   const isCoordinator = speakerId === room.coordinatorId
   const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
@@ -243,7 +244,7 @@ export function classifyRoomReply(reply: string, speakerId: string, roster: Room
 
   if ((!room.coordinatorId || isCoordinator) && isFinal(reply)) {
     const body = stripFinalPrefix(reply)
-    if (!body.trim()) return { kind: 'post', text: body, botIds: [] }
+    if (!body.trim() && !hasMedia) return { kind: 'post', text: body, botIds: [] }
     const target = canDelegate ? directHandoff(body, roster) : undefined
     if (!target || target.botId === speakerId || !room.members.some((m) => m.botId === target.botId)) {
       return { kind: 'final', text: reply }
