@@ -217,7 +217,16 @@ Download the latest installer from [**GitHub Releases**](https://github.com/qyba
 | **macOS (Apple Silicon M1–M4)** | `BotArk-<version>-arm64.dmg` | ✅ **Apple Developer ID signed & notarized** — drag into `Applications` and open directly |
 | **macOS (Intel x64)** | `BotArk-<version>-x64.dmg` | ✅ **Apple Developer ID signed & notarized** — no Gatekeeper prompts |
 | **Windows 10 / 11 (64-bit)** | `BotArk-Setup-<version>-x64.exe` | One-click NSIS installer (preserves local data across upgrades) |
+| **Windows 10 / 11 Portable (64-bit)** | `BotArk-Portable-<version>-x64.exe` | No installer; stores all data in `BotArkData` beside the `.exe` |
 | **Android 8.0+** | `BotArk-<version>-android.apk` | Signed universal APK — standalone mode + LAN QR sync |
+
+#### Portable mode
+
+- On **Windows**, run `BotArk-Portable-<version>-x64.exe` from any writable folder or USB drive. BotArk creates `BotArkData` beside the `.exe` and stores all accounts, sessions, and settings there.
+- On **macOS**, unzip `BotArk-<version>-arm64.zip` or `BotArk-<version>-x64.zip` to a writable folder or USB drive. Create an empty `BotArkData` folder or an empty `.botark-portable` file in the same folder as `BotArk.app`, then open `BotArk.app`.
+- To pick a custom data directory on any platform, launch BotArk with `--user-data-dir=<path>`. This flag overrides portable mode and the legacy `BotHub` migration.
+
+If the portable location is read-only, BotArk logs a warning and falls back to the default `userData` directory instead of crashing at startup.
 
 ### 2. Add Your First Agent or Room
 
