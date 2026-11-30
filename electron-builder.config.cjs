@@ -85,9 +85,15 @@ module.exports = {
     artifactName: '${productName}-${version}-${arch}.${ext}'
   },
   win: {
-    target: [{ target: 'nsis', arch: ['x64'] }],
+    target: [
+      { target: 'nsis', arch: ['x64'] },
+      { target: 'portable', arch: ['x64'] }
+    ],
     icon: 'build/icon.png',
     artifactName: '${productName}-Setup-${version}-${arch}.${ext}'
+  },
+  portable: {
+    artifactName: '${productName}-Portable-${version}-${arch}.${ext}'
   },
   nsis: {
     oneClick: false,
