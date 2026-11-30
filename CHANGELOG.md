@@ -2,7 +2,7 @@
 
 All notable changes to **BotArk** (formerly BotHub) are documented in this file.
 
-## [Unreleased]
+## [0.18.0] - 2026-11-30
 
 ### Added
 
