@@ -10,7 +10,7 @@
  * Imported FIRST in src/main/index.ts so it runs before any module touches
  * userData and before app ready (setPath after ready does not move sessions).
  */
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { app } from 'electron'
 import { resolveUserDataDir } from './portableDataDir'
 import { migrateLegacyPortableDir, type PortableMigration } from './goxfPortableMigrate'
@@ -24,7 +24,11 @@ function programDir(): string | null {
 const anchor = programDir()
 export const PORTABLE_MIGRATION: PortableMigration = anchor ? migrateLegacyPortableDir(anchor) : { kind: 'none' }
 
-const resolution = PORTABLE_MIGRATION.kind === 'failed'
+// Unit tests import this module with a stubbed electron; there is nothing to resolve then.
+const hasElectronApp = typeof app?.getPath === 'function'
+const resolution = !hasElectronApp
+  ? { source: 'default' as const, dir: '', warning: undefined }
+  : PORTABLE_MIGRATION.kind === 'failed'
   ? { source: 'portable' as const, dir: PORTABLE_MIGRATION.legacy, warning: undefined }
   : resolveUserDataDir({
     argv: process.argv,
@@ -49,7 +53,7 @@ export function isPortable(): boolean {
   return PORTABLE_DATA_DIR !== null
 }
 
-try {
+if (hasElectronApp) try {
   app.setPath('userData', resolution.dir)
   // Session data (cookies, IndexedDB, Partitions/<persist:name>) defaults to
   // userData; pin it explicitly so every persist: partition lands here too.
