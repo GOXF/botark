@@ -14,3 +14,8 @@
   - 新 rich widget `info_card`（MuseInfoCard.tsx）：external_link、avatar_share、navigation、internal_link_action_card + 11 类仅源码类型；只接 https 链接，在账号分区打开，否则打开 Muse 网页会话；这些卡的 display_text 不再当正文（presentationOwnsText）。mock v26-muse-cards。
 - 测试版 v0.17.1-goxf.dev.5235e19。未真机。
 - 接口：目录 451 条 vs methods.ts 371 条，缺 83 条为未做功能（peers/spaces/voice/travelers 等）。
+
+### 2026-11-30 13:00 北京
+- 已合并 #35（11c977a，squash）：Hark 新版安全表单（secure_screen，`secret.type` api_key 类）的钥匙请求在卡片里直接填写；说明文字读 text/markdown 等组件；输入框占位用表单的 label；旧格式「钥匙」也认。保存仍走 `POST /secrets {type:api_key, fields:{apiKey}}` + tool-response `{secretId}`。
+- hark-frames.log 现在记录 `snapshot.asks` 和 ask 补丁（`redactAsks` 抹掉填写内容）。
+- 未确认：无真实 api_key 表单样本；真机若失败，从新日志取样本校字段。测试版 v0.17.1-goxf.dev.11c977a。
