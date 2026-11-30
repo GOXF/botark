@@ -62,6 +62,7 @@ import {
 } from './museLoginHelpers'
 import { fetchInviteSummary, fetchSubscription, MuseQuotaError } from '../muse-native/quota'
 import { logLine } from '../goxfPerf'
+import { activityWantsApprovals, logMuseApprovalError, logMuseApprovals } from './museApprovalDiag'
 import {
   fetchInvite,
   redeemInviteCode,
@@ -605,6 +606,7 @@ export class MuseSessionManager {
       }
     } catch (error) {
       console.warn('[muse] refreshApprovals', error instanceof Error ? error.message : error)
+      logMuseApprovalError(accountId, error)
     }
   }
 
@@ -635,7 +637,9 @@ export class MuseSessionManager {
       if (version !== session.approvalVersion) throw new Error('Muse approval snapshot superseded')
       if (!raw || typeof raw !== 'object') throw new Error('Invalid Muse approval snapshot')
       validateApprovalResponse(raw)
-      return this.publishApprovals(session, raw)
+      const published = this.publishApprovals(session, raw)
+      logMuseApprovals(accountId, raw, published.pending)
+      return published
     }).finally(() => {
       if (session.approvalRead === request) session.approvalRead = undefined
     })
@@ -704,14 +708,8 @@ export class MuseSessionManager {
         busy: act.busy,
         ctaLabel: act.cta?.label
       })
-      // Official client has no approvals.subscribe — needs_approval triggers refetch.
-      if (
-        act.code === 'needs_approval' ||
-        /approval|confirm|permission/i.test(act.code) ||
-        /approval|批准|审批/i.test(act.text ?? '')
-      ) {
-        void this.refreshApprovals(accountId)
-      }
+      // Official client has no approvals.subscribe — needs_approval (or any status change) triggers refetch.
+      if (activityWantsApprovals(accountId, act.code, act.text ?? undefined)) void this.refreshApprovals(accountId)
       return
     }
     // Spontaneous assistant / presentation (e.g. onboarding) when not driven by streamChat UI:
