@@ -207,7 +207,9 @@ describe('resolveUserDataDir', () => {
     expect(result).toEqual({ source: 'portable', dir: join(root, 'BotArkData') })
   })
 
-  it('falls back to default userData with a warning when the portable parent is read-only', () => {
+  // Windows ignores chmod read-only bits on directories, so permission-denied
+  // directory fixtures only apply on POSIX. Windows fallback is covered below.
+  it.skipIf(process.platform === 'win32')('falls back to default userData with a warning when the portable parent is read-only', () => {
     const portableExeDir = join(root, 'ReadOnlyDmg')
     makeReadOnly(portableExeDir)
 
@@ -221,7 +223,7 @@ describe('resolveUserDataDir', () => {
     expect(existsSync(join(portableExeDir, 'BotArkData'))).toBe(false)
   })
 
-  it('falls back to default userData with a warning when an existing BotArkData folder is read-only', () => {
+  it.skipIf(process.platform === 'win32')('falls back to default userData with a warning when an existing BotArkData folder is read-only', () => {
     const exeDir = join(root, 'bin')
     const dataDir = join(exeDir, 'BotArkData')
     makeReadOnly(dataDir)
@@ -231,6 +233,19 @@ describe('resolveUserDataDir', () => {
     expect(result.source).toBe('fallback')
     expect(result.dir).toBe(join(root, 'appData', 'botark'))
     expect(result.warning).toContain(dataDir)
+  })
+
+  it('falls back to default userData when PORTABLE_EXECUTABLE_DIR is a regular file', () => {
+    const portableExeFile = join(root, 'NotADirectory')
+    writeFileSync(portableExeFile, 'file')
+
+    const result = resolveUserDataDir(makeContext({
+      env: { PORTABLE_EXECUTABLE_DIR: portableExeFile }
+    }))
+
+    expect(result.source).toBe('fallback')
+    expect(result.dir).toBe(join(root, 'appData', 'botark'))
+    expect(result.warning).toBeDefined()
   })
 
   it('falls back without throwing when BotArkData is a regular file', () => {
@@ -247,9 +262,9 @@ describe('resolveUserDataDir', () => {
   })
 
   it('skips legacy bothub migration when portable mode falls back to default userData', () => {
-    const portableExeDir = join(root, 'ReadOnlyDmg')
-    makeReadOnly(portableExeDir)
-    const ctx = makeContext({ env: { PORTABLE_EXECUTABLE_DIR: portableExeDir } })
+    const portableExeFile = join(root, 'NotADirectory')
+    writeFileSync(portableExeFile, 'file')
+    const ctx = makeContext({ env: { PORTABLE_EXECUTABLE_DIR: portableExeFile } })
     const legacy = seedLegacyBothub(ctx.appDataPath)
 
     const result = resolveUserDataDir(ctx)
