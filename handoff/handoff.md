@@ -19,3 +19,8 @@
 - 已合并 #35（11c977a，squash）：Hark 新版安全表单（secure_screen，`secret.type` api_key 类）的钥匙请求在卡片里直接填写；说明文字读 text/markdown 等组件；输入框占位用表单的 label；旧格式「钥匙」也认。保存仍走 `POST /secrets {type:api_key, fields:{apiKey}}` + tool-response `{secretId}`。
 - hark-frames.log 现在记录 `snapshot.asks` 和 ask 补丁（`redactAsks` 抹掉填写内容）。
 - 未确认：无真实 api_key 表单样本；真机若失败，从新日志取样本校字段。测试版 v0.17.1-goxf.dev.11c977a。
+
+### 2026-11-30 13:30 北京
+- 已合并 #36（0a26c99，squash）：Muse 连发时被新消息接替的旧消息不再报「等待回复时出错」（`deliveryAfterError` 认格式化后的「已被后续新消息替代」，已送达即 sent）。
+- Muse 站点分享审批（允许一次/总是允许/拒绝）BotArk 不显示，原因未确认。新增 `main/muse/museApprovalDiag.ts`：perf.log 记 `muse-approvals`（快照变化时）、`muse-activity`（状态码变化时）；状态码一变就重读审批。
+- 下一步：真机再遇到时取 perf.log 这两类行，按样本接审批卡。测试版 v0.17.1-goxf.dev.0a26c99。未真机。
