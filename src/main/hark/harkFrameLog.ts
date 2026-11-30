@@ -1,6 +1,6 @@
 /**
  * GOXF fork only: a small diagnostic log of Hark /sync/conversation frames.
- * Writes <BotArk-Data>/hark-frames.log (portable builds only) so we can see which
+ * Writes <BotArkData>/hark-frames.log (portable builds only) so we can see which
  * field carries the web app's live status line when BotArk shows only 「处理中…」.
  * Records op names, snapshot keys and any narration/activity/status-like values, capped at 1 MB.
  */

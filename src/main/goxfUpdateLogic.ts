@@ -8,7 +8,7 @@
  * "Upstream has an update"  → upstream latest tag > version
  * "My fork has an update"   → (base, build) of newest v*-goxf.* release > (version, goxfBuild)
  *
- * Channels (setting in BotArk-Data/goxf-update.json, default stable)
+ * Channels (setting in BotArkData/goxf-update.json, default stable)
  *   stable = non-prerelease v*-goxf.N releases, compared by (base, build) as above
  *   test   = also CI prereleases v<ver>-goxf.dev.<sha> from every push to goxf/portable;
  *            newest by published_at, offered when it is a different build published after ours
@@ -202,7 +202,7 @@ export interface PromptInput {
   upstreamLatest: GitHubRelease | null
   /** GOXF /releases list (null when the check failed). */
   forkReleases: GitHubRelease[] | null
-  /** 'exe' = electron-builder portable launcher, 'zip' = unpacked folder with BotArk-Data next to it. */
+  /** 'exe' = electron-builder portable launcher, 'zip' = unpacked folder with BotArkData next to it. */
   portable: PortableKind
   platform: string
   /** Default 'stable'. */
@@ -339,7 +339,7 @@ export const isUpdateLockFresh = (lockMtimeMs: number, nowMs: number): boolean =
 
 /**
  * Delta update. CI ships, next to the full zip:
- *   manifest-<zip>.json  every file of the program folder (BotArk-Data excluded): { path, sha256, size }
+ *   manifest-<zip>.json  every file of the program folder (BotArkData excluded): { path, sha256, size }
  *   patch-<zip>.zip      the whole resources/ folder (app.asar, app.asar.unpacked, …): what changes between our builds
  * Everything outside resources/ is the Electron runtime. If every runtime file on disk matches the manifest,
  * only the patch is downloaded and only resources/ files whose sha256 differs are replaced; otherwise full zip.

@@ -167,7 +167,7 @@ describe('buildReplaceScript', () => {
       oldExe: 'D:\\工具\\BotArk.exe',
       newExe: 'D:\\工具\\.BotArk.exe.new',
       pid: 1234.9,
-      logFile: 'D:\\工具\\BotArk-Data\\portable-update.log'
+      logFile: 'D:\\工具\\BotArkData\\portable-update.log'
     })
     expect(s).toContain("$old = 'D:\\工具\\BotArk.exe'")
     expect(s).toContain('$appPid = 1234')

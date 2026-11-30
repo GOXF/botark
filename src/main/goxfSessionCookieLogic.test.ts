@@ -3,7 +3,7 @@ import { accountPartitionName, sessionOnly, toSetDetails } from './goxfSessionCo
 
 describe('accountPartitionName', () => {
   it('accepts account partitions by storage path or bare name', () => {
-    expect(accountPartitionName('C:\\BotArk-Data\\Partitions\\bothub-account-acc_1'.replace(/\\/g, '/'))).toBe('bothub-account-acc_1')
+    expect(accountPartitionName('C:\\BotArkData\\Partitions\\bothub-account-acc_1'.replace(/\\/g, '/'))).toBe('bothub-account-acc_1')
     expect(accountPartitionName('bothub-account-x-2')).toBe('bothub-account-x-2')
   })
   it('skips other partitions and the default session', () => {
