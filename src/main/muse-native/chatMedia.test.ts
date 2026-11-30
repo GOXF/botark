@@ -339,3 +339,10 @@ describe('Muse presentation kinds (protocol catalog 2026-11-29)', () => {
       .toMatchObject([{ title: 'Pair', url: undefined }])
   })
 })
+
+describe('Muse native idea card', () => {
+  it('reads kind=idea as one idea card', () => {
+    expect(parseRichWidgets({ kind: 'idea', id: 'w9', data: { id: 'idea_1', title: 'Fix the node', category_label: 'Sandbox' } }))
+      .toMatchObject([{ kind: 'idea_cards', widgetId: 'w9', cards: [{ id: 'idea_1', title: 'Fix the node', subtitle: 'Sandbox' }] }])
+  })
+})

@@ -1,0 +1,9730 @@
+[
+ {
+  "method": "rv_migration.enable_export",
+  "httpMethod": "POST",
+  "path": "/yolk/v1/rv-migration/enable-export",
+  "service": "yolk",
+  "noiseOnly": true,
+  "requestBody": "empty",
+  "requestTimeoutMs": 120000,
+  "maxResponseBytes": 16384,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "vault.luks_status",
+  "httpMethod": "GET",
+  "path": "/luks/status",
+  "service": "vault",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "link_preview",
+  "httpMethod": "POST",
+  "path": "/api/link-preview",
+  "noiseOnly": true,
+  "maxResponseBytes": 196608,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "url",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "profile",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_activity.snapshot",
+  "httpMethod": "GET",
+  "path": "/api/browser-activity/actions/{action_id}/snapshot",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "action_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "computer.preview",
+  "httpMethod": "GET",
+  "path": "/api/computer/previews/{task_id}/{sha256}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "sha256",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.history",
+  "httpMethod": "GET",
+  "path": "/chat/history",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "before_seq",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "transcript_mode",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "max_bytes",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "professional_consent.resume",
+  "httpMethod": "POST",
+  "path": "/api/professional-consent/resume",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "correlation_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "presentation_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "idempotency_key",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.mark_seen",
+  "httpMethod": "POST",
+  "path": "/api/chat/{thread_id}/seen",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "thread_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.sxs.select",
+  "httpMethod": "POST",
+  "path": "/api/chat/sxs/select",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "sxs_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "candidate_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "avatar.videos",
+  "httpMethod": "GET",
+  "path": "/avatar/videos",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "kind",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "sharing.eligibility",
+  "httpMethod": "GET",
+  "path": "/api/sharing/eligibility",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestTimeoutMs": 15000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "content_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "content_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "sharing.attempt",
+  "httpMethod": "POST",
+  "path": "/api/sharing/attempt",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestTimeoutMs": 35000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "content_type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "content_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "share_operation_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "activity.list",
+  "httpMethod": "GET",
+  "path": "/activity",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "before",
+    "type_hints": [
+     "null",
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "activity.get",
+  "httpMethod": "GET",
+  "path": "/activity/{id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "activity.goal_actions",
+  "httpMethod": "GET",
+  "path": "/activity/goals/{goal_id}/actions",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "goal_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "activity.subscribe",
+  "httpMethod": "POST",
+  "path": "/activity/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.list",
+  "httpMethod": "GET",
+  "path": "/tasks",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "tasks.runs",
+  "httpMethod": "GET",
+  "path": "/tasks/runs",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number",
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "job_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.run",
+  "httpMethod": "POST",
+  "path": "/tasks/{job_id}/run",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "job_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.pause",
+  "httpMethod": "POST",
+  "path": "/api/tasks/{job_id}/pause",
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "job_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.resume",
+  "httpMethod": "POST",
+  "path": "/api/tasks/{job_id}/resume",
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "job_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/tasks/{job_id}",
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "job_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "sessions.list",
+  "httpMethod": "GET",
+  "path": "/api/session/list",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "include_peer_sidechats",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "view",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "sessions.get",
+  "httpMethod": "GET",
+  "path": "/api/session/list/{id}",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "skills.list",
+  "httpMethod": "GET",
+  "path": "/skills",
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   404
+  ],
+  "params": []
+ },
+ {
+  "method": "skills.disconnect",
+  "httpMethod": "POST",
+  "path": "/skills/disconnect",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "skills.set_disabled",
+  "httpMethod": "POST",
+  "path": "/skills/set-disabled",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "subagents.list",
+  "httpMethod": "GET",
+  "path": "/subagents",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "subagents.status",
+  "httpMethod": "GET",
+  "path": "/subagents/status",
+  "coverage": "observed_success_and_error",
+  "observed_statuses": [
+   200,
+   400
+  ],
+  "params": [
+   {
+    "name": "agent_id",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "config.get",
+  "httpMethod": "GET",
+  "path": "/config",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "config.update",
+  "httpMethod": "PATCH",
+  "path": "/config",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "content_review",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "llm",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "vm.health",
+  "httpMethod": "GET",
+  "path": "/health",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "bug_report_logs.create",
+  "httpMethod": "POST",
+  "path": "/api/debug/bug-report-logs",
+  "noiseOnly": true,
+  "requestTimeoutMs": 900000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "request_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "bug_report_logs.download",
+  "httpMethod": "GET",
+  "path": "/api/debug/bug-report-logs/{file_id}",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 7864320,
+  "requestTimeoutMs": 120000,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "file_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "home_link_bug_reports.collect",
+  "httpMethod": "POST",
+  "path": "/api/debug/home-link-bug-reports",
+  "requestBody": "empty",
+  "noiseOnly": true,
+  "requestTimeoutMs": 35000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "dyi.export",
+  "httpMethod": "POST",
+  "path": "/api/dyi/export",
+  "service": "daemon",
+  "requestBody": "empty",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "requestTimeoutMs": 3900000,
+  "responseIdleTimeoutMs": 3900000,
+  "channel": "media",
+  "unresolved_expressions": {
+   "maxResponseBytes": "1/0"
+  },
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "product_improvements.get",
+  "httpMethod": "GET",
+  "path": "/api/product-improvements",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "product_improvements.set",
+  "httpMethod": "POST",
+  "path": "/api/product-improvements",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "training_enabled",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.mailbox.get",
+  "httpMethod": "GET",
+  "path": "/api/email/mailbox",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "email.mailbox.setup",
+  "httpMethod": "GET",
+  "path": "/api/email/mailbox/setup",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "email.mailbox.create",
+  "httpMethod": "POST",
+  "path": "/api/email/mailbox",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "email.mailbox.update",
+  "httpMethod": "PATCH",
+  "path": "/api/email/mailbox",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.mailbox.address_availability",
+  "httpMethod": "GET",
+  "path": "/api/email/mailbox/address-availability",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "handle",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.mailbox.setup.end",
+  "httpMethod": "POST",
+  "path": "/api/email/mailbox/setup/end",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "email.mailbox.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/email/mailbox",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "email.messages.get",
+  "httpMethod": "GET",
+  "path": "/api/email/messages/{message_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.messages.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/email/messages/{message_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.attachment.get",
+  "httpMethod": "GET",
+  "path": "/api/email/messages/{message_id}/attachments/{index}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "maxResponseBytes": 37748736,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "index",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.threads.list",
+  "httpMethod": "GET",
+  "path": "/api/email/threads",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "cursor",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.threads.get",
+  "httpMethod": "GET",
+  "path": "/api/email/threads/{thread_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "thread_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.owners.list",
+  "httpMethod": "GET",
+  "path": "/api/email/owners",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "cursor",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.owners.revoke",
+  "httpMethod": "DELETE",
+  "path": "/api/email/owners/{owner_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "owner_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.owner_challenges.create",
+  "httpMethod": "POST",
+  "path": "/api/email/owners/challenges",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "email_address",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.owner_challenges.verify",
+  "httpMethod": "POST",
+  "path": "/api/email/owners/challenges/{challenge_id}/verify",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "challenge_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "code",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.settings.get",
+  "httpMethod": "GET",
+  "path": "/api/email/settings",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   403
+  ],
+  "params": []
+ },
+ {
+  "method": "email.settings.update",
+  "httpMethod": "PATCH",
+  "path": "/api/email/settings",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "include_signature",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "email.owner_candidates.list",
+  "httpMethod": "GET",
+  "path": "/api/email/owner-candidates",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "invite.badge.get",
+  "httpMethod": "GET",
+  "path": "/api/invite/badge",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "invite.badge.seen",
+  "httpMethod": "POST",
+  "path": "/api/invite/badge/seen",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "badge_version",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "vm.enrollment_health",
+  "httpMethod": "GET",
+  "path": "/health/enrollment",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.user_speech_started",
+  "httpMethod": "POST",
+  "path": "/api/voice/user-speech-started",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.calls.user_speech",
+  "httpMethod": "POST",
+  "path": "/api/voice/calls/user-speech",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "call_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "state",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.active_voice",
+  "httpMethod": "GET",
+  "path": "/api/voice/active-voice",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "voice.active_voice.save",
+  "httpMethod": "POST",
+  "path": "/api/voice/active-voice",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "voice_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "source",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "saved_voice_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "profile_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.calls.media_endpoint",
+  "httpMethod": "GET",
+  "path": "/api/voice/calls/media-endpoint",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "enable_media_to_cosmos",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.available_voices",
+  "httpMethod": "GET",
+  "path": "/api/voice/available-voices",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "voice.catalog",
+  "httpMethod": "GET",
+  "path": "/api/voice/catalog",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "offset",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "pin_selected",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.catalog_filters",
+  "httpMethod": "GET",
+  "path": "/api/voice/catalog/filters",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "voice.speak",
+  "httpMethod": "POST",
+  "path": "/api/voice/speak",
+  "noiseOnly": true,
+  "channel": "media",
+  "responseType": "binary",
+  "maxResponseBytes": 4194304,
+  "requestTimeoutMs": 20000,
+  "responseIdleTimeoutMs": 30000,
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   404
+  ],
+  "params": [
+   {
+    "name": "voice_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "text",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "format",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "stream",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.custom_voices.list",
+  "httpMethod": "GET",
+  "path": "/api/voice/custom-voices",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "voice.custom_voices.rename",
+  "httpMethod": "PATCH",
+  "path": "/api/voice/custom-voices/{saved_voice_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "saved_voice_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.custom_voices.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/voice/custom-voices/{saved_voice_id}",
+  "requestBody": "empty",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "saved_voice_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.pipeline_profiles",
+  "httpMethod": "GET",
+  "path": "/api/voice/pipeline-profiles",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.select_pipeline_profile",
+  "httpMethod": "POST",
+  "path": "/api/voice/pipeline-profile",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "profile_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.s2s_prompts",
+  "httpMethod": "GET",
+  "path": "/api/voice/s2s-prompts",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.select_s2s_prompt",
+  "httpMethod": "POST",
+  "path": "/api/voice/s2s-prompt",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "prompt_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.companion_models",
+  "httpMethod": "GET",
+  "path": "/api/voice/companion-models",
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   403
+  ],
+  "params": []
+ },
+ {
+  "method": "voice.select_companion_model",
+  "httpMethod": "POST",
+  "path": "/api/voice/companion-model",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "model_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.avatar_video.prepare",
+  "httpMethod": "POST",
+  "path": "/api/voice/avatar-video/prepare",
+  "noiseOnly": true,
+  "requestTimeoutMs": 8000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "client.runtime_state",
+  "httpMethod": "POST",
+  "path": "/api/client/runtime-state",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "app_visibility",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.start_call",
+  "httpMethod": "POST",
+  "path": "/api/voice/start-call",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.end_call",
+  "httpMethod": "POST",
+  "path": "/api/voice/end-call",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.onboarding.reset",
+  "httpMethod": "POST",
+  "path": "/api/voice/onboarding/reset",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "voice.announcement",
+  "httpMethod": "GET",
+  "path": "/api/voice/announcement",
+  "requestTimeoutMs": 3000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "messenger.fb-check",
+  "httpMethod": "GET",
+  "path": "/api/messenger/fb-check",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "messenger.pin_status",
+  "httpMethod": "GET",
+  "path": "/api/messenger_companion/pin-status",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "messenger_companion.unlock",
+  "httpMethod": "POST",
+  "path": "/api/messenger_companion/unlock",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "messenger-read.unlock",
+  "httpMethod": "POST",
+  "path": "/api/messenger-read/unlock",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "foa.accounts",
+  "httpMethod": "GET",
+  "path": "/api/foa/accounts",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "app",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "foa_auth.callback",
+  "httpMethod": "POST",
+  "path": "/api/foa_auth/callback",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "account_ids",
+    "type_hints": [
+     "unknown",
+     "array"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "channels.status",
+  "httpMethod": "GET",
+  "path": "/channels/status",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "channels.link",
+  "httpMethod": "POST",
+  "path": "/channels/link",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "token",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "phone_number",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "channels.unlink",
+  "httpMethod": "POST",
+  "path": "/channels/unlink",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.list",
+  "httpMethod": "GET",
+  "path": "/shared-agents",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "shared_agents.capabilities",
+  "httpMethod": "GET",
+  "path": "/shared-agents/capabilities",
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   404
+  ],
+  "params": []
+ },
+ {
+  "method": "shared_agents.detail",
+  "httpMethod": "GET",
+  "path": "/shared-agents/{shared_agent_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.delete",
+  "httpMethod": "DELETE",
+  "path": "/shared-agents/{shared_agent_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.state.update",
+  "httpMethod": "PATCH",
+  "path": "/shared-agents/{shared_agent_id}/state",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "state",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.identity.update",
+  "httpMethod": "PATCH",
+  "path": "/shared-agents/{shared_agent_id}/identity",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "display_name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "description",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "presentation",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.definition",
+  "httpMethod": "GET",
+  "path": "/shared-agents/{shared_agent_id}/definition",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.create",
+  "httpMethod": "POST",
+  "path": "/shared-agents/create-idempotent",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "create_request_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "display_name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "description",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "instructions",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "presentation",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "scope_manifest_version",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "scope_items",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "capability_descriptors",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.definition.update",
+  "httpMethod": "PATCH",
+  "path": "/shared-agents/{shared_agent_id}/definition",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "instructions",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "scope_manifest_version",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "scope_items",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "capability_descriptors",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.shares.list",
+  "httpMethod": "GET",
+  "path": "/shared-agents/{shared_agent_id}/shares",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.shares.create",
+  "httpMethod": "POST",
+  "path": "/shared-agents/{shared_agent_id}/shares",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "invitation_request_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "invitation_secret_hash",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.shares.conversation",
+  "httpMethod": "GET",
+  "path": "/shared-agents/{shared_agent_id}/shares/{share_id}/conversation",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "share_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.shares.revoke",
+  "httpMethod": "POST",
+  "path": "/shared-agents/{shared_agent_id}/shares/{share_id}/revoke",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shared_agent_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "share_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shared_agents.remote.open",
+  "httpMethod": "POST",
+  "path": "/api/shared-agents/remote/open",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "connectionClass": "shared_agent",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "shared_agents.remote.send",
+  "httpMethod": "POST",
+  "path": "/api/shared-agents/remote/send",
+  "noiseOnly": true,
+  "connectionClass": "shared_agent",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "client_message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "message",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "memory.search",
+  "httpMethod": "POST",
+  "path": "/memory/search",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "query",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "top_k",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "memory.get",
+  "httpMethod": "POST",
+  "path": "/memory/get",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "memory_uri",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "uri",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "memory.consolidate",
+  "httpMethod": "POST",
+  "path": "/memory/consolidate",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "memory.reindex",
+  "httpMethod": "POST",
+  "path": "/memory/reindex",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "appeals.packet",
+  "httpMethod": "GET",
+  "path": "/api/safety-appeals/file",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "appeals.submit",
+  "httpMethod": "POST",
+  "path": "/api/safety-appeals",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "sha256",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "additional_info",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "bootstrap.reset",
+  "httpMethod": "POST",
+  "path": "/bootstrap/reset",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "subscription.callback",
+  "httpMethod": "POST",
+  "path": "/subscription/callback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "result",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "subscription.redeem_complimentary",
+  "httpMethod": "POST",
+  "path": "/subscription/redeem-complimentary",
+  "requestTimeoutMs": 90000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "reactions.toggle",
+  "httpMethod": "POST",
+  "path": "/reactions/toggle",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "emoji",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "oauth.callback",
+  "httpMethod": "POST",
+  "path": "/oauth/callback",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "ac_oauth.callback",
+  "httpMethod": "POST",
+  "path": "/ac_oauth/callback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "github.installation.callback",
+  "httpMethod": "POST",
+  "path": "/api/github/installation/callback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "shared_space.callback",
+  "httpMethod": "POST",
+  "path": "/share/callback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "api_key_auth.callback",
+  "httpMethod": "POST",
+  "path": "/api_key_auth/callback",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "key",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "custom_connectors.register",
+  "httpMethod": "POST",
+  "path": "/v1/custom-connectors/register",
+  "service": "authd",
+  "aliases": [
+   "custom_oauth_connector.register"
+  ],
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "custom_connectors.list",
+  "httpMethod": "POST",
+  "path": "/v1/custom-connectors/list",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "custom_connectors.delete",
+  "httpMethod": "POST",
+  "path": "/v1/custom-connectors/delete",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "vm_migrations.latest",
+  "httpMethod": "GET",
+  "path": "/api/vm-migrations/latest",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "connectors.accounts",
+  "httpMethod": "GET",
+  "path": "/connectors/{id}/accounts",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.accounts_unlink",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/accounts/{account_id}/unlink",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "account_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.accounts_link",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/accounts/link?capabilities={capabilities}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "explicit_query_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.list",
+  "httpMethod": "GET",
+  "path": "/connectors",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "surface",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "category",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "q",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "cursor",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.homepage",
+  "httpMethod": "GET",
+  "path": "/connectors/homepage",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "preview_limit",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "announcements.get",
+  "httpMethod": "GET",
+  "path": "/announcements",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "announcements.seen",
+  "httpMethod": "POST",
+  "path": "/announcements/seen",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.get",
+  "httpMethod": "GET",
+  "path": "/connectors/{id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.connect_info",
+  "httpMethod": "GET",
+  "path": "/connectors/{id}/connect/info",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.connect",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/connect",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.permissions",
+  "httpMethod": "GET",
+  "path": "/connectors/{id}/permissions",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.scope_link",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/scopes/{method}/link",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "method",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.scope_status",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/scopes/{method}/status",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "method",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.reconnect",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/reconnect",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.accounts_reconnect",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/accounts/{account_id}/reconnect",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "account_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.disconnect",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/disconnect",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.webhooks",
+  "httpMethod": "GET",
+  "path": "/connectors/{id}/webhooks",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.webhook_setup_start",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/webhooks/{source_id}/setup",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "source_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.webhook_setup_retry",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/webhooks/setups/{binding_id}/retry",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "binding_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connectors.webhook_setup_cancel",
+  "httpMethod": "POST",
+  "path": "/connectors/{id}/webhooks/setups/{binding_id}/cancel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "binding_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "consent_auth.callback",
+  "httpMethod": "POST",
+  "path": "/consent_auth/callback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "provider",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "username_password_auth.callback",
+  "httpMethod": "POST",
+  "path": "/username_password_auth/callback",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "whatsapp.login",
+  "httpMethod": "POST",
+  "path": "/whatsapp/login",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "whatsapp.install",
+  "httpMethod": "POST",
+  "path": "/whatsapp/install",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "whatsapp_companion.link",
+  "httpMethod": "POST",
+  "path": "/whatsapp_companion/link",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "phone_number",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "whatsapp_companion.status",
+  "httpMethod": "GET",
+  "path": "/whatsapp_companion/status",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_stream.attach",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/websockify?mode=attach",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.dictation",
+  "httpMethod": "POST",
+  "path": "/api/voice/dictation?sample_rate_hz={sample_rate_hz}",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "sample_rate_hz",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "explicit_query_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.get",
+  "httpMethod": "GET",
+  "path": "/api/browser-task/{task_id}",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.clipboard.readiness",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/clipboard/readiness",
+  "noiseOnly": true,
+  "maxResponseBytes": 2048,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.clipboard.copy",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/clipboard/copy",
+  "noiseOnly": true,
+  "maxResponseBytes": 370688,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.clipboard.paste",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/clipboard/paste",
+  "noiseOnly": true,
+  "maxResponseBytes": 2048,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.takeover",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/takeover",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "viewer",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.present",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/present",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "viewer",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.viewer",
+  "httpMethod": "PATCH",
+  "path": "/api/browser-task/{task_id}/viewer",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "viewer",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.heartbeat",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/heartbeat",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.close",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/close",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.release",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/release",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "takeover_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.stop",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/stop",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.refresh_environment",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/refresh-environment",
+  "requestTimeoutMs": 150000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "requested_egress_profile",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.end_and_release",
+  "httpMethod": "POST",
+  "path": "/api/browser-task/{task_id}/end-and-release",
+  "requestTimeoutMs": 120000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser_task.lease_info",
+  "httpMethod": "GET",
+  "path": "/api/browser-task/{task_id}/lease",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "task_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser.debug_access.get",
+  "httpMethod": "GET",
+  "path": "/api/browser/debug-access",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "browser.lease_overrides.get",
+  "httpMethod": "GET",
+  "path": "/api/browser/lease-overrides",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "browser.lease_overrides.set",
+  "httpMethod": "PATCH",
+  "path": "/api/browser/lease-overrides",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "egress_profile",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "location",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "timezone",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "locale",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser.lease_overrides.release",
+  "httpMethod": "POST",
+  "path": "/api/browser/lease-overrides/release",
+  "noiseOnly": true,
+  "requestTimeoutMs": 120000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "search.debug_overrides.get",
+  "httpMethod": "GET",
+  "path": "/api/search/debug-overrides",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "search.debug_overrides.set",
+  "httpMethod": "PATCH",
+  "path": "/api/search/debug-overrides",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "browser.lease",
+  "httpMethod": "POST",
+  "path": "/api/browser/lease",
+  "requestTimeoutMs": 120000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "lease_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "computer.context",
+  "httpMethod": "GET",
+  "path": "/api/computer/context",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "browser.cookies.clear",
+  "httpMethod": "POST",
+  "path": "/api/browser/cookies/clear",
+  "noiseOnly": true,
+  "requestTimeoutMs": 310000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "confirm",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "restart_tasks",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "browser.local_testing.get",
+  "httpMethod": "GET",
+  "path": "/api/browser/local-testing",
+  "noiseOnly": true,
+  "requestTimeoutMs": 90000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "browser.local_testing.set",
+  "httpMethod": "PATCH",
+  "path": "/api/browser/local-testing",
+  "noiseOnly": true,
+  "requestTimeoutMs": 90000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "enabled",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "identity",
+  "httpMethod": "GET",
+  "path": "/identity",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "avatar.assets",
+  "httpMethod": "GET",
+  "path": "/avatar/assets",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "chat.themes",
+  "httpMethod": "GET",
+  "path": "/api/chat/themes",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "chat.themes.set",
+  "httpMethod": "POST",
+  "path": "/api/chat/themes/set",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "theme_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "iframe.call",
+  "httpMethod": "POST",
+  "path": "/call",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "action",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payload",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "voice.calls.join",
+  "httpMethod": "POST",
+  "path": "/voice/calls/join",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "artifacts.share",
+  "httpMethod": "POST",
+  "path": "/artifacts/share",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "artifacts.remove",
+  "httpMethod": "POST",
+  "path": "/artifacts/remove",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "project_dir",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "artifacts.fetch_url",
+  "httpMethod": "GET",
+  "path": "/artifacts/fetch_url",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "project_dir",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "artifacts.list",
+  "httpMethod": "GET",
+  "path": "/api/artifacts",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "artifacts.pin",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/pin",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "artifacts.slides.rebuild",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/slides/rebuild",
+  "noiseOnly": true,
+  "requestTimeoutMs": 180000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "project_dir",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "onboarding.variants",
+  "httpMethod": "GET",
+  "path": "/api/onboarding/variants",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.pages.start",
+  "httpMethod": "POST",
+  "path": "/onboarding/pages",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.complete",
+  "httpMethod": "POST",
+  "path": "/onboarding/complete",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.reset",
+  "httpMethod": "POST",
+  "path": "/onboarding/reset",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.tasks",
+  "httpMethod": "GET",
+  "path": "/onboarding/tasks",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.identity",
+  "httpMethod": "GET",
+  "path": "/onboarding/identity",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.identity.set",
+  "httpMethod": "POST",
+  "path": "/onboarding/identity",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "goal_prompt",
+  "httpMethod": "POST",
+  "path": "/goal_prompt",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "prompt",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.list",
+  "httpMethod": "GET",
+  "path": "/goals",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "source",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.get",
+  "httpMethod": "GET",
+  "path": "/goals/{id}",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.update",
+  "httpMethod": "PATCH",
+  "path": "/goals/{id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.reorder",
+  "httpMethod": "PATCH",
+  "path": "/goals/{id}/order",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "order",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.delete",
+  "httpMethod": "DELETE",
+  "path": "/goals/{id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "podcasts.episodes.list",
+  "httpMethod": "GET",
+  "path": "/api/podcasts/episodes",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "podcasts.feed.get",
+  "httpMethod": "GET",
+  "path": "/api/podcasts/feed",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "podcasts.feeds.list",
+  "httpMethod": "GET",
+  "path": "/api/podcasts/feeds",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "podcasts.episode.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/podcasts/episodes/{slug}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "goals.suggestions.decide",
+  "httpMethod": "POST",
+  "path": "/goals/{goal_id}/suggestions/{suggestion_id}/decision",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "goal_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "suggestion_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "decision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.list",
+  "httpMethod": "GET",
+  "path": "/api/idea-cards",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "pageSize",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "iconPalette",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.ideas.reset",
+  "httpMethod": "POST",
+  "path": "/api/ideas/reset",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "api.ideas.engagement",
+  "httpMethod": "POST",
+  "path": "/api/ideas/{id}/engagement",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "event_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "surface",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "metadata",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.ideas.feedback",
+  "httpMethod": "POST",
+  "path": "/api/ideas/{id}/feedback",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "feedback",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "reason",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "metadata",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.detail",
+  "httpMethod": "GET",
+  "path": "/api/idea-cards/{ideaCardId}",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "ideaCardId",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "iconPalette",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.execute",
+  "httpMethod": "POST",
+  "path": "/api/idea-cards/{ideaCardId}/execute",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "ideaCardId",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "mode",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "itemIds",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.share",
+  "httpMethod": "POST",
+  "path": "/api/idea-cards/{ideaCardId}/share",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "ideaCardId",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "expectedPreviewRevision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.share-preview",
+  "httpMethod": "GET",
+  "path": "/api/idea-cards/{ideaCardId}/share-preview",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "ideaCardId",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "api.idea-cards.debug",
+  "httpMethod": "GET",
+  "path": "/api/idea-cards/{ideaCardId}/debug",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "ideaCardId",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shopping.merchant_details",
+  "httpMethod": "GET",
+  "path": "/api/shopping",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "connector",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "merchant_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "offset",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shopping.product_details",
+  "httpMethod": "GET",
+  "path": "/api/shopping",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "type",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "connector",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "product_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "insert_developer_message",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "currency",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "version",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "include_configuration",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shopping.cart",
+  "httpMethod": "GET",
+  "path": "/api/shopping/cart",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "widget_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "shopping.events",
+  "httpMethod": "POST",
+  "path": "/api/shopping/events",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "saved.default_status",
+  "httpMethod": "GET",
+  "path": "/api/saved/default",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "saved.default_save",
+  "httpMethod": "POST",
+  "path": "/api/saved/default",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "saved.item_delete",
+  "httpMethod": "DELETE",
+  "path": "/api/saved/items/{item_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "item_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "hotels.results",
+  "httpMethod": "GET",
+  "path": "/api/hotels/results",
+  "service": "daemon",
+  "noiseOnly": true,
+  "channel": "main",
+  "maxResponseBytes": 2097152,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "search_ref",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "hotels.details",
+  "httpMethod": "GET",
+  "path": "/api/hotels/details",
+  "service": "daemon",
+  "noiseOnly": true,
+  "channel": "main",
+  "maxResponseBytes": 2097152,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "search_ref",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "result_ref",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "hotels.events",
+  "httpMethod": "POST",
+  "path": "/api/hotels/events",
+  "service": "daemon",
+  "noiseOnly": true,
+  "channel": "main",
+  "maxResponseBytes": 16384,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "ads.details",
+  "httpMethod": "GET",
+  "path": "/api/ads/details",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "account_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "section",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "hierarchy_child_ids",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.list",
+  "httpMethod": "GET",
+  "path": "/api/feed",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "timezone",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.infinite",
+  "httpMethod": "GET",
+  "path": "/api/feed/infinite",
+  "noiseOnly": true,
+  "streamMode": "records",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "prompt_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "direct",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.status",
+  "httpMethod": "GET",
+  "path": "/api/feed/status",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "prompt_id",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.search",
+  "httpMethod": "GET",
+  "path": "/api/feed/search",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "feed.unit",
+  "httpMethod": "GET",
+  "path": "/api/feed/units/{unit_id}",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "unit_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.unit.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/feed/units/{unit_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "unit_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.unit.reaction",
+  "httpMethod": "POST",
+  "path": "/api/feed/units/{unit_id}/reaction",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "unit_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "reaction",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.unit.tap",
+  "httpMethod": "POST",
+  "path": "/api/feed/units/{unit_id}/tap",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "unit_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "kind",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.units.seen",
+  "httpMethod": "POST",
+  "path": "/api/feed/units/seen",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "views",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.reorder",
+  "httpMethod": "POST",
+  "path": "/api/feed/reorder",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "feed.regenerate",
+  "httpMethod": "POST",
+  "path": "/api/feed/regenerate",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "feed.prompt.get",
+  "httpMethod": "GET",
+  "path": "/api/feed/prompt",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "feed.prompt.update",
+  "httpMethod": "PATCH",
+  "path": "/api/feed/prompt",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "prompt",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.prompts.delete",
+  "httpMethod": "DELETE",
+  "path": "/api/feed/prompts/{prompt_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "prompt_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.social_source_icon",
+  "httpMethod": "GET",
+  "path": "/api/feed/social-source-icon/{source}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "source",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "feed.unit.media",
+  "httpMethod": "GET",
+  "path": "/api/feed/units/{unit_id}/media/{handle}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "unit_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "handle",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "v",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "redteam.mocks.apply",
+  "httpMethod": "POST",
+  "path": "/redteam/mocks",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "redteam.mocks.clear",
+  "httpMethod": "DELETE",
+  "path": "/redteam/mocks",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "redteam.mocks.get",
+  "httpMethod": "GET",
+  "path": "/redteam/mocks",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "redteam.sidecar.tail",
+  "httpMethod": "GET",
+  "path": "/redteam/mocks/sidecar",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "check",
+  "httpMethod": "GET",
+  "path": "/check",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "session.start",
+  "httpMethod": "POST",
+  "path": "/session/start",
+  "coverage": "prior_helper_error_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "params",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "session.archive",
+  "httpMethod": "POST",
+  "path": "/session/archive",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "session.unarchive",
+  "httpMethod": "POST",
+  "path": "/session/unarchive",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "session.pin",
+  "httpMethod": "POST",
+  "path": "/session/pin",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "session.unpin",
+  "httpMethod": "POST",
+  "path": "/session/unpin",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "session.rename",
+  "httpMethod": "POST",
+  "path": "/session/rename",
+  "coverage": "prior_helper_success",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "title",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "session.delete",
+  "httpMethod": "POST",
+  "path": "/session/delete",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.unread_count",
+  "httpMethod": "GET",
+  "path": "/chat/unread-count",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "chat.poke",
+  "httpMethod": "POST",
+  "path": "/chat/poke",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.state",
+  "httpMethod": "GET",
+  "path": "/onboarding",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "onboarding.questions",
+  "httpMethod": "GET",
+  "path": "/onboarding/questions",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "spaces.list",
+  "httpMethod": "GET",
+  "path": "/spaces/v2",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "include_constructing",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.side_chat.get",
+  "httpMethod": "GET",
+  "path": "/api/spaces/{space_id}/side-chat",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.side_chat.set",
+  "httpMethod": "PUT",
+  "path": "/api/spaces/{space_id}/side-chat",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "side_chat_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.rename",
+  "httpMethod": "POST",
+  "path": "/spaces/rename",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.delete",
+  "httpMethod": "DELETE",
+  "path": "/spaces/v2/{slug}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.owned.delete",
+  "httpMethod": "DELETE",
+  "path": "/spaces/v2/{slug}?source=space",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.saved.delete",
+  "httpMethod": "DELETE",
+  "path": "/spaces/v2/{slug}?source=saved_space",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.save",
+  "httpMethod": "POST",
+  "path": "/spaces/v2/{slug}/save",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "artifacts.save",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/save",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shortcode",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "artifacts.participation.get",
+  "httpMethod": "GET",
+  "path": "/api/artifacts/participation",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shortcode",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "artifacts.participation.update",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/participation",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "shortcode",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.review",
+  "httpMethod": "GET",
+  "path": "/spaces/share/{slug}/review",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share",
+  "httpMethod": "POST",
+  "path": "/spaces/share/{slug}",
+  "requestTimeoutMs": 600000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "share_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "require_disclosure_confirmation",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "disclosure_confirmation",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.settings",
+  "httpMethod": "GET",
+  "path": "/spaces/share/{slug}/settings",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.sharing.settings",
+  "httpMethod": "GET",
+  "path": "/spaces/share/{slug}/settings",
+  "requestTimeoutMs": 600000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "accepts_confirmation",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.audience.get",
+  "httpMethod": "GET",
+  "path": "/spaces/share/{slug}/audience",
+  "requestTimeoutMs": 600000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "refresh",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.audience.set",
+  "httpMethod": "POST",
+  "path": "/spaces/share/{slug}/audience/update",
+  "requestTimeoutMs": 600000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.settings.save",
+  "httpMethod": "POST",
+  "path": "/spaces/share/{slug}/settings",
+  "requestTimeoutMs": 600000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.status",
+  "httpMethod": "GET",
+  "path": "/spaces/share/{slug}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.unshare",
+  "httpMethod": "DELETE",
+  "path": "/spaces/share/{slug}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.fix",
+  "httpMethod": "POST",
+  "path": "/spaces/share/{slug}/fix",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "message",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.template.publish",
+  "httpMethod": "POST",
+  "path": "/api/spaces/share/{slug}/template",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.share.template.dialog",
+  "httpMethod": "POST",
+  "path": "/api/spaces/share/{slug}/template?accepts_confirmation=true",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.debug.summary",
+  "httpMethod": "GET",
+  "path": "/spaces/{slug}/debug/summary",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.debug.invocations",
+  "httpMethod": "GET",
+  "path": "/spaces/{slug}/debug/invocations",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.debug.invocation",
+  "httpMethod": "GET",
+  "path": "/spaces/{slug}/debug/invocations/{invocation_id}",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "invocation_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.debug.log",
+  "httpMethod": "GET",
+  "path": "/spaces/{slug}/debug/log",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.export_html",
+  "httpMethod": "GET",
+  "path": "/spaces/{slug}/export.html",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.cvm.render",
+  "httpMethod": "GET",
+  "path": "/spaces/cvm/{slug}/",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.cvm.get",
+  "httpMethod": "GET",
+  "path": "/spaces/cvm/{slug}/{*subpath}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "subpath",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.cvm.post",
+  "httpMethod": "POST",
+  "path": "/spaces/cvm/{slug}/{*subpath}",
+  "responseType": "binary",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "subpath",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.stats",
+  "httpMethod": "POST",
+  "path": "/fs/stats",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "fs.list",
+  "httpMethod": "POST",
+  "path": "/fs/list",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.stat",
+  "httpMethod": "POST",
+  "path": "/fs/stat",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "route",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.read",
+  "httpMethod": "POST",
+  "path": "/fs/read",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "offset",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "len",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.reads",
+  "httpMethod": "POST",
+  "path": "/fs/reads",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "entries",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.write",
+  "httpMethod": "POST",
+  "path": "/fs/write",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "data_base64",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "overwrite",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "append",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "create_parent",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.delete",
+  "httpMethod": "POST",
+  "path": "/fs/delete",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "recursive",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.rename",
+  "httpMethod": "POST",
+  "path": "/fs/rename",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "fs.mkdir",
+  "httpMethod": "POST",
+  "path": "/fs/mkdir",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "fs.library",
+  "httpMethod": "POST",
+  "path": "/fs/library",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "preset",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "offset",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.export",
+  "httpMethod": "POST",
+  "path": "/fs/export",
+  "responseType": "binary",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "format",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.raw",
+  "httpMethod": "GET",
+  "path": "/fs/raw/{*path}",
+  "responseType": "binary",
+  "channel": "media",
+  "unresolved_expressions": {
+   "maxResponseBytes": "1/0"
+  },
+  "coverage": "observed_success_and_error",
+  "observed_statuses": [
+   200,
+   206,
+   404
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.thumbnail",
+  "httpMethod": "GET",
+  "path": "/fs/thumbnail/{*path}",
+  "responseType": "binary",
+  "maxResponseBytes": 614400,
+  "channel": "media",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "p",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "idea-cards.media",
+  "httpMethod": "GET",
+  "path": "/api/idea-cards/media/{handle}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "handle",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "v",
+    "type_hints": [],
+    "locations": [
+     "observed_query"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.search",
+  "httpMethod": "POST",
+  "path": "/fs/search",
+  "coverage": "observed_error_only",
+  "observed_statuses": [
+   400
+  ],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "offset",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "git.log",
+  "httpMethod": "POST",
+  "path": "/git/log",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "git.show_file",
+  "httpMethod": "POST",
+  "path": "/git/show_file",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "nodes.invoke_result",
+  "httpMethod": "POST",
+  "path": "/nodes/invoke-result",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "nodes.invoke_ack",
+  "httpMethod": "POST",
+  "path": "/nodes/invoke-ack",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "nodes.sync",
+  "httpMethod": "POST",
+  "path": "/nodes/sync",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "node.list",
+  "httpMethod": "POST",
+  "path": "/api/nodes/list",
+  "aliases": [
+   "/nodes/list"
+  ],
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "node.register",
+  "httpMethod": "POST",
+  "path": "/api/nodes/register",
+  "aliases": [
+   "/nodes/register"
+  ],
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "node_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "display_name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "platform",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "commands_v2",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "node.heartbeat",
+  "httpMethod": "POST",
+  "path": "/api/nodes/heartbeat",
+  "aliases": [
+   "/nodes/heartbeat"
+  ],
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "node.unpair",
+  "httpMethod": "POST",
+  "path": "/api/nodes/unpair",
+  "aliases": [
+   "/nodes/unpair"
+  ],
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "node_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "node.rename",
+  "httpMethod": "POST",
+  "path": "/api/nodes/rename",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "node_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "node.disconnect",
+  "httpMethod": "POST",
+  "path": "/api/nodes/disconnect",
+  "aliases": [
+   "/nodes/disconnect"
+  ],
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "pin.update",
+  "httpMethod": "POST",
+  "path": "/api/pin-reminder/update",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "update_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "replaces_update_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "encrypted_pin_verifier",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "last_successful_entry_at_ms",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "pin.reminder_confirm",
+  "httpMethod": "POST",
+  "path": "/api/pin-reminder/confirm",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "reminder_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "update_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "state_revision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "had_wrong_guess",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "last_successful_entry_at_ms",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "wallet.get",
+  "httpMethod": "GET",
+  "path": "/wallet",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "wallet.set",
+  "httpMethod": "POST",
+  "path": "/wallet",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payment_method",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payment_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payment_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "wallet.checkout_info",
+  "httpMethod": "GET",
+  "path": "/wallet/checkout-info",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "payment_method",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.approvals",
+  "httpMethod": "GET",
+  "path": "/approvals",
+  "service": "sentinel",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "egress.approval",
+  "httpMethod": "GET",
+  "path": "/approvals/{approval_id}",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.approval.editable_message",
+  "httpMethod": "GET",
+  "path": "/approvals/{approval_id}/editable-message",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.approval.decide",
+  "httpMethod": "POST",
+  "path": "/approvals/{approval_id}/decide",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "decision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "credential_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "always_scope",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "allow_always_scope",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "reason",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "expires_at_ms",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "notification_channel",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "expected_message_revision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payment_exit",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payment_attempted_wallet",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.approval.edit_message",
+  "httpMethod": "POST",
+  "path": "/approvals/{approval_id}/edit-message",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.approval.history",
+  "httpMethod": "GET",
+  "path": "/approvals/history",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "cursor",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.permissions",
+  "httpMethod": "GET",
+  "path": "/permissions",
+  "service": "sentinel",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "permissions.settings",
+  "httpMethod": "GET",
+  "path": "/permissions/settings",
+  "service": "sentinel",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "permissions.inventory",
+  "httpMethod": "GET",
+  "path": "/permissions/inventory",
+  "service": "daemon",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "permissions.settings.update",
+  "httpMethod": "PATCH",
+  "path": "/permissions/settings",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.hitl",
+  "httpMethod": "PATCH",
+  "path": "/permissions/hitl",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.hitl.snooze.delete",
+  "httpMethod": "DELETE",
+  "path": "/permissions/hitl/snooze",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.tproxy",
+  "httpMethod": "PATCH",
+  "path": "/permissions/tproxy",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.mitm",
+  "httpMethod": "PATCH",
+  "path": "/permissions/mitm",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.sni_rejection",
+  "httpMethod": "PATCH",
+  "path": "/permissions/sni-rejection",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.active",
+  "httpMethod": "GET",
+  "path": "/permissions/active",
+  "service": "sentinel",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "purchase_preapproval",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "cursor",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.permissions.active.update",
+  "httpMethod": "PATCH",
+  "path": "/permissions/active",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.scoped",
+  "httpMethod": "GET",
+  "path": "/permissions/scopes/{scope_type}/{scope_id}",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "scope_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "scope_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "connectors",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.permissions.scoped.update",
+  "httpMethod": "PATCH",
+  "path": "/permissions/scopes/{scope_type}/{scope_id}",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "scope_type",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "scope_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "expected_revision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "connector",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "method",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "mode",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "display_name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.permissions.revoke",
+  "httpMethod": "POST",
+  "path": "/permissions/revoke",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.reset",
+  "httpMethod": "POST",
+  "path": "/permissions/reset",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.network_rules",
+  "httpMethod": "PATCH",
+  "path": "/permissions/network-rules",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "egress.permissions.connector",
+  "httpMethod": "PATCH",
+  "path": "/permissions/connectors/{connector}",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connector",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "egress.permissions.connector.reset",
+  "httpMethod": "DELETE",
+  "path": "/permissions/connectors/{connector}",
+  "service": "sentinel",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connector",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "ssh.operator.enable",
+  "httpMethod": "POST",
+  "path": "/v1/ssh/operator/enable",
+  "service": "ssh_access",
+  "requestBody": "empty",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "ssh.operator.disable",
+  "httpMethod": "POST",
+  "path": "/v1/ssh/operator/disable",
+  "service": "ssh_access",
+  "requestBody": "empty",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "credentials.list",
+  "httpMethod": "GET",
+  "path": "/v1/credentials/list",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "credentials.catalog",
+  "httpMethod": "GET",
+  "path": "/v1/credentials/catalog",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "credential_type",
+    "type_hints": [
+     "string",
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "auth_provider",
+    "type_hints": [
+     "string",
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "cursor",
+    "type_hints": [
+     "null",
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.catalog.details",
+  "httpMethod": "GET",
+  "path": "/v1/credentials/catalog/details",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "credential_type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.catalog.update",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/catalog/update",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "agent_permission",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.catalog.delete",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/catalog/delete",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "credential_type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.register",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/register",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "credentials.capture",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/capture",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "page_url",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "idempotency_key",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "label",
+    "type_hints": [
+     "null",
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "fields",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "lifetime",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "auth_provider",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "auth_method",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "capture_authorization",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.capture.update",
+  "httpMethod": "PUT",
+  "path": "/v1/credentials/capture",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "page_url",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "credential_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "lifetime",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.capture.external_provider.request",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/capture/external-provider/request",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "capture_authorization",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "auth_provider",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.capture.external_provider.fulfill",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/capture/external-provider/fulfill",
+  "service": "authd",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "capture_authorization",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "auth_provider",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "grant_request",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "widgets.credential_capture_completed",
+  "httpMethod": "POST",
+  "path": "/widgets/credential-capture-completed",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "approval_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "credential_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "credentials.delete",
+  "httpMethod": "POST",
+  "path": "/v1/credentials/delete",
+  "service": "authd",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "travelers.list",
+  "httpMethod": "GET",
+  "path": "/api/travelers",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "travelers.form",
+  "httpMethod": "GET",
+  "path": "/api/travelers/form",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "schema_versions",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "traveler_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "request_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "travelers.save",
+  "httpMethod": "POST",
+  "path": "/api/travelers/save",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "schema_version",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "traveler_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "request_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "idempotency_key",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "values",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "travelers.delete",
+  "httpMethod": "POST",
+  "path": "/api/travelers/delete",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "traveler_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.history_window",
+  "httpMethod": "GET",
+  "path": "/chat/history-window",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "chat.cancel",
+  "httpMethod": "POST",
+  "path": "/chat/cancel",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.delete_turn",
+  "httpMethod": "POST",
+  "path": "/api/chat/delete-turn",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "chat.delete_message",
+  "httpMethod": "POST",
+  "path": "/api/chat/delete-message",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "chats.warmup",
+  "httpMethod": "POST",
+  "path": "/api/chats/warmup",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "chat_id",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "timezone",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "message_hint_id",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "phone_call.watch",
+  "httpMethod": "POST",
+  "path": "/api/phone-call/{phone_call_id}/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "phone_call_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "phone_call.stop",
+  "httpMethod": "POST",
+  "path": "/api/phone-call/{phone_call_id}/stop",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "phone_call_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.message_get",
+  "httpMethod": "GET",
+  "path": "/chat/message",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.search",
+  "httpMethod": "GET",
+  "path": "/chat/search",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "query",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "all_sessions",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_query"
+    ]
+   },
+   {
+    "name": "before_row_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "client.register_capabilities",
+  "httpMethod": "POST",
+  "path": "/client/register-capabilities",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "client.invoke.result",
+  "httpMethod": "POST",
+  "path": "/client/invoke-result",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "invoke_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "ok",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "payload_json",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "error",
+    "type_hints": [
+     "object"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "connection.ping",
+  "httpMethod": "POST",
+  "path": "/api/ping",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "presence",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "model.get",
+  "httpMethod": "GET",
+  "path": "/model",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "model.set",
+  "httpMethod": "POST",
+  "path": "/model",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "model",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "widgets.state.set",
+  "httpMethod": "POST",
+  "path": "/widgets/state",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "base_version",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "mutation_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "state",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "widget_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "widgets.state.patch",
+  "httpMethod": "POST",
+  "path": "/widgets/state/patch",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "navigation.subscribe",
+  "httpMethod": "POST",
+  "path": "/navigation/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "capabilities",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "navigation.recents.touch",
+  "httpMethod": "POST",
+  "path": "/navigation/recents/touch",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "source",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "item_key",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "event_type",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "navigation.pinned.set",
+  "httpMethod": "POST",
+  "path": "/navigation/pinned/set",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "source",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "item_key",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "pinned_order",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "navigation.tab_order.get",
+  "httpMethod": "GET",
+  "path": "/api/navigation/tab-order",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "navigation.tab_order.set",
+  "httpMethod": "PUT",
+  "path": "/api/navigation/tab-order",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "artifacts.placement.set",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/placement",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "artifact_ref",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "placement",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "spaces.glyph",
+  "httpMethod": "GET",
+  "path": "/api/spaces/icons/{asset}",
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "asset",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.stream",
+  "httpMethod": "POST",
+  "path": "/chat/stream",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "items",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "node_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "message",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "timezone",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "metadata",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "client_ip",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "reply_to_target",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "in_reply_to",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.stream_events",
+  "httpMethod": "POST",
+  "path": "/chat/stream-events",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "stream_lane",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "reply_to_message_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "chat.subscribe",
+  "httpMethod": "POST",
+  "path": "/chat/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "requestTimeoutMs": 30000,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "after_stream_seq",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "after_chat_event_seq",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "capabilities",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "session_id",
+    "type_hints": [],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "fs.subscribe",
+  "httpMethod": "POST",
+  "path": "/api/fs/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "paths",
+    "type_hints": [
+     "array"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "identity.subscribe",
+  "httpMethod": "POST",
+  "path": "/identity/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "spaces.subscribe",
+  "httpMethod": "POST",
+  "path": "/spaces/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "artifacts.subscribe",
+  "httpMethod": "POST",
+  "path": "/api/artifacts/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": [
+   {
+    "name": "collection",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "sort",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   },
+   {
+    "name": "placement",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "observed_body"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "tasks.subscribe",
+  "httpMethod": "POST",
+  "path": "/tasks/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "theme.subscribe",
+  "httpMethod": "POST",
+  "path": "/themes/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "computer.subscribe",
+  "httpMethod": "POST",
+  "path": "/api/computer/subscribe",
+  "noiseOnly": true,
+  "streamMode": "subscription",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.status",
+  "httpMethod": "GET",
+  "path": "/peers/status",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "observed_success",
+  "observed_statuses": [
+   200
+  ],
+  "params": []
+ },
+ {
+  "method": "peers.list",
+  "httpMethod": "GET",
+  "path": "/peers",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.invites.list",
+  "httpMethod": "GET",
+  "path": "/peers/invites",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.disconnect",
+  "httpMethod": "DELETE",
+  "path": "/peers/{muse_id}?relationship_generation_id={relationship_generation_id}&relationship_revision={relationship_revision}&relationship_started_at_ms={relationship_started_at_ms}&request_expires_at_ms={request_expires_at_ms}",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "relationship_generation_id",
+    "type_hints": [],
+    "locations": [
+     "explicit_query_template"
+    ]
+   },
+   {
+    "name": "relationship_revision",
+    "type_hints": [],
+    "locations": [
+     "explicit_query_template"
+    ]
+   },
+   {
+    "name": "relationship_started_at_ms",
+    "type_hints": [],
+    "locations": [
+     "explicit_query_template"
+    ]
+   },
+   {
+    "name": "request_expires_at_ms",
+    "type_hints": [],
+    "locations": [
+     "explicit_query_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.update",
+  "httpMethod": "PATCH",
+  "path": "/peers/{muse_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.reset_conversation",
+  "httpMethod": "POST",
+  "path": "/peers/{muse_id}/reset_conversation",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "chat_session_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.requests.list",
+  "httpMethod": "GET",
+  "path": "/peers/requests",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "direction",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.invites.create",
+  "httpMethod": "POST",
+  "path": "/peers/invites",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.suggestions",
+  "httpMethod": "GET",
+  "path": "/peers/suggestions",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "purpose",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.suggestions.search",
+  "httpMethod": "POST",
+  "path": "/peers/suggestions/search",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "query",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "purpose",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.invites.link",
+  "httpMethod": "GET",
+  "path": "/peers/invites/{invite_id}/link",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "invite_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.invites.accept",
+  "httpMethod": "POST",
+  "path": "/peers/invites/accept",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.invites.open",
+  "httpMethod": "POST",
+  "path": "/peers/invites/open",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.invites.opened",
+  "httpMethod": "GET",
+  "path": "/peers/invites/opened",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.inbox.deliver",
+  "httpMethod": "POST",
+  "path": "/peers/inbox/deliver",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "delivery_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "invite_b64",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "sender_display_name",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "expires_at",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.inbox.list",
+  "httpMethod": "GET",
+  "path": "/peers/inbox",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peers.inbox.decline",
+  "httpMethod": "POST",
+  "path": "/peers/inbox/decline",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "delivery_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.inbox.acceptById",
+  "httpMethod": "POST",
+  "path": "/peers/inbox/{delivery_id}/accept",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "delivery_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.invites.delivery",
+  "httpMethod": "POST",
+  "path": "/peers/invites/{invite_id}/delivery",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "invite_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.activity.list",
+  "httpMethod": "GET",
+  "path": "/peers/activity",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "actionable",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.activity.dismiss",
+  "httpMethod": "POST",
+  "path": "/peers/activity/{activity_id}/dismiss",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "activity_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.rules.list",
+  "httpMethod": "GET",
+  "path": "/peers/{muse_id}/rules",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.get",
+  "httpMethod": "GET",
+  "path": "/peers/connections/{connection_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.list",
+  "httpMethod": "GET",
+  "path": "/peers/connections",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "include",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "after",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.related",
+  "httpMethod": "GET",
+  "path": "/peers/connections/{connection_id}/related",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "after",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.resources",
+  "httpMethod": "GET",
+  "path": "/peers/connections/{connection_id}/resources",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "kind",
+    "type_hints": [
+     "string"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "limit",
+    "type_hints": [
+     "number"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   },
+   {
+    "name": "after",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "GET_query_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.disconnect",
+  "httpMethod": "POST",
+  "path": "/peers/connections/{connection_id}/disconnect",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.shared.target",
+  "httpMethod": "GET",
+  "path": "/peers/shared/{share_id}/target",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "share_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.connections.connect",
+  "httpMethod": "POST",
+  "path": "/peers/connections/{connection_id}/connect",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.rules.delete",
+  "httpMethod": "DELETE",
+  "path": "/peers/{muse_id}/rules/{rule_id}",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "rule_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.invites.revoke",
+  "httpMethod": "DELETE",
+  "path": "/peers/invites/{invite_id}",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "invite_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.requests.sas",
+  "httpMethod": "GET",
+  "path": "/peers/requests/{relationship_generation_id}/sas",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "relationship_generation_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.requests.sas.confirm",
+  "httpMethod": "POST",
+  "path": "/peers/requests/{relationship_generation_id}/sas/confirm",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "relationship_generation_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.requests.confirm",
+  "httpMethod": "POST",
+  "path": "/peers/requests/{relationship_generation_id}/confirm",
+  "requestBody": "empty",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "relationship_generation_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.discretion.write",
+  "httpMethod": "POST",
+  "path": "/fs/write",
+  "noiseOnly": true,
+  "requestTimeoutMs": 360000,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "path",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "text",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "overwrite",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "append",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "create_parent",
+    "type_hints": [
+     "boolean"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.photo",
+  "httpMethod": "GET",
+  "path": "/peers/{muse_id}/photo/{sha256}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 32768,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "sha256",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.groupPicture",
+  "httpMethod": "GET",
+  "path": "/peers/{connection_id}/photo/{sha256}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 2097152,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "connection_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "sha256",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peers.avatar",
+  "httpMethod": "GET",
+  "path": "/peers/{muse_id}/avatar/{sha256}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 131072,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "muse_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "sha256",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.share",
+  "httpMethod": "POST",
+  "path": "/peer-spaces/share",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peerSpaces.unshare",
+  "httpMethod": "POST",
+  "path": "/peer-spaces/unshare",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peerSpaces.shares.list",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/shares/{slug}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.sharedWithMe.list",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/shared-with-me",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": []
+ },
+ {
+  "method": "peerSpaces.invited.get",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/invited/{host_muse}/{space_id}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.accessRequest",
+  "httpMethod": "POST",
+  "path": "/peer-spaces/by-id/{host_muse}/{space_id}/_access_request",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "permission",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.collaborators.get",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/collaborators/{slug}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.collaborators.set",
+  "httpMethod": "PUT",
+  "path": "/peer-spaces/collaborators/{slug}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "collaborators",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   },
+   {
+    "name": "expected_connection_revision",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "JSON_body_by_client_encoder"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.members",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/by-id/{host_muse}/{space_id}/_members",
+  "service": "daemon",
+  "noiseOnly": true,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.document",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/{host_muse}/{slug}/",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 8388608,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.asset",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/{host_muse}/{slug}/{*subpath}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 8388608,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "slug",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "subpath",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.get",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/by-id/{host_muse}/{space_id}/{*subpath}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 8388608,
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "subpath",
+    "type_hints": [
+     "unknown",
+     "string"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.export_html",
+  "httpMethod": "GET",
+  "path": "/peer-spaces/by-id/{host_muse}/{space_id}/export.html",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "channel": "media",
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ },
+ {
+  "method": "peerSpaces.post",
+  "httpMethod": "POST",
+  "path": "/peer-spaces/by-id/{host_muse}/{space_id}/{*subpath}",
+  "service": "daemon",
+  "noiseOnly": true,
+  "responseType": "binary",
+  "maxResponseBytes": 8388608,
+  "coverage": "static_only",
+  "observed_statuses": [],
+  "params": [
+   {
+    "name": "host_muse",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "space_id",
+    "type_hints": [],
+    "locations": [
+     "path_template"
+    ]
+   },
+   {
+    "name": "subpath",
+    "type_hints": [
+     "unknown"
+    ],
+    "locations": [
+     "path_template"
+    ]
+   }
+  ]
+ }
+]

@@ -311,7 +311,7 @@ const INFO_CARD_KINDS = new Set([
 /** The presentation renders its own card, so its display_text is only a fallback label. */
 export function presentationOwnsText(payload: Record<string, unknown>): boolean {
   const kind = museString(payload['kind'])
-  return kind === 'image_options' || INFO_CARD_KINDS.has(kind)
+  return kind === 'image_options' || kind === 'idea' || INFO_CARD_KINDS.has(kind)
 }
 
 function httpsUrl(...values: unknown[]): string | undefined {
@@ -721,7 +721,8 @@ function parsePresentationWidgets(payload: Record<string, unknown>): MuseRichWid
       }
       continue
     }
-    if (kind === 'idea_cards' || kind === 'ideas' || kind === 'idea_card') {
+    // GOXF 2026-11-29: the native wire kind is 'idea' (one card: title, buildSummary, category_label).
+    if (kind === 'idea_cards' || kind === 'ideas' || kind === 'idea_card' || kind === 'idea') {
       const cardsRaw = data['cards'] ?? data['ideas'] ?? data['items'] ?? [data]
       const cards: Array<{ id: string; title: string; subtitle?: string; prompt?: string }> = []
       if (Array.isArray(cardsRaw)) {
@@ -733,7 +734,7 @@ function parsePresentationWidgets(payload: Record<string, unknown>): MuseRichWid
           cards.push({
             id: museString(o['id'] || o['idea_card_id'] || `${widgetId}-${cards.length}`),
             title,
-            subtitle: museString(o['subtitle'] || o['description'] || o['category']) || undefined,
+            subtitle: museString(o['subtitle'] || o['description'] || o['category'] || o['category_label'] || o['buildSummary'] || o['summary']) || undefined,
             prompt: museString(o['prompt'] || o['send_text'] || o['query'] || title) || undefined
           })
         }
