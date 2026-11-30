@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, useState } from 'react'
 import { copyImageSrc } from '@/lib/goxfCopyImage'
 import { AlertCircle, Check, Clock3, Copy, CornerDownRight, Download, ExternalLink, FileText, Globe, KeyRound, Loader2, Maximize2, RotateCw, Undo2, Wrench } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { scrollRowToCenter } from '@/lib/transcriptFocus'
 import { formatClock } from '@/lib/format'
 import { useBotStore } from '@/store/botStore'
 import { SEND_STILL_PENDING_TEXT } from '@/store/delivery'
@@ -983,7 +984,7 @@ export function OptionChips({ message, widget }: { message: Pick<ChatMessage, 'b
 function jumpToMessage(id: string): void {
   const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
   if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  scrollRowToCenter(el, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   el.animate([{ backgroundColor: 'var(--color-accent-100)' }, { backgroundColor: 'transparent' }], { duration: 1400, easing: 'ease-out' })
 }
 
