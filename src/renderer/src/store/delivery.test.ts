@@ -12,7 +12,6 @@ import {
   deferWrites,
   INTERRUPTED_SEND_TEXT,
   SEND_STILL_PENDING_TEXT,
-  SUPERSEDED_REPLY_TEXT,
   SUPERSEDED_SEND_TEXT,
   sanitizePersisted,
   SendTimeoutError,
@@ -315,7 +314,10 @@ describe('accepted delivery', () => {
     ).toBe('session.start: HTTP 400')
     expect(
       deliveryAfterError(true, 'other', "Error invoking remote method 'bothub:muse:rpc': Error: Muse turn superseded")
-    ).toEqual({ delivery: 'no-reply', error: SUPERSEDED_REPLY_TEXT })
+    ).toEqual({ delivery: 'sent', error: undefined })
+    // botStore passes formatDeliveryError's copy, not the raw message.
+    expect(deliveryAfterError(true, 'other', SUPERSEDED_SEND_TEXT)).toEqual({ delivery: 'sent', error: undefined })
+    expect(deliveryAfterError(false, 'other', SUPERSEDED_SEND_TEXT)).toEqual({ delivery: 'failed', error: SUPERSEDED_SEND_TEXT })
     expect(
       deliveryAfterError(false, 'other', "Error invoking remote method 'bothub:muse:rpc': Error: Muse turn superseded")
     ).toEqual({ delivery: 'failed', error: SUPERSEDED_SEND_TEXT })
