@@ -475,3 +475,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 
 ### 2026-11-29 17:12 北京
 - 已合并 #31（fb3dfba，squash，[skip ci] 不出包）：采用通用对接规范（AGENTS.md、handoff/state|decisions|log、skills/）。同时合并 GOXF/douyin-console#353、GOXF/feige-qwen-bot#29（同一规范）。服务器 /root/ops 已建体系入口。
+
+- 2026-11-30 22:30 北京：合并 #37（b8d44cb，同步上游 v0.18.0）、#38（73446a3，便携版改用上游 + BotArk-Data→BotArkData 迁移）。门槛：typecheck 0；vitest main 604 过、renderer 601 过（hub.test 满载超时，单跑 12/12）；design:check OK；build 0。未真机。负责：Hark/GOXF。
