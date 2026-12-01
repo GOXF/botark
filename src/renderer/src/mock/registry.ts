@@ -11,6 +11,7 @@ import { V23RoomCapMock } from './mocks/v23-room-cap'
 import { V24RoomLiveMock } from './mocks/v24-room-live'
 import { V25RoomTeamMock } from './mocks/v25-room-team'
 import { V26MuseCardsMock } from './mocks/v26-muse-cards'
+import { V29ProxyAssignOpenMock, V29ProxyAssignPageMock, V29ProxyRemoveConfirmMock } from './mocks/v29-proxy-assign'
 import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-pool-steps'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
@@ -28,5 +29,8 @@ export const MOCKS: Record<string, ComponentType> = {
   'v25-room-team': V25RoomTeamMock,
   'v26-muse-cards': V26MuseCardsMock,
   'v28-proxy-pool-steps': V28ProxyPoolStepsMock,
-  'v28-proxy-pool-empty': V28ProxyPoolEmptyMock
+  'v28-proxy-pool-empty': V28ProxyPoolEmptyMock,
+  'v29-proxy-assign-page': V29ProxyAssignPageMock,
+  'v29-proxy-assign-open': V29ProxyAssignOpenMock,
+  'v29-proxy-remove-confirm': V29ProxyRemoveConfirmMock
 }
