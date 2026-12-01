@@ -48,6 +48,8 @@ export function ProtoTag({ p }: { p: string }) {
 }
 
 const card = 'rounded-2xl border border-line bg-surface p-4 shadow-soft'
+/** GOXF: inside the 订阅 tab of the import card. */
+const innerCard = 'rounded-xl border border-line bg-canvas p-3'
 
 // ---------------------------------------------------------------- kernel
 
@@ -88,13 +90,13 @@ export function useMihomoKernel() {
   return { status, progress, error, install: run }
 }
 
-export function MihomoKernelCard({ kernel }: { kernel: ReturnType<typeof useMihomoKernel> }) {
+export function MihomoKernelCard({ kernel, embedded }: { kernel: ReturnType<typeof useMihomoKernel>; embedded?: boolean }) {
   const { status, progress, error, install } = kernel
   if (!status) return null
   const installed = status.installed
   const busy = progress !== null || status.installing
   return (
-    <div className={card}>
+    <div className={embedded ? innerCard : card}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sunken text-ink-secondary">
@@ -334,13 +336,15 @@ function SourceCard({
   busy,
   onChanged,
   onAdded,
-  onError
+  onError,
+  embedded
 }: {
   source: ProxySubSourceView
   busy: boolean
   onChanged: (next: ProxySubListView) => void
   onAdded: (added: number, skipped: number) => Promise<void>
   onError: (msg?: string) => void
+  embedded?: boolean
 }) {
   const firstGroup = source.groups.find((g) => g.usable)?.id ?? ALL
   const [group, setGroup] = useState(firstGroup)
@@ -417,7 +421,7 @@ function SourceCard({
   const disabled = busy || working
   const usableGroups = source.groups.length > 0
   return (
-    <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
+    <div className={embedded ? 'overflow-hidden rounded-xl border border-line bg-canvas' : 'overflow-hidden rounded-2xl border border-line bg-surface shadow-soft'}>
       <div className="flex items-center justify-between gap-2 border-b border-line bg-sunken/40 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2 text-[12px]">
           <span className="truncate font-medium text-ink">{source.name}</span>
@@ -566,19 +570,21 @@ export function ProxySubSources({
   subsState,
   busy,
   onAdded,
-  onError
+  onError,
+  embedded
 }: {
   subsState: ReturnType<typeof useProxySubs>
   busy: boolean
   onAdded: (added: number, skipped: number) => Promise<void>
   onError: (msg?: string) => void
+  embedded?: boolean
 }) {
   const { list, setList } = subsState
   if (list.sources.length === 0) return null
   return (
     <>
       {list.sources.map((s) => (
-        <SourceCard key={s.id} source={s} busy={busy} onChanged={setList} onAdded={onAdded} onError={onError} />
+        <SourceCard key={s.id} source={s} busy={busy} onChanged={setList} onAdded={onAdded} onError={onError} embedded={embedded} />
       ))}
     </>
   )

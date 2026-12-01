@@ -188,7 +188,9 @@ const bridge: BotHubBridge = {
     setAutoRefresh: (on) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.setAutoRefresh, on),
     testDelays: (sourceId, nodeIds) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.testDelays, sourceId, nodeIds),
     addToPool: (req) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.addToPool, req),
-    poolCurrent: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.poolCurrent)
+    poolCurrent: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.poolCurrent),
+    defaultGet: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.defaultGet),
+    defaultSet: (value, accountIds) => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.defaultSet, value, accountIds)
   },
   goxfTray: {
     get: () => ipcRenderer.invoke(GOXF_TRAY_CHANNELS.get),

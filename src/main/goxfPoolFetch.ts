@@ -1,5 +1,5 @@
 /**
- * GOXF fork: fetch through the proxy pool's fastest entry (like the updater),
+ * GOXF fork: fetch through the 软件默认代理 pool entry, else the pool's fastest entry (like the updater),
  * falling back to the system network when that fails. Used for the Mihomo
  * kernel download and subscription downloads. Never logs URLs (subscription
  * URLs carry tokens).
@@ -10,8 +10,22 @@ import { updaterPoolProxy } from './muse/accountProxy'
 const PARTITION = 'goxf-pool-fetch'
 let appliedRules: string | undefined
 
-export async function poolThenSystemFetch(url: string, init: RequestInit): Promise<Response> {
+/**
+ * `split` (subscription downloads) gives the proxy try its own `poolTryMs` and
+ * the system try `timeoutMs` of its own, so a slow pool proxy cannot use up the
+ * fallback's time. Without it both tries share `init.signal` (large downloads).
+ * `init.signal` always cancels both.
+ */
+export async function poolThenSystemFetch(
+  url: string,
+  init: RequestInit,
+  split?: { poolTryMs: number; timeoutMs: number }
+): Promise<Response> {
   const pick = await updaterPoolProxy().catch(() => null)
+  const signalFor = (ms: number | undefined): AbortSignal | null | undefined => {
+    if (ms === undefined) return init.signal
+    return init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)
+  }
   if (pick) {
     try {
       const ses = session.fromPartition(PARTITION)
@@ -20,12 +34,12 @@ export async function poolThenSystemFetch(url: string, init: RequestInit): Promi
         await ses.closeAllConnections().catch(() => undefined)
         appliedRules = pick.rules
       }
-      return await ses.fetch(url, init)
+      return await ses.fetch(url, { ...init, signal: signalFor(split?.poolTryMs) })
     } catch (error) {
       if (init.signal?.aborted) throw error
     }
   }
-  return net.fetch(url, init)
+  return net.fetch(url, { ...init, signal: signalFor(split?.timeoutMs) })
 }
 
 /** Read a body with a byte cap; `onProgress` gets received bytes. */

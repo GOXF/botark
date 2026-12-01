@@ -1,11 +1,8 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Activity, FileUp, Loader2, Shuffle, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Activity, FileUp, Loader2, Trash2 } from 'lucide-react'
 import type { MuseProxyPoolItemView, MuseProxyScheme, MuseProxyTestResult, MuseProxyView } from '@shared/ipc'
-import type { PlatformId } from '@adapters/types'
-import { getPlatform } from '@adapters/platforms'
 import { Button } from '@/components/ui/Button'
-import { NumberStepper } from '@/components/ui/Controls'
 import { IconButton } from '@/components/ui/IconButton'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { Select } from '@/components/ui/Select'
@@ -28,6 +25,7 @@ import {
   useMihomoKernel,
   useProxySubs
 } from './GoxfProxySubs'
+import { ProxyPoolSettings, useDefaultProxy } from './ProxyPoolSettings'
 
 const PROXY_PLACEHOLDER = `# 支持每行一个代理（自动识别格式）：
 https://user:pass@proxy.example.com:443
@@ -123,7 +121,7 @@ interface ProxyPoolSectionProps {
 }
 
 export function ProxyPoolSection({
-  active, credentialRevision, activity, proxyPool, defaultImportTab = 'list'
+  active, credentialRevision, activity, proxyPool, defaultImportTab = 'sub'
 }: ProxyPoolSectionProps) {
   useDesktopLocale()
   const tr = useT()
@@ -131,16 +129,10 @@ export function ProxyPoolSection({
   const bots = useBotStore((s) => s.bots)
   const { busy, setBusy, setError, setHint } = activity
   const { pool, setPool, refresh, assignMuseProxies } = proxyPool
+  const defaultProxy = useDefaultProxy(pool) // GOXF: 软件默认代理
   const [rawProxyText, setRawProxyText] = useState('')
   const [defaultMode, setDefaultMode] = useState<MuseProxyScheme>('socks5')
-  const proxyAssignPlatforms = usePrefsStore((s) => s.proxyAssignPlatforms)
-  const setProxyAssignPlatforms = usePrefsStore((s) => s.setProxyAssignPlatforms)
   const proxyPerProxyLimit = usePrefsStore((s) => s.proxyPerProxyLimit)
-  const setProxyPerProxyLimit = usePrefsStore((s) => s.setProxyPerProxyLimit)
-  const accountPlatformIds = useMemo(
-    () => [...new Set(Object.values(accounts).map((a) => a.platformId))] as PlatformId[],
-    [accounts]
-  )
   const [testResults, setTestResults] = useState<Record<string, MuseProxyTestResult>>({})
   const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set())
   const [testingAll, setTestingAll] = useState(false)
@@ -303,41 +295,43 @@ export function ProxyPoolSection({
     await refresh()
   }
 
+  const step = (n: number, title: string, right?: ReactNode) => (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+        <span className="grid size-5 place-items-center rounded-full bg-ink text-[11px] text-canvas">{n}</span>
+        {title}
+      </h3>
+      {right}
+    </div>
+  )
+
   return (
     <div className="flex flex-col gap-5 animate-veil-in">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[17px] font-semibold tracking-tight text-ink">{tr('Proxy pool')}</h2>
-          <p className="mt-1 text-[13px] text-ink-secondary">
-            批量导入代理或订阅，按勾选的平台和每个代理的账号上限自动分配；密码用系统钥匙串加密。
-          </p>
-        </div>
-        {pool.length > 0 && (
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void assignMuseProxies()}>
-            <Shuffle className="size-3.5" /> 按设置分配给现有账号
-          </Button>
-        )}
+      <div>
+        <h2 className="text-[17px] font-semibold tracking-tight text-ink">{tr('Proxy pool')}</h2>
+        <p className="mt-1 text-[13px] text-ink-secondary">
+          ① 先把代理放进池子 → ② 在池里管理和测速 → ③ 决定给谁用。密码用系统钥匙串加密。
+        </p>
       </div>
 
-      {/* GOXF v20: Mihomo kernel for subscription nodes */}
-      <MihomoKernelCard kernel={kernel} />
-
-      {/* Proxy Pool Importer Card */}
-      <div className="rounded-2xl border border-line bg-surface p-4 shadow-soft">
-        <div className="mb-3 flex items-center justify-between gap-2">
+      {/* GOXF: ① 添加到代理池 — 订阅 / 代理 as tabs (订阅 first, opens by default) */}
+      {step(1, '添加到代理池', <span className="text-[12px] text-ink-muted">两种来源，都进同一个池子</span>)}
+      <div className="-mt-2 rounded-2xl border border-line bg-surface p-4 shadow-soft">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <SegmentedControl
             size="sm"
             value={importTab}
             onValueChange={setImportTab}
             options={[
-              { value: 'list', label: '代理列表' },
-              { value: 'sub', label: '订阅' }
+              { value: 'sub', label: '订阅' },
+              { value: 'list', label: '代理' }
             ]}
           />
           {importTab === 'sub' ? (
-            <span className="truncate text-[12px] text-ink-muted">支持 Clash / Mihomo 订阅，也可粘贴 ss:// vmess:// trojan:// 节点</span>
+            <span className="truncate text-[12px] text-ink-muted">需要 Mihomo 内核 · 支持 Clash / Mihomo 订阅，也可粘贴 ss:// vmess:// trojan:// 节点</span>
           ) : (
           <div className="flex items-center gap-2">
+            <span className="text-[12px] text-ink-muted">不需要内核</span>
             <div className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
               <span>{desktopCopy("无协议前缀时默认：", "Default when no protocol prefix:")}</span>
               <Select
@@ -376,14 +370,19 @@ export function ProxyPoolSection({
           )}
         </div>
         {importTab === 'sub' ? (
-          <SubscriptionImport
-            kernel={kernel}
-            subsState={subsState}
-            busy={busy}
-            setBusy={setBusy}
-            onError={setError}
-            onHint={setHint}
-          />
+          <div className="flex flex-col gap-3">
+            {/* GOXF v20: Mihomo kernel for subscription nodes */}
+            <MihomoKernelCard kernel={kernel} embedded />
+            <SubscriptionImport
+              kernel={kernel}
+              subsState={subsState}
+              busy={busy}
+              setBusy={setBusy}
+              onError={setError}
+              onHint={setHint}
+            />
+            <ProxySubSources subsState={subsState} busy={busy} onAdded={handleSubsAdded} onError={setError} embedded />
+          </div>
         ) : (
         <>
         <textarea
@@ -394,43 +393,8 @@ export function ProxyPoolSection({
           spellCheck={false}
           className="block w-full resize-none rounded-xl border border-line bg-canvas p-3 font-mono text-[12px] leading-5 text-ink outline-none placeholder:text-ink-muted focus:border-accent-600"
         />
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[13px]">
-          <span className="mr-1 text-ink-secondary">分配给</span>
-          {accountPlatformIds.length === 0 && <span className="text-ink-muted">还没有账号</span>}
-          {accountPlatformIds.map((pid) => {
-            const on = proxyAssignPlatforms.includes(pid)
-            return (
-              <button
-                key={pid}
-                type="button"
-                aria-pressed={on}
-                onClick={() =>
-                  setProxyAssignPlatforms(on ? proxyAssignPlatforms.filter((x) => x !== pid) : [...proxyAssignPlatforms, pid])
-                }
-                className={cn(
-                  'press h-7 rounded-full border px-3 text-[12px] transition-colors',
-                  on ? 'border-accent-300 bg-accent-50 text-accent-600' : 'border-line text-ink-secondary hover:bg-hover hover:text-ink'
-                )}
-              >
-                {getPlatform(pid).name}
-              </button>
-            )
-          })}
-        </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-[13px] text-ink-secondary">
-            <span>每个代理最多</span>
-            <NumberStepper
-              value={proxyPerProxyLimit}
-              onChange={setProxyPerProxyLimit}
-              min={0}
-              max={99}
-              aria-label="每个代理最多账号数"
-            />
-            <span className="text-ink-muted">
-              {proxyPerProxyLimit === 0 ? '0 = 不限，平均分摊' : '个账号 · 1 就是一号一代理'}
-            </span>
-          </div>
+          <span className="text-[12px] text-ink-muted">导入后按第 ③ 步的设置自动分配</span>
           <Button variant="primary" size="sm" disabled={busy || !rawProxyText.trim()} onClick={() => void handleImportPool()}>
             导入并分配
           </Button>
@@ -439,13 +403,8 @@ export function ProxyPoolSection({
         )}
       </div>
 
-      <ProxySubSources subsState={subsState} busy={busy} onAdded={handleSubsAdded} onError={setError} />
-
-      {/* Current Pool List */}
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sunken/40 px-4 py-2.5 text-[12px] font-medium text-ink-secondary">
-          <span>{desktopCopy("代理池列表 (", "Proxies (")}{pool.length})</span>
-          {pool.length > 0 && (
+      {/* GOXF: ② 代理池列表 */}
+      {step(2, `${desktopCopy("代理池列表 (", "Proxies (")}${pool.length})`, pool.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {getBridge()?.muse?.testProxyPool && (
                 <Button
@@ -473,10 +432,10 @@ export function ProxyPoolSection({
               )}
               <Button size="sm" variant="ghost" disabled={busy || testingAll} onClick={() => void handleClearPool()}>{desktopCopy("清空代理池", "Clear proxy pool")}</Button>
             </div>
-          )}
-        </div>
+      ))}
+      <div className={cn('-mt-2 overflow-hidden rounded-2xl border border-line bg-surface shadow-soft', pool.length === 0 && 'border-dashed shadow-none')}>
         {pool.length === 0 ? (
-          <p className="py-8 text-center text-[13px] text-ink-muted">代理池为空，请在上方导入代理或订阅节点</p>
+          <p className="py-6 text-center text-[13px] text-ink-muted">代理池为空，请在上方导入代理或订阅节点</p>
         ) : (
           <ul className="divide-y divide-line">
             {pool.map((item, idx) => {
@@ -540,6 +499,9 @@ export function ProxyPoolSection({
                         </Badge>
                       )
                     ) : null}
+                    {defaultProxy.poolId === item.id && (
+                      <Badge className="bg-accent-50 text-accent-600">软件默认</Badge>
+                    )}
                     <span className="flex min-w-0 max-w-[320px] flex-wrap items-center justify-end gap-1">
                       {item.assignedAccountIds.map((accId) => (
                         <span key={accId} className="max-w-[120px] truncate rounded-full bg-status-online/10 px-2 py-0.5 text-[11px] font-medium text-status-online-ink">
@@ -577,9 +539,19 @@ export function ProxyPoolSection({
           </ul>
         )}
       </div>
-      <p className="text-[12px] text-ink-muted">
-        超时的代理不参与自动分配；勾选的平台会记住，之后新加的账号自动分配。手动在账号侧栏「网络代理」里选的代理不受上限限制。
-      </p>
+
+      {/* GOXF: ③ 使用设置 — only picks from the pool */}
+      {step(3, '使用设置', <span className="text-[12px] text-ink-muted">只能选池里的代理</span>)}
+      <div className="-mt-2">
+        <ProxyPoolSettings
+          pool={pool}
+          busy={busy}
+          defaultProxy={defaultProxy}
+          onAssign={assignMuseProxies}
+          onError={setError}
+          onHint={setHint}
+        />
+      </div>
     </div>
   )
 }
