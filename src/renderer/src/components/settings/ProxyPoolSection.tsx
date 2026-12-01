@@ -26,6 +26,7 @@ import {
   useProxySubs
 } from './GoxfProxySubs'
 import { ProxyPoolSettings, useDefaultProxy } from './ProxyPoolSettings'
+import { slotDot } from './ProxyAccountAssign'
 
 const PROXY_PLACEHOLDER = `# 支持每行一个代理（自动识别格式）：
 https://user:pass@proxy.example.com:443
@@ -156,6 +157,12 @@ export function ProxyPoolSection({
 
   if (!active) return null
 
+  const [filterPoolId, setFilterPoolId] = useState<string | undefined>()
+  const settingsRef = useRef<HTMLDivElement>(null)
+  const showAccountsOf = (poolId: string) => {
+    setFilterPoolId(poolId)
+    settingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   const accountLabel = (accId: string) =>
     bots.find((b) => b.accountIds.includes(accId))?.name || accounts[accId]?.displayName || accId
 
@@ -502,18 +509,20 @@ export function ProxyPoolSection({
                     {defaultProxy.poolId === item.id && (
                       <Badge className="bg-accent-50 text-accent-600">软件默认</Badge>
                     )}
-                    <span className="flex min-w-0 max-w-[320px] flex-wrap items-center justify-end gap-1">
-                      {item.assignedAccountIds.map((accId) => (
-                        <span key={accId} className="max-w-[120px] truncate rounded-full bg-status-online/10 px-2 py-0.5 text-[11px] font-medium text-status-online-ink">
-                          {accountLabel(accId)}
-                        </span>
-                      ))}
-                      {n === 0 ? (
-                        <span className="rounded-full bg-sunken px-2.5 py-0.5 text-[11px] text-ink-muted">{desktopCopy("空闲待分配", "Unassigned")}</span>
-                      ) : proxyPerProxyLimit > 0 ? (
-                        <span className="text-[11px] tabular-nums text-ink-muted">{`${n}/${proxyPerProxyLimit}`}</span>
-                      ) : null}
-                    </span>
+                    {n === 0 ? (
+                      <span className="rounded-full bg-sunken px-2.5 py-0.5 text-[11px] text-ink-muted">{desktopCopy("空闲待分配", "Unassigned")}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        title={item.assignedAccountIds.slice(0, 12).map(accountLabel).join('、') + (n > 12 ? ` 等 ${n} 个` : '')}
+                        onClick={() => showAccountsOf(item.id)}
+                        className="press flex items-center gap-1.5 rounded-full bg-status-online/10 px-2.5 py-0.5 text-[11px] font-medium text-status-online-ink hover:bg-status-online/20"
+                      >
+                        <span className={cn('size-1.5 rounded-full', slotDot(idx))} aria-hidden />
+                        {n === 1 ? accountLabel(item.assignedAccountIds[0]!) : `${n} 个账号`}
+                        {proxyPerProxyLimit > 0 ? <span className="tabular-nums text-ink-muted">/{proxyPerProxyLimit}</span> : null}
+                      </button>
+                    )}
                     {getBridge()?.muse?.testProxyPool && (
                       <IconButton
                         size="sm"
@@ -542,12 +551,15 @@ export function ProxyPoolSection({
 
       {/* GOXF: ③ 使用设置 — only picks from the pool */}
       {step(3, '使用设置', <span className="text-[12px] text-ink-muted">只能选池里的代理</span>)}
-      <div className="-mt-2">
+      <div className="-mt-2" ref={settingsRef}>
         <ProxyPoolSettings
           pool={pool}
           busy={busy}
           defaultProxy={defaultProxy}
           onAssign={assignMuseProxies}
+          filterPoolId={filterPoolId}
+          onFilterPoolId={setFilterPoolId}
+          onPoolChanged={setPool}
           onError={setError}
           onHint={setHint}
         />

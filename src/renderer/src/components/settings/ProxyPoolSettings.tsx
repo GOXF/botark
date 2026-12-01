@@ -2,23 +2,20 @@
  * GOXF fork: step ③ of the proxy pool page — 使用设置. Everything here picks
  * from the pool, so it is locked while the pool is empty:
  * - 软件默认代理 (new): what accounts on 跟随系统, subscription downloads and the updater use.
- * - 分配给账号: the platforms ticked, the per-proxy limit and the assign button (moved here from the import card).
+ * - 分配给账号: every account with its own proxy picker, batch change, and the platform rule folded under 自动分配 (ProxyAccountAssign).
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Lock, Shuffle } from 'lucide-react'
+import { Lock } from 'lucide-react'
 import type { MuseProxyPoolItemView } from '@shared/ipc'
 import type { GoxfDefaultProxy } from '@shared/goxfProxySubs'
-import type { PlatformId } from '@adapters/types'
-import { getPlatform } from '@adapters/platforms'
-import { Button } from '@/components/ui/Button'
-import { NumberStepper } from '@/components/ui/Controls'
 import { Select } from '@/components/ui/Select'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
-import { usePrefsStore } from '@/store/prefsStore'
 import { errorText } from './GoxfProxySubs'
+import { ProxyAccountAssign, poolShortLabel } from './ProxyAccountAssign'
+import { useAccountAssign } from './useAccountAssign'
 
 export function poolItemLabel(item: MuseProxyPoolItemView): string {
   return item.sub ? item.sub.name : `${item.host}:${item.port}`
@@ -59,6 +56,9 @@ export function ProxyPoolSettings({
   busy,
   defaultProxy,
   onAssign,
+  filterPoolId,
+  onFilterPoolId,
+  onPoolChanged,
   onError,
   onHint
 }: {
@@ -66,16 +66,14 @@ export function ProxyPoolSettings({
   busy: boolean
   defaultProxy: ReturnType<typeof useDefaultProxy>
   onAssign: () => Promise<void>
+  filterPoolId: string | undefined
+  onFilterPoolId: (id: string | undefined) => void
+  onPoolChanged: (pool: MuseProxyPoolItemView[]) => void
   onError: (msg?: string) => void
   onHint: (msg?: string) => void
 }) {
-  const accounts = useBotStore((s) => s.accounts)
-  const proxyAssignPlatforms = usePrefsStore((s) => s.proxyAssignPlatforms)
-  const setProxyAssignPlatforms = usePrefsStore((s) => s.setProxyAssignPlatforms)
-  const proxyPerProxyLimit = usePrefsStore((s) => s.proxyPerProxyLimit)
-  const setProxyPerProxyLimit = usePrefsStore((s) => s.setProxyPerProxyLimit)
-  const accountPlatformIds = [...new Set(Object.values(accounts).map((a) => a.platformId))] as PlatformId[]
   const { value, saving, save } = defaultProxy
+  const { rows, changing, change } = useAccountAssign(pool, onPoolChanged, onError, onHint)
 
   if (pool.length === 0) {
     return (
@@ -96,6 +94,8 @@ export function ProxyPoolSettings({
   const firstOk = pool.find((p) => p.lastTest?.ok) ?? pool[0]!
   const chosen = value.choice === 'pool' ? pool.find((p) => p.id === value.poolId) : undefined
   const chosenBad = chosen?.lastTest && !chosen.lastTest.ok
+  const defaultLabel =
+    value.choice === 'direct' ? '直连' : chosen ? poolShortLabel(chosen, pool.indexOf(chosen)) : '跟随系统'
 
   return (
     <div className="flex flex-col gap-3">
@@ -133,45 +133,16 @@ export function ProxyPoolSettings({
         )}
       </div>
 
-      <div className={card}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[14px] font-medium text-ink">分配给账号</span>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void onAssign()}>
-            <Shuffle className="size-3.5" /> 按设置分配给现有账号
-          </Button>
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[13px]">
-          <span className="mr-1 text-ink-secondary">分配给</span>
-          {accountPlatformIds.length === 0 && <span className="text-ink-muted">还没有账号</span>}
-          {accountPlatformIds.map((pid) => {
-            const on = proxyAssignPlatforms.includes(pid)
-            return (
-              <button
-                key={pid}
-                type="button"
-                aria-pressed={on}
-                onClick={() =>
-                  setProxyAssignPlatforms(on ? proxyAssignPlatforms.filter((x) => x !== pid) : [...proxyAssignPlatforms, pid])
-                }
-                className={cn(
-                  'press h-7 rounded-full border px-3 text-[12px] transition-colors',
-                  on ? 'border-accent-300 bg-accent-50 text-accent-600' : 'border-line text-ink-secondary hover:bg-hover hover:text-ink'
-                )}
-              >
-                {getPlatform(pid).name}
-              </button>
-            )
-          })}
-        </div>
-        <div className="mt-3 flex items-center gap-2 text-[13px] text-ink-secondary">
-          <span>每个代理最多</span>
-          <NumberStepper value={proxyPerProxyLimit} onChange={setProxyPerProxyLimit} min={0} max={99} aria-label="每个代理最多账号数" />
-          <span className="text-ink-muted">{proxyPerProxyLimit === 0 ? '0 = 不限，平均分摊' : '个账号 · 1 就是一号一代理'}</span>
-        </div>
-      </div>
-      <p className="text-[12px] text-ink-muted">
-        超时的代理不参与自动分配；勾选的平台会记住，之后新加的账号自动分配。手动在账号侧栏「网络代理」里选的代理不受上限限制。
-      </p>
+      <ProxyAccountAssign
+        pool={pool}
+        rows={rows}
+        defaultLabel={defaultLabel}
+        busy={busy || changing}
+        filterPoolId={filterPoolId}
+        onFilterPoolId={onFilterPoolId}
+        onChange={change}
+        onAutoAssign={onAssign}
+      />
     </div>
   )
 }
