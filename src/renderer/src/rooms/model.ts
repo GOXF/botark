@@ -4,8 +4,8 @@ import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
 import {
-  CREDIT_RULE, HEAD_CHARS, HISTORY_COUNT, SHORT_REPLY_RULE, clipLong, closingLine, headerLines, historyBlock, historyLines,
-  promptMessageText, roomAnnouncement
+  CREDIT_RULE, HEAD_CHARS, HISTORY_COUNT, SHORT_REPLY_RULE, clipLong, closingLine, compactHeader, headerLines, historyBlock,
+  historyLines, promptMessageText, roomAnnouncement, roomFrameKey
 } from './roomPrompt'
 
 export interface RoomMember {
@@ -17,11 +17,13 @@ export interface RoomMember {
   sessionId?: string
   hermesSessionKey?: string
   cursor: number
+  /** GOXF: the group frame (群介绍、成员、公告、规则) this member's session last received; see roomFrameKey. */
+  frameKey?: string
 }
 
 export function freshRoomSession(platform: PlatformId) {
   return {
-    cursor: 0, sessionId: undefined,
+    cursor: 0, sessionId: undefined, frameKey: undefined,
     hermesSessionKey: platform === 'hermes' ? createId('hermes') : undefined
   }
 }
@@ -311,6 +313,19 @@ export interface SeatTurn {
   profiles?: Record<string, string>
 }
 
+/** GOXF: the frame key a turn's prompt was built with; stored on the member once the turn is read. */
+export function turnFrameKey(room: CollabRoom, member: RoomMember, seat?: SeatTurn): string {
+  return roomFrameKey(room, member.botId, seat?.seat)
+}
+
+/**
+ * GOXF: the member's own session already holds the frame (it got it on an earlier turn and nothing
+ * in it changed), so this turn sends only a one-line reminder and the new messages.
+ */
+function frameSeen(room: CollabRoom, member: RoomMember, seat?: SeatTurn): boolean {
+  return member.cursor > 0 && member.frameKey === turnFrameKey(room, member, seat)
+}
+
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
@@ -333,6 +348,10 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     ),
     (!room.coordinatorId || isCoordinator) && '只有不再需要任何成员发言、要给用户最终答复时，才在第一行单独写 [FINAL]。'
   ]
+  if (frameSeen(room, member)) {
+    return [compactHeader(room.title), turnHistory(room, member, trigger, format, true), closingLine(trigger, member)]
+      .filter(Boolean).join('\n\n')
+  }
   return [
     ...headerLines({ title: room.title, roster: room.members.map((m) => '@' + m.name), self: '@' + member.name, announcement: roomAnnouncement(room) }),
     SHORT_REPLY_RULE + CREDIT_RULE,
@@ -347,7 +366,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
  * The「最近聊天」block: the last 20 messages since the member's cursor, plus the person's latest
  * request and the post that assigned this turn when they fall outside it (both kept whole).
  */
-function turnHistory(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, format?: (m: RoomMessage) => string): string {
+function turnHistory(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, format?: (m: RoomMessage) => string, compact = false): string {
   const start = Math.max(member.cursor, room.messages.length - HISTORY_COUNT)
   const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
   const picked = new Set<string>()
@@ -367,9 +386,9 @@ function turnHistory(room: CollabRoom, member: RoomMember, trigger: RoomMessage 
     messages.push(trigger)
     focus.add(trigger.id)
   }
-  const block = historyBlock(historyLines({ messages, focusIds: focus, format }))
+  const block = historyBlock(historyLines({ messages, focusIds: focus, format }), compact)
   // The member saw the request earlier in its own session; name it once more so it stays on topic.
-  const seen = briefIndex < member.cursor && room.brief.trim() ? `用户最近的需求：${clipLong(room.brief.trim(), HEAD_CHARS)}` : ''
+  const seen = !compact && briefIndex < member.cursor && room.brief.trim() ? `用户最近的需求：${clipLong(room.brief.trim(), HEAD_CHARS)}` : ''
   return [seen, block].filter(Boolean).join('\n\n')
 }
 
@@ -383,6 +402,10 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
     const about = seat.profiles?.[m.botId]?.replace(/\s+/g, ' ').trim().slice(0, 60)
     return about ? `@${m.name}（${about}）` : `@${m.name}`
   })
+  if (frameSeen(room, member, seat)) {
+    return [compactHeader(room.title), `这条消息交给你：${seat.why}。`, turnHistory(room, member, trigger, undefined, true), closingLine(trigger, member)]
+      .filter(Boolean).join('\n\n')
+  }
   return [
     ...headerLines({ title: room.title, roster, self: `${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}`, announcement: roomAnnouncement(room) }),
     SHORT_REPLY_RULE + CREDIT_RULE,

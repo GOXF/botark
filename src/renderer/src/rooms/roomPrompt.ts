@@ -10,6 +10,9 @@
  *   [名字] 内容                        (long ones cut to ~300 字 +「……（全文 N 字，已省略）」)
  *   请回复用户最后这条消息。
  *
+ * Later turns in the same platform session (cursor > 0, same roomFrameKey) send only compactHeader,
+ * the new messages since the member last spoke, and the closing line.
+ *
  * Platform-neutral: nothing here knows Hark, Muse or Grok. 字 = Unicode code points.
  */
 import type { CollabRoom, RoomMember, RoomMessage } from './model'
@@ -107,8 +110,29 @@ export function historyLines(input: HistoryInput): string[] {
   return input.messages.filter((m) => lines.has(m.id)).map((m) => lines.get(m.id)!)
 }
 
-export function historyBlock(lines: string[]): string {
-  return lines.length ? `最近聊天（较长的消息只保留开头）：\n${lines.join('\n')}` : ''
+export function historyBlock(lines: string[], sinceLastTurn = false): string {
+  if (!lines.length) return ''
+  return `${sinceLastTurn ? '你上次发言后的新消息' : '最近聊天'}（较长的消息只保留开头）：\n${lines.join('\n')}`
+}
+
+/**
+ * GOXF: everything the full frame says that does not change turn to turn. When a member's session
+ * already received the frame with the same key, later turns skip it (only the new messages go).
+ */
+export function roomFrameKey(
+  room: Pick<CollabRoom, 'title' | 'members' | 'announcement' | 'coordinatorId' | 'mode'>,
+  botId: string,
+  seat?: 'coordinator' | 'backup'
+): string {
+  return JSON.stringify([
+    room.title, room.members.map((m) => [m.botId, m.name]), room.announcement?.trim() ?? '',
+    room.coordinatorId ?? '', room.mode, botId, seat ?? ''
+  ])
+}
+
+/** The one-line frame for a member that already has the full one in its own session. */
+export function compactHeader(title: string): string {
+  return `（群「${title}」继续，成员和规则同前：简短回复，第一句给结论。）`
 }
 
 /** The closing line: whom to answer (a teammate's post that assigned this turn, else the person). */

@@ -13,6 +13,7 @@ import type { Bot } from '@/types'
 import {
   classifyRoomReply,
   freshRoomSession,
+  turnFrameKey,
   isGlobalAdmin,
   isHumanRoomMessage,
   isFinal,
@@ -1256,7 +1257,8 @@ export async function submitBrief(
         update(id, (r) => ({
           ...r,
           messages: [...r.messages, notice],
-          members: read ? r.members.map((m) => m.botId === member.botId ? { ...m, cursor: r.messages.length + 1 } : m) : r.members
+          members: read ? r.members.map((m) => m.botId === member.botId
+            ? { ...m, cursor: r.messages.length + 1, frameKey: turnFrameKey(current, member, seatTurn) } : m) : r.members
         }))
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
@@ -1300,10 +1302,12 @@ export async function submitBrief(
       const appendPost = Boolean(post.text || targets.length || reply.media.length || hasWidgets(reply.widgets))
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
+      // GOXF: the session now holds this turn's frame; the next turn skips it while the key holds.
+      const frameKey = cursor ? turnFrameKey(current, member, seatTurn) : undefined
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||
-        storedMember.hermesSessionKey !== reply.hermesSessionKey)
+        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.frameKey !== frameKey)
         ? latest.members.map((m) => m === storedMember ? {
-          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey
+          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, frameKey
         } : m)
         : latest.members
       useRooms.setState((s) => ({

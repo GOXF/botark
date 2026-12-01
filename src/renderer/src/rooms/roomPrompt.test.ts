@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlatformId } from '@adapters/types'
-import { turnPrompt, type CollabRoom, type RoomMember, type RoomMessage } from './model'
+import { turnFrameKey, turnPrompt, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import { CREDIT_RULE, HISTORY_CHARS, SHORT_REPLY_RULE, charCount, clipLong, historyLines } from './roomPrompt'
 
 const member = (name: string, platform: PlatformId = 'meta-muse'): RoomMember =>
@@ -108,5 +108,50 @@ describe('群公告', () => {
   it('is left out when blank', () => {
     const ask: RoomMessage = { id: 'q', author: 'User', text: '开始' }
     expect(turnPrompt(room([ask], { announcement: '   ' }), roster[1]!, ask)).not.toContain('群公告')
+  })
+})
+
+describe('later turns in the same session (增量)', () => {
+  const ask: RoomMessage = { id: 'q', author: 'User', text: '查一下 CI' }
+  const reply: RoomMessage = { id: 'p', author: '发版员', authorBotId: '发版员', text: '已查，两个平台' }
+  const next: RoomMessage = { id: 'n', author: 'User', text: '@发版员 那 macOS 呢？' }
+  const base = room([ask, reply, next])
+  const seen = (r: CollabRoom, m: RoomMember, cursor: number): RoomMember => ({ ...m, sessionId: 's', cursor, frameKey: turnFrameKey(r, m) })
+
+  it('sends only the reminder and the messages since the member last spoke', () => {
+    const self = seen(base, roster[2]!, 2)
+    const prompt = turnPrompt({ ...base, members: [roster[0]!, roster[1]!, self] }, self, next)
+    expect(prompt.split('\n\n')).toEqual([
+      '（群「飞鸽测试群」继续，成员和规则同前：简短回复，第一句给结论。）',
+      '你上次发言后的新消息（较长的消息只保留开头）：\n[User] @发版员 那 macOS 呢？',
+      '请回复用户最后这条消息。'
+    ])
+    expect(prompt).not.toContain('成员：')
+    expect(prompt).not.toContain('[HANDOFF]')
+  })
+
+  it.each([
+    ['the announcement', { announcement: '今天只看 Windows' }],
+    ['the roster', { members: [roster[0]!, roster[2]!] }],
+    ['the title', { title: '新群名' }]
+  ] as const)('sends the full frame again when %s changes', (_, change) => {
+    const self = seen(base, roster[2]!, 2)
+    const changed = { ...base, ...change }
+    const members = (changed.members ?? base.members).map((m) => m.botId === self.botId ? self : m)
+    expect(turnPrompt({ ...changed, members }, self, next)).toContain('这是一个多人协作群')
+  })
+
+  it('sends the full frame on a fresh session', () => {
+    const self = { ...seen(base, roster[2]!, 2), cursor: 0 }
+    expect(turnPrompt(base, self, next)).toContain('这是一个多人协作群')
+  })
+
+  it('the 总控 seat keys its frame separately', () => {
+    const self = seen(base, roster[0]!, 2)
+    const seat = { seat: 'coordinator' as const, why: '没人被点名' }
+    expect(turnPrompt({ ...base, members: [self, roster[1]!, roster[2]!] }, self, next, seat)).toContain('这是一个多人协作群')
+    const seatSeen = { ...self, frameKey: turnFrameKey(base, self, seat) }
+    const prompt = turnPrompt({ ...base, members: [seatSeen, roster[1]!, roster[2]!] }, seatSeen, next, seat)
+    expect(prompt.split('\n\n').slice(0, 2)).toEqual(['（群「飞鸽测试群」继续，成员和规则同前：简短回复，第一句给结论。）', '这条消息交给你：没人被点名。'])
   })
 })
