@@ -1,5 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { memo, useCallback, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { copyImageSrc } from '@/lib/goxfCopyImage'
 import { AlertCircle, Check, Clock3, Copy, CornerDownRight, Download, ExternalLink, FileText, Globe, KeyRound, Loader2, Maximize2, RotateCw, Undo2, Wrench } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -1180,9 +1181,14 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
     <div className={cn('flex flex-col', mine ? 'items-end' : 'items-start')} onContextMenu={onBubbleContextMenu}>
       {ctx && (
         <Menu open onOpenChange={(open) => !open && setCtx(null)}>
-          <MenuTrigger asChild>
-            <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: ctx.x, top: ctx.y }} />
-          </MenuTrigger>
+          {/* Portal: rows use content-visibility:auto (contain:paint), which makes
+              position:fixed relative to the row instead of the window. */}
+          {createPortal(
+            <MenuTrigger asChild>
+              <span aria-hidden className="pointer-events-none fixed size-0" style={{ left: ctx.x, top: ctx.y }} />
+            </MenuTrigger>,
+            document.body
+          )}
           <MenuContent align="start" side="bottom" sideOffset={2} className="min-w-52">
             <MenuLabel>
               {formatClock(message.createdAt)}
