@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { performance } from 'node:perf_hooks'
+import { noteSave } from './goxfBlocking'
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,6 +17,15 @@ function isTransientRenameError(error: unknown): boolean {
  * overwritten, losing every entry).
  */
 export function writeJsonAtomic(path: string, data: unknown, mode = 0o600): void {
+  const started = performance.now()
+  try {
+    writeJsonAtomicNow(path, data, mode)
+  } finally {
+    noteSave(performance.now() - started)
+  }
+}
+
+function writeJsonAtomicNow(path: string, data: unknown, mode: number): void {
   const payload = JSON.stringify(data, null, 2)
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.${randomUUID()}.tmp`
