@@ -11,4 +11,6 @@
 - 剧本：`bots`（名字、账号）、`script.accounts[].steps`（`text` 回复；`kind: silent | abort | error`；`delayMs`）、`rounds`（`say` 发消息或 `retry` 再发一次，`expect` 见 `scripts/fixture/check.mjs`）。
 - 每步输出 `<剧本>-<步>.png` 和 `.json`（消息、错误条、平台收到的原文）。退出码 0 = 全过。
 - 剧本 route-by-description 需要「谁来答」（PR #48）。
+- 「谁来答」第 1 步剧本：coordinator-no-pick（选不出→总控，总控派给成员）、coordinator-quota-backup（总控额度不足→备用）、coordinator-error-best（总控、备用都报错→打分最高的在线成员）、mention-direct（@成员直达、@总控、成员答不上→总控）。
+- 剧本可选字段：`prefs`（并入 bothub-prefs-v1，如 `roomCoordinatorId`、`roomBackupCoordinatorId`）、`roomBots`（进群的 bot id，默认全部；总控可以不在群里，需要时自动加入）；`expect` 新增 `routeReasons`、`sentIncludes`、`members`（见 scripts/fixture/check.mjs）。
 - 管不到的：真平台登录、网页结构变化、代理实网、Windows 自更新，这些仍要真机。
