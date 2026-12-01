@@ -177,6 +177,8 @@ async function listView(): Promise<ProxySubListView> {
 // ---------------------------------------------------------------- download
 
 const SUB_TIMEOUT_MS = 60_000
+/** GOXF: a slow pool proxy gets this long before the system network is tried. */
+const SUB_POOL_TRY_MS = 20_000
 
 /** Plain http is allowed only after the user confirmed it (HTTP_APPROVAL_NEEDED). */
 async function downloadSubscription(url: string, allowHttp = false): Promise<{ text: string; name: string }> {
@@ -194,9 +196,8 @@ async function downloadSubscription(url: string, allowHttp = false): Promise<{ t
       res = await poolThenSystemFetch(url, {
         headers: { 'User-Agent': 'clash.meta', Accept: '*/*' },
         redirect: 'follow',
-        signal: AbortSignal.timeout(SUB_TIMEOUT_MS),
         cache: 'no-store'
-      })
+      }, { poolTryMs: SUB_POOL_TRY_MS, timeoutMs: SUB_TIMEOUT_MS })
     } catch (err) {
       if (attempt < 1) continue
       const timedOut = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')

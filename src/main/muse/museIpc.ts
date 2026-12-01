@@ -35,6 +35,12 @@ function rebindNonMuseAccountStreams(accountId: string): void {
   cancelHarkWatch(accountId)
 }
 
+/** GOXF: re-point an account's live connections after its route changed (软件默认代理). */
+export function rerouteAccount(accountId: string): void {
+  pauseMuseAccountProxy(accountId)()
+  rebindNonMuseAccountStreams(accountId)
+}
+
 function pauseMuseAccountProxy(accountId: string): () => void {
   const resume = [...managers.values()].map((manager) => manager.pauseAccountProxy(accountId))
   return () => { for (const finish of resume) finish() }

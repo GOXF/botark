@@ -17,6 +17,7 @@ import { DIRECT_PROXY_URL } from "../proxyTransport"
 import { probeProxyUrl, runWithConcurrency, type ProxyProbeOptions } from "../proxyHealthCheck"
 import type { MuseProxyTestResult } from "@shared/ipc"
 import { bindPoolSlot, createMutex, migratePoolSlot, planPoolAssignment, releasePoolSlot } from "@shared/proxyPool"
+import { dropDefaultProxyPoolIds, knownDefaultAccounts, readDefaultProxy, rememberDefaultAccounts } from "../goxfDefaultProxyStore"
 
 /** One lock for both proxy files: every change is read-modify-write across awaits. */
 const withProxyStoreLock = createMutex()
@@ -182,6 +183,41 @@ async function ensureRuntime(cfg: MuseProxyConfig): Promise<void> {
   await poolRuntime.ensure(cfg.via)
 }
 
+/**
+ * GOXF: 软件默认代理. An account on 跟随系统 resolves through the default:
+ * 直连, a pool entry, or the OS proxy. A pool default that cannot be read
+ * throws (the partition is blocked) instead of quietly going direct.
+ */
+async function withDefault(cfg: MuseProxyConfig, accountId?: string): Promise<MuseProxyConfig> {
+  if (cfg.mode !== "system") return cfg
+  const def = readDefaultProxy()
+  if (def.choice !== "system" && accountId) rememberDefaultAccounts([accountId])
+  if (def.choice === "direct") return { mode: "direct" }
+  if (def.choice !== "pool") return cfg
+  const item = readPoolStore().find((p) => p.id === def.poolId)
+  const resolved = item ? await decryptPoolItem(item) : null
+  if (!resolved || !isProxyMode(resolved.mode)) throw new Error("软件默认代理不可用（代理池里的这条代理读不出来）")
+  return resolved
+}
+
+/** GOXF: the 软件默认代理 changed under these accounts (not in `skip`); re-apply their partitions. */
+async function reapplyDefaultAccounts(skip: readonly string[]): Promise<string[]> {
+  const done = new Set(skip)
+  const out: string[] = []
+  for (const id of knownDefaultAccounts()) {
+    if (done.has(id)) continue
+    const own = await loadProxyConfig(id).catch(() => null)
+    if (own?.mode !== "system") continue
+    await applyProxyToPartition(id, own).catch(() => undefined)
+    out.push(id)
+  }
+  return out
+}
+
+async function effectiveProxyConfig(accountId: string): Promise<MuseProxyConfig> {
+  return withDefault(await loadProxyConfig(accountId), accountId)
+}
+
 function proxyIdentity(cfg: MuseProxyConfig): string {
   const rawHost = cfg.host?.trim().toLowerCase() ?? ''
   const address = rawHost.replace(/^\[|\]$/g, '')
@@ -335,14 +371,14 @@ export function buildAccountProxyUrl(cfg: MuseProxyConfig): string | null {
  * `safeStorage` cannot decrypt it — never silently falls back to direct.
  */
 export async function loadAccountProxyUrl(accountId: string): Promise<string | undefined> {
-  const cfg = await loadProxyConfig(accountId)
+  const cfg = await effectiveProxyConfig(accountId)
   await ensureRuntime(cfg) // GOXF
   return buildAccountProxyUrl(cfg) ?? undefined
 }
 
 /** Like `loadAccountProxyUrl`, but 真直连 yields `DIRECT_PROXY_URL` so `proxyFetch` skips the OS proxy too. */
 export async function loadAccountTransportProxyUrl(accountId: string): Promise<string | undefined> {
-  const cfg = await loadProxyConfig(accountId)
+  const cfg = await effectiveProxyConfig(accountId)
   await ensureRuntime(cfg) // GOXF
   return buildAccountProxyUrl(cfg) ?? (cfg.mode === "direct" ? DIRECT_PROXY_URL : undefined)
 }
@@ -411,7 +447,7 @@ export async function applyProxyToPartition(accountId: string, cfg?: MuseProxyCo
 
     let rules: string | null
     try {
-      rules = await resolvePartitionProxyRules(cfg ?? await loadProxyConfig(accountId))
+      rules = await resolvePartitionProxyRules(await withDefault(cfg ?? await loadProxyConfig(accountId), accountId))
     } catch (error) {
       // An unreadable or unusable configured proxy must not fall back to direct.
       await applyRules(BLOCKING_PROXY_RULE)
@@ -423,7 +459,7 @@ export async function applyProxyToPartition(accountId: string, cfg?: MuseProxyCo
 
 /** Node `ws` / HTTPS agent for Noise WSS (session.setProxy does not cover Node ws). */
 export async function createProxyAgent(accountId: string): Promise<Agent | undefined> {
-  const cfg = await loadProxyConfig(accountId)
+  const cfg = await effectiveProxyConfig(accountId)
   await ensureRuntime(cfg) // GOXF
   const url = buildAccountProxyUrl(cfg)
   if (!url) return undefined
@@ -815,7 +851,9 @@ export async function removeProxyPoolItem(
     const left = pool.filter((x) => x.id !== id)
     writePoolStore(left)
     poolRuntime?.removed([id]) // GOXF
-    return reconcilePoolBindingsUnlocked(left, pool.filter((x) => x.id === id))
+    const dropped = dropDefaultProxyPoolIds(new Set([id])) // GOXF: default goes back to 跟随系统
+    const ids = await reconcilePoolBindingsUnlocked(left, pool.filter((x) => x.id === id))
+    return dropped ? [...ids, ...await reapplyDefaultAccounts(ids)] : ids
   })
   for (const accountId of reverted) await onReverted?.(accountId)
   return listProxyPool()
@@ -826,7 +864,9 @@ export async function clearProxyPool(onReverted?: (accountId: string) => Promise
     const pool = readPoolStore()
     writePoolStore([])
     poolRuntime?.removed(pool.map((p) => p.id)) // GOXF
-    return reconcilePoolBindingsUnlocked([], pool)
+    const dropped = dropDefaultProxyPoolIds(new Set(pool.map((p) => p.id))) // GOXF
+    const ids = await reconcilePoolBindingsUnlocked([], pool)
+    return dropped ? [...ids, ...await reapplyDefaultAccounts(ids)] : ids
   })
   for (const accountId of reverted) await onReverted?.(accountId)
   return []
@@ -925,7 +965,7 @@ export async function testAccountProxy(
         }
       }
     } else {
-      resolved = await loadProxyConfig(accountId)
+      resolved = await effectiveProxyConfig(accountId) // GOXF: 跟随系统 tests the 软件默认代理
     }
     await ensureRuntime(resolved) // GOXF
     const proxyUrl = buildAccountProxyUrl(resolved) ?? undefined
@@ -946,6 +986,14 @@ export async function testAccountProxy(
  * the pool has no usable entry (updater then follows the system proxy).
  */
 export async function updaterPoolProxy(): Promise<{ rules: string; label: string } | null> {
+  // GOXF: a pool entry chosen as 软件默认代理 goes first.
+  const def = readDefaultProxy()
+  const preferred = def.choice === "pool" ? readPoolStore().find((p) => p.id === def.poolId) : undefined
+  if (preferred) {
+    const cfg = await decryptPoolItem(preferred)
+    const rules = cfg && isProxyMode(cfg.mode) && cfg.host && cfg.port ? await resolvePartitionProxyRules(cfg).catch(() => null) : null
+    if (cfg?.host && cfg.port && rules) return { rules, label: `默认代理 ${cfg.mode}://${formatHostForUrl(cfg.host)}:${cfg.port}` }
+  }
   const rank = (p: StoredPoolItem): number =>
     p.lastTest?.ok ? (p.lastTest.ms ?? 5_000) : p.lastTest ? 1e9 : 1e6
   for (const item of [...readPoolStore()].sort((a, b) => rank(a) - rank(b))) {
@@ -1012,6 +1060,8 @@ export async function applyAllStoredProxies(log: (msg: string, err: unknown) => 
   let ids: string[]
   try {
     ids = Object.keys(readStore())
+    // GOXF: accounts on 跟随系统 that go through a non-system 软件默认代理 fail closed too.
+    if (readDefaultProxy().choice !== "system") ids = [...new Set([...ids, ...knownDefaultAccounts()])]
   } catch (err) {
     log("[proxy] proxy store unreadable at startup", err)
     return

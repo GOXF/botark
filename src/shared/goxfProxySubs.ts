@@ -12,8 +12,13 @@ export const GOXF_PROXYSUB_CHANNELS = {
   setAutoRefresh: 'goxf:proxysub:auto-refresh',
   testDelays: 'goxf:proxysub:test-delays',
   addToPool: 'goxf:proxysub:add-to-pool',
-  poolCurrent: 'goxf:proxysub:pool-current'
+  poolCurrent: 'goxf:proxysub:pool-current',
+  defaultGet: 'goxf:proxysub:default-get',
+  defaultSet: 'goxf:proxysub:default-set'
 } as const
+
+/** 软件默认代理: what accounts on 跟随系统, subscription downloads and the updater use. */
+export type GoxfDefaultProxy = { choice: 'system' } | { choice: 'direct' } | { choice: 'pool'; poolId: string }
 
 export interface MihomoKernelStatus {
   installed: boolean
@@ -109,6 +114,9 @@ export interface GoxfProxySubsBridge {
   addToPool(req: ProxySubAddRequest): Promise<{ added: number; skipped: number }>
   /** Current node of running group entries (pool id → node name). */
   poolCurrent(): Promise<Record<string, string>>
+  defaultGet(): Promise<GoxfDefaultProxy>
+  /** Save and re-apply it to these accounts (those on 跟随系统 change route). */
+  defaultSet(value: GoxfDefaultProxy, accountIds: string[]): Promise<GoxfDefaultProxy>
 }
 
 /** Error text main throws when insecure nodes need the user's approval first. */

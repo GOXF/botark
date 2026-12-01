@@ -19,6 +19,7 @@ import { registerDownloadIpc } from './goxfDownload'
 import { registerImageIpc } from './goxfImage'
 // GOXF: subscription proxies (registers the Mihomo pool runtime before applyAllStoredProxies).
 import { registerProxySubsIpc, stopProxySubs } from './goxfProxySubs'
+import { registerDefaultProxyIpc } from './goxfDefaultProxy'
 import { flushSessionCookies, startSessionCookiePersistence } from './goxfSessionCookies'
 import { registerGrokIpc } from './grok/grokIpc'
 import { stopGrokAccountWatch } from './grok/grokWatchManager'
@@ -399,6 +400,7 @@ app.whenReady().then(async () => {
   registerInAppIpc()
   registerTrayIpc()
   registerProxySubsIpc() // GOXF
+  registerDefaultProxyIpc() // GOXF: 软件默认代理
   registerDisplayIpc()
   mainWindow = createMainWindow()
   startTray(() => mainWindow)
