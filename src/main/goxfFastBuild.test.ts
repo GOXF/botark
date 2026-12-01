@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { builderPackageJson, devReleasesToPrune, fullBuildReason, mergeManifest, pickBaseRelease } from '../../scripts/goxf-fast.mts'
+import { branchNote, builderPackageJson, devReleasesToPrune, fullBuildReason, mergeManifest, pickBaseRelease, releaseBranch } from '../../scripts/goxf-fast.mts'
 import type { GitHubRelease } from './goxfUpdateLogic'
 
 const asset = (name: string) => ({ name, browser_download_url: `https://dl/${name}`, size: 1, state: 'uploaded' })
@@ -77,5 +77,33 @@ describe('devReleasesToPrune', () => {
   it('never touches stable releases', () => {
     const rs = [1, 2, 3, 4, 5, 6].map((i) => rel(`v0.13.0-goxf.${i}`, `2026-11-23T0${i}:00:00Z`, 'full'))
     expect(devReleasesToPrune(rs)).toEqual([])
+  })
+})
+
+describe('branch (draft PR) dev builds', () => {
+  const on = (branch: string) => ({ body: `Dev build of x\n\n${branchNote(branch)}` })
+  const mainFull = rel('v0.18.0-goxf.dev.aaa0001', '2026-12-01T08:00:00Z', 'full', on('goxf/portable'))
+  const oldFull = rel('v0.18.0-goxf.15', '2026-11-30T08:00:00Z', 'full')
+  const branchFull = rel('v0.18.0-goxf.dev.bbb0001', '2026-12-01T09:00:00Z', 'full', on('goxf/feat-deps'))
+  const branchFast = rel('v0.18.0-goxf.dev.ccc0001', '2026-12-01T10:00:00Z', 'fast', on('goxf/feat-x'))
+
+  it('reads the branch from the notes; mainline and unmarked releases count as mainline', () => {
+    expect(releaseBranch(branchFull)).toBe('goxf/feat-deps')
+    expect(releaseBranch(mainFull)).toBeNull()
+    expect(releaseBranch(oldFull)).toBeNull()
+  })
+  it("another branch's full build never becomes the base of mainline or of a third branch", () => {
+    const rs = [branchFast, branchFull, mainFull, oldFull]
+    expect(pickBaseRelease(rs)?.tag_name).toBe('v0.18.0-goxf.dev.aaa0001')
+    expect(pickBaseRelease(rs, 'goxf/portable')?.tag_name).toBe('v0.18.0-goxf.dev.aaa0001')
+    expect(pickBaseRelease(rs, 'goxf/feat-x')?.tag_name).toBe('v0.18.0-goxf.dev.aaa0001')
+  })
+  it("a branch builds on its own full build when that is the newest", () => {
+    expect(pickBaseRelease([branchFast, branchFull, mainFull], 'goxf/feat-deps')?.tag_name).toBe('v0.18.0-goxf.dev.bbb0001')
+  })
+  it('mainline and branch builds share the 5 kept; the newest mainline full build is never pruned', () => {
+    const fasts = [1, 2, 3, 4, 5].map((i) => rel(`v0.18.0-goxf.dev.fff000${i}`, `2026-12-02T0${i}:00:00Z`, 'fast', on(i % 2 ? 'goxf/feat-x' : 'goxf/portable')))
+    const pruned = devReleasesToPrune([...fasts, branchFull, mainFull, oldFull]).sort()
+    expect(pruned).toEqual(['v0.18.0-goxf.dev.bbb0001'])
   })
 })
