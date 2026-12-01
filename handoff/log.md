@@ -487,3 +487,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-01 13:30 北京 · Hark/fulsome_smile.3b · 合并 #42（441b55a）upload-artifact 升 v7，CI 全绿。
 
 - 2026-12-01 16:00 北京 · Hark/GOXF · 合并 #43–#48（1085c2d、beb3902、2dd05d4、ec5f827、c4a9a93、23ea400），每个合并前 merge-check 通过。#47、#48 因前序合并冲突重整到新主线后重跑门槛：#47 typecheck 0、vitest 1236 过、design:check 0、fixture 4/4；#48 typecheck 0、vitest 1244 过、design:check 0、fixture 5/5。ci.yml PR 检查只打 Windows。未真机。
+
+- 2026-12-01 17:35 北京 · Hark/GOXF · 合并 #49（93671a6，squash）：群聊「谁来答」总控、备用总控与原因行。门槛：typecheck 0；vitest 1259 过 3 跳过；design:check 0；build 0；fixture 9/9。未真机。下一步第 2 步简短回复、第 3 步界面先出效果图。
