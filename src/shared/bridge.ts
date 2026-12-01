@@ -1,6 +1,7 @@
 import type { GoxfUpdateBridge } from './goxfUpdate'
 import type { GoxfDownloadBridge } from './goxfDownload'
 import type { GoxfPopoutBridge } from './goxfPopout'
+import type { GoxfNoticeBridge } from './goxfNotice'
 import type { GoxfInAppBridge } from './goxfInApp'
 import type { GoxfTrayBridge } from './goxfTray'
 import type { GoxfImageBridge } from './goxfImage'
@@ -342,6 +343,7 @@ export interface BotHubBridge {
   readonly goxfDownloads?: GoxfDownloadBridge
   /** GOXF fork: session panes popped out into their own windows. */
   readonly goxfPopout?: GoxfPopoutBridge
+  readonly goxfNotice?: GoxfNoticeBridge
   /** GOXF fork: web pages in a BotArk window first, system browser on request. */
   readonly goxfInApp?: GoxfInAppBridge
   /** GOXF fork: close button hides to the tray (Windows/Linux). */

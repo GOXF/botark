@@ -9,6 +9,7 @@ import type { BotHubBridge } from '@shared/bridge'
 import { GOXF_UPDATE_CHANNELS, type GoxfUpdateEvent } from '@shared/goxfUpdate'
 import { GOXF_DOWNLOAD_CHANNELS, type GoxfDownloadEvent } from '@shared/goxfDownload'
 import { GOXF_POPOUT_CHANNELS, type PopoutPatch } from '@shared/goxfPopout'
+import { GOXF_NOTICE_CHANNELS } from '@shared/goxfNotice'
 import { GOXF_INAPP_CHANNELS } from '@shared/goxfInApp'
 import { GOXF_TRAY_CHANNELS } from '@shared/goxfTray'
 import { GOXF_IMAGE_CHANNELS } from '@shared/goxfImage'
@@ -195,6 +196,15 @@ const bridge: BotHubBridge = {
   goxfTray: {
     get: () => ipcRenderer.invoke(GOXF_TRAY_CHANNELS.get),
     set: (behavior) => ipcRenderer.invoke(GOXF_TRAY_CHANNELS.set, behavior)
+  },
+  goxfNotice: {
+    reportHeight: (height) => ipcRenderer.send(GOXF_NOTICE_CHANNELS.size, height),
+    setBusy: (busy) => ipcRenderer.send(GOXF_NOTICE_CHANNELS.busy, busy),
+    onBusy: (listener) => {
+      const handler = (_event: unknown, busy: boolean) => listener(busy)
+      ipcRenderer.on(GOXF_NOTICE_CHANNELS.busy, handler)
+      return () => ipcRenderer.removeListener(GOXF_NOTICE_CHANNELS.busy, handler)
+    }
   },
   goxfPopout: {
     open: (botId) => ipcRenderer.invoke(GOXF_POPOUT_CHANNELS.open, botId),

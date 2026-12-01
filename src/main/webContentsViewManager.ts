@@ -1,5 +1,6 @@
 import { nativeDisplayCopy } from './nativeDisplayCopy'
 import { createHash } from 'node:crypto'
+import { raiseNoticeOverlay } from './goxfNoticeOverlay'
 import {
   BrowserWindow,
   session as electronSession,
@@ -267,6 +268,7 @@ export class WebContentsViewManager {
         this.markIdle(previous)
       }
       this.window.contentView.addChildView(managed.view)
+      raiseNoticeOverlay(this.window)
       this.attachedId = viewId
     }
     this.clearIdleTimer(managed)
