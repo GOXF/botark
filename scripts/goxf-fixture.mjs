@@ -98,6 +98,7 @@ async function runFixture(name) {
       const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.roomBots ?? fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
       b.panes.setState({ view: 'collab' })
       b.store.setState({ selectedBotId: room.id })
+      if (${JSON.stringify(fixture.announcement ?? '')}) b.roomActions.setRoomAnnouncement(room.id, ${JSON.stringify(fixture.announcement ?? '')})
       return room.id
     })()`)
     let lastHuman

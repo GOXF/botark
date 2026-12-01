@@ -1,0 +1,118 @@
+{
+  "title": "群公告共享",
+  "mode": "auto",
+  "limit": 4,
+  "announcement": "先只打 Windows 包，其他平台以后再说。",
+  "prefs": {
+    "roomCoordinatorId": "bot-z"
+  },
+  "roomBots": [
+    "bot-a",
+    "bot-b"
+  ],
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-z",
+      "name": "总控",
+      "account": "fz",
+      "extra": {
+        "description": "统筹安排"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": [
+          {
+            "text": "[FINAL]\n码农：登录页已修好。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": [
+          {
+            "text": "[FINAL]\n文案：标题已写好。"
+          }
+        ]
+      },
+      {
+        "id": "fz",
+        "displayName": "总控",
+        "steps": [
+          {
+            "text": "@码农 请你看看登录页的问题。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "你好，最近有个事想问",
+      "expect": {
+        "order": [
+          "总控",
+          "码农"
+        ],
+        "routeReasons": [
+          "no-pick"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 0,
+          "fz": 1
+        },
+        "final": true,
+        "sentLastIncludes": {
+          "fz": [
+            "你是总控 @总控，大家都能看到群里的聊天记录。\n\n群公告：先只打 Windows 包，其他平台以后再说。"
+          ]
+        },
+        "sentAllInclude": [
+          "大家都能看到群里的聊天记录。\n\n群公告：先只打 Windows 包，其他平台以后再说。"
+        ]
+      }
+    },
+    {
+      "say": "@文案 写个发版公告标题",
+      "expect": {
+        "order": [
+          "总控",
+          "码农",
+          "文案"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 1,
+          "fz": 1
+        },
+        "final": true,
+        "sentAllInclude": [
+          "大家都能看到群里的聊天记录。\n\n群公告：先只打 Windows 包，其他平台以后再说。"
+        ]
+      }
+    }
+  ]
+}
