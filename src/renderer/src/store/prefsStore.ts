@@ -12,6 +12,10 @@ interface PrefsState {
   proxyAssignPlatforms: string[]
   /** Accounts per pool proxy for auto-assignment; 0 = unlimited. Manual binding ignores it. */
   proxyPerProxyLimit: number
+  /** GOXF「谁来答」: the app-wide 总控 and 备用总控 bots for group chats (absent = none). */
+  roomCoordinatorId?: string
+  roomBackupCoordinatorId?: string
+  setRoomCoordinators: (seats: { coordinatorId?: string; backupId?: string }) => void
   setTheme: (theme: ThemePref) => void
   setLocale: (locale: Locale) => void
   setProxyAssignPlatforms: (platforms: string[]) => void
@@ -39,7 +43,11 @@ export const usePrefsStore = create<PrefsState>()(
       setTheme: (theme) => set({ theme }),
       setLocale: (locale) => set({ locale }),
       setProxyAssignPlatforms: (proxyAssignPlatforms) => set({ proxyAssignPlatforms }),
-      setProxyPerProxyLimit: (proxyPerProxyLimit) => set({ proxyPerProxyLimit })
+      setProxyPerProxyLimit: (proxyPerProxyLimit) => set({ proxyPerProxyLimit }),
+      setRoomCoordinators: ({ coordinatorId, backupId }) => set({
+        roomCoordinatorId: coordinatorId || undefined,
+        roomBackupCoordinatorId: backupId && backupId !== coordinatorId ? backupId : undefined
+      })
     }),
     { name: 'bothub-prefs-v1' }
   )

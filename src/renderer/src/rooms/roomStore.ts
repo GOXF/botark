@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { turnErrorText } from './unaskedStop'
-import { lastAnswerer, pickResponder } from './roomRouting'
+import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
+import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
@@ -22,6 +23,7 @@ import {
   stripFinalPrefix,
   turnPrompt,
   type CollabRoom,
+  type SeatTurn,
   type RoomMember,
   type RoomMessage,
   type RoomReference
@@ -149,6 +151,7 @@ export const useRooms = create<RoomState>()(
                 brief: typeof r.brief === 'string' ? r.brief : '',
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
+                coordinatorPick: storedCoordinatorPick(r.coordinatorPick),
                 slackParent: typeof r.slackParent === 'string' ? r.slackParent : undefined,
                 slackChannel: typeof r.slackChannel === 'string' ? r.slackChannel : undefined,
                 slackThread: typeof r.slackThread === 'string' ? r.slackThread : undefined,
@@ -367,9 +370,11 @@ type RoomRun = {
   finish: () => void
   slackDestination?: SlackDestination
   /** The running turn queue and who is answering now, so a follow-up can join this round. */
-  queue?: Array<{ member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage }>
+  queue?: RoomQueueItem[]
   speaker?: RoomMember
 }
+/** GOXF: seat = this turn answers as the 总控 / 备用总控 (roomCoordinator.ts); why = its reason. */
+type RoomQueueItem = { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string }
 const runs = new Map<string, RoomRun>()
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
@@ -788,7 +793,7 @@ function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sess
   } : undefined
 }
 
-async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal) {
+async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal, seat?: SeatTurn) {
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
     .getState()
@@ -895,9 +900,9 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
         members: r.members.map((m) => (m.botId === member.botId ? { ...m, sessionId } : m))
       }))
     const contextMember = member.sessionId || hermesSessionKey ? member : { ...member, cursor: 0 }
-    let prompt = turnPrompt(room, contextMember, trigger)
-    // GOXF: the administrator sees what each teammate is doing, so it can summarise and reassign.
-    if (member.botId === room.coordinatorId) {
+    let prompt = turnPrompt(room, contextMember, trigger, seat)
+    // GOXF: the administrator (or the 总控 seat) sees what each teammate is doing, so it can summarise and reassign.
+    if (member.botId === room.coordinatorId || seat) {
       const team = teamStatusBlock(snapshotMembers(room.members, member.botId))
       if (team) prompt += '\n\n' + team
     }
@@ -1028,6 +1033,55 @@ export function resendRoomMessage(id: string, messageId: string) {
   })
 }
 
+function storedCoordinatorPick(value: unknown): CollabRoom['coordinatorPick'] {
+  if (!value || typeof value !== 'object') return undefined
+  const v = value as Record<string, unknown>
+  const coordinatorId = typeof v.coordinatorId === 'string' && v.coordinatorId ? v.coordinatorId : undefined
+  const backupId = typeof v.backupId === 'string' && v.backupId ? v.backupId : undefined
+  return coordinatorId || backupId ? { ...(coordinatorId ? { coordinatorId } : {}), ...(backupId ? { backupId } : {}) } : undefined
+}
+
+/** GOXF: this room's 总控 / 备用总控 choice; empty = follow the global setting. */
+export function setRoomCoordinatorPick(id: string, pick: { coordinatorId?: string; backupId?: string }) {
+  update(id, (r) => ({ ...r, coordinatorPick: storedCoordinatorPick(pick) }))
+}
+
+function addRoute(roomId: string, messageId: string, step: RouteStep) {
+  update(roomId, (r) => ({ ...r, messages: r.messages.map((m) => m.id === messageId ? withRoute(m, step) : m) }))
+}
+
+/** The seat's member in the room, joining it the first time it is needed. */
+function takeSeat(roomId: string, seat: RoomMember): RoomMember {
+  const room = roomById(roomId)
+  const existing = room?.members.find((m) => m.botId === seat.botId)
+  if (existing || !room) return existing ?? seat
+  update(roomId, (r) => ({ ...r, members: [...r.members, seat] }))
+  return seat
+}
+
+/** Who takes over after `member` failed: 总控 for a member, 备用 / best member for a seat. */
+function seatTakeover(
+  roomId: string, routing: SeatContext, item: RoomQueueItem, member: RoomMember, detail: string,
+  text: string, failed: ReadonlySet<string>, auto: boolean
+): { member: RoomMember; seat?: SeatTurn['seat']; step: RouteStep } | undefined {
+  const { seats } = routing
+  if (!item.seat) {
+    const head = seats.coordinator && !failed.has(seats.coordinator.botId) ? seats.coordinator
+      : seats.backup && !failed.has(seats.backup.botId) ? seats.backup : undefined
+    if (!auto || !head || head.botId === member.botId) return undefined
+    const seat = takeSeat(roomId, head)
+    const kind = head === seats.coordinator ? 'coordinator' : 'backup'
+    return { member: seat, seat: kind, step: { botId: seat.botId, name: seat.name, seat: kind, reason: 'member-failed', from: member.name } }
+  }
+  const after = nextSeat({
+    failedSeat: item.seat, failed: member, detail, seats, text,
+    profiles: routing.profiles, lastBotId: routing.lastBotId, tried: failed
+  })
+  if (!after) return undefined
+  const seat = after.step.seat === 'backup' ? takeSeat(roomId, after.member) : after.member
+  return { member: seat, ...(after.step.seat === 'backup' ? { seat: 'backup' as const } : {}), step: { ...after.step, name: seat.name } }
+}
+
 export async function submitBrief(
   id: string,
   input: string,
@@ -1084,29 +1138,36 @@ export async function submitBrief(
     if (existing) update(id, (r) => ({ ...r, finalId: undefined }))
     else update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
-    const initial = existing ? [...continueFrom] : coordinator ? [coordinator] : mentions(text, room.members)
-    if (!initial.length && room.mode === 'auto') {
-      const { accounts, bots } = useBotStore.getState()
-      const online = room.members.filter((member) => {
-        const status = adapterRegistry.get(member.platform)?.getStatus(member.accountId)
-        return status === 'online' || status === 'attention'
+    // GOXF「谁来答」: only for rooms without the older per-room / global administrator.
+    const routing: SeatContext | undefined = existing || coordinator || isGlobalAdmin(room) ? undefined : seatContext(room)
+    const routeId = message.id
+    const initial: RoomMember[] = existing ? [...continueFrom] : coordinator ? [coordinator] : []
+    let initialSeat: Pick<RoomQueueItem, 'seat' | 'why'> = {}
+    if (routing) {
+      const decision = decideRoute({
+        text, references, members: room.members, profiles: routing.profiles, lastBotId: routing.lastBotId,
+        auto: room.mode === 'auto', seats: routing.seats
       })
-      // GOXF: a member whose name or description clearly fits the message answers it.
-      const routed = pickResponder(text, online.map((member) => {
-        const bot = bots.find((b) => b.id === member.botId)
-        return { member, text: [member.name, bot?.name, bot?.description].filter(Boolean).join(' ') }
-      }), lastAnswerer(room.messages, room.messages.length))
-      const first = routed?.member ?? online[0]
+      if (decision.kind === 'members') {
+        initial.push(...decision.members)
+        if (decision.step) addRoute(id, routeId, decision.step)
+      } else if (decision.kind === 'coordinator') {
+        const seat = takeSeat(id, routing.seats.coordinator!)
+        const step: RouteStep = { botId: seat.botId, name: seat.name, seat: 'coordinator', reason: decision.reason }
+        initial.push(seat)
+        initialSeat = { seat: 'coordinator', why: routeWhy(step) }
+        addRoute(id, routeId, step)
+      }
+    }
+    if (!initial.length && room.mode === 'auto') {
+      const { accounts } = useBotStore.getState()
+      const first = routing?.profiles[0]?.member
         ?? room.members.find((member) => isConnectedStatus(accounts[member.accountId]?.status))
         ?? room.members[0]
       if (first) initial.push(first)
-      if (routed && !existing) {
-        const routedTo = { botId: routed.member.botId, name: routed.member.name, words: routed.words }
-        update(id, (r) => ({ ...r, messages: r.messages.map((m) => m.id === message.id ? { ...m, routedTo } : m) }))
-      }
     }
-    const queue: Array<{ member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage }> =
-      initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}) }))
+    const queue: RoomQueueItem[] =
+      initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}), ...initialSeat }))
     run.queue = queue
     if (room.members.length === 0) {
       setError(id, '群聊没有可对话的成员')
@@ -1145,7 +1206,8 @@ export async function submitBrief(
         turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit: current.limit } }
       }))
       const postId = createId('post')
-      const pending = memberReply(current, member, next.trigger, signal)
+      const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
+      const pending = memberReply(current, member, next.trigger, signal, seatTurn)
       pendingTurns.set(pendingKey, pending)
       let reply: Awaited<typeof pending>
       try {
@@ -1189,6 +1251,14 @@ export async function submitBrief(
           members: read ? r.members.map((m) => m.botId === member.botId ? { ...m, cursor: r.messages.length + 1 } : m) : r.members
         }))
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
+        else if (routing) {
+          // GOXF「谁来答」: a stalled member goes to the 总控; a failed seat to the next seat.
+          const takeover = seatTakeover(id, routing, next, member, detail, text, failed, room.mode === 'auto')
+          if (takeover && !isQueued(takeover.member.botId)) {
+            addRoute(id, routeId, takeover.step)
+            queue.unshift({ member: takeover.member, trigger: next.trigger, seat: takeover.seat, why: routeWhy(takeover.step) })
+          }
+        }
         continue
       } finally {
         if (pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
@@ -1197,7 +1267,7 @@ export async function submitBrief(
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
-      const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0 || hasWidgets(reply.widgets))
+      const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0 || hasWidgets(reply.widgets), Boolean(next.seat))
       const currentMembers = new Map(latest.members.map((m) => [m.botId, m]))
       const targets = classified.kind === 'post' ? classified.botIds : []
       const done = classified.kind === 'final'

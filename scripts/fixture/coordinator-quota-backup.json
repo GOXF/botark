@@ -1,0 +1,116 @@
+{
+  "title": "总控额度不足改由备用",
+  "mode": "auto",
+  "limit": 4,
+  "prefs": {
+    "roomCoordinatorId": "bot-z",
+    "roomBackupCoordinatorId": "bot-y"
+  },
+  "roomBots": [
+    "bot-a",
+    "bot-b"
+  ],
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-z",
+      "name": "总控",
+      "account": "fz",
+      "extra": {
+        "description": "统筹安排"
+      }
+    },
+    {
+      "id": "bot-y",
+      "name": "备用",
+      "account": "fy",
+      "extra": {
+        "description": "备用统筹"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": []
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": []
+      },
+      {
+        "id": "fz",
+        "displayName": "总控",
+        "steps": [
+          {
+            "kind": "error",
+            "text": "You have reached your usage limit（额度已用完）"
+          }
+        ]
+      },
+      {
+        "id": "fy",
+        "displayName": "备用",
+        "steps": [
+          {
+            "text": "[FINAL]\n备用：我来答，你好。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "你好",
+      "expect": {
+        "order": [
+          "备用"
+        ],
+        "routeReasons": [
+          "no-pick",
+          "quota"
+        ],
+        "sentTo": {
+          "fz": 1,
+          "fy": 1,
+          "fa": 0,
+          "fb": 0
+        },
+        "sentIncludes": {
+          "fy": [
+            "你是备用总控 @备用"
+          ]
+        },
+        "members": [
+          "码农",
+          "文案",
+          "总控",
+          "备用"
+        ],
+        "routedLines": [
+          "交给总控 @总控 · 没选出合适成员",
+          "总控 @总控 额度不足，改由备用总控 @备用"
+        ]
+      }
+    }
+  ]
+}

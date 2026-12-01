@@ -1,0 +1,145 @@
+{
+  "title": "@成员直达",
+  "mode": "auto",
+  "limit": 4,
+  "prefs": {
+    "roomCoordinatorId": "bot-z"
+  },
+  "roomBots": [
+    "bot-a",
+    "bot-b"
+  ],
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-z",
+      "name": "总控",
+      "account": "fz",
+      "extra": {
+        "description": "统筹安排"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": [
+          {
+            "kind": "error",
+            "text": "网络断开"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": [
+          {
+            "text": "[FINAL]\n文案：在。"
+          }
+        ]
+      },
+      {
+        "id": "fz",
+        "displayName": "总控",
+        "steps": [
+          {
+            "text": "[FINAL]\n总控：已安排。"
+          },
+          {
+            "text": "[FINAL]\n总控：@码农 没答上，我先答：bug 在表单校验。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "@文案 你在吗",
+      "expect": {
+        "order": [
+          "文案"
+        ],
+        "routedTo": "文案",
+        "routeReasons": [
+          "mention"
+        ],
+        "sentTo": {
+          "fb": 1,
+          "fz": 0,
+          "fa": 0
+        },
+        "members": [
+          "码农",
+          "文案"
+        ],
+        "routedLines": [
+          "由 @文案 回答 · 你 @ 了 TA"
+        ]
+      }
+    },
+    {
+      "say": "@总控 安排一下",
+      "expect": {
+        "order": [
+          "文案",
+          "总控"
+        ],
+        "routeReasons": [
+          "asked"
+        ],
+        "sentTo": {
+          "fb": 1,
+          "fz": 1,
+          "fa": 0
+        },
+        "routedLines": [
+          "由 @文案 回答 · 你 @ 了 TA",
+          "交给总控 @总控 · 你 @ 了总控"
+        ]
+      }
+    },
+    {
+      "say": "这个 React 页面有个 bug，帮我改代码",
+      "expect": {
+        "order": [
+          "文案",
+          "总控",
+          "总控"
+        ],
+        "routeReasons": [
+          "score",
+          "member-failed"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fz": 2
+        },
+        "routedLines": [
+          "由 @文案 回答 · 你 @ 了 TA",
+          "交给总控 @总控 · 你 @ 了总控",
+          "由 @码农 回答 · 匹配：代码、react、bug",
+          "交给总控 @总控 · @码农 没有答上"
+        ]
+      }
+    }
+  ]
+}

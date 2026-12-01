@@ -70,19 +70,33 @@ export function lastAnswerer(messages: RoomMessage[], before: number): string | 
   return undefined
 }
 
-/** The clear winner for this message, or undefined to keep the old first-online pick. */
-export function pickResponder(text: string, candidates: RouteProfile[], lastBotId?: string): RoutePick | undefined {
-  if (candidates.length < 2) return undefined
+export interface RouteRanking {
+  /** Every candidate, best first. */
+  ranked: RoutePick[]
+  /** The clear winner, if any. */
+  pick?: RoutePick
+  /** Two or more members fit about equally well (no clear winner, but more than one match). */
+  contested: boolean
+}
+
+/** Scores every candidate on its name and description against the message. */
+export function rankResponders(text: string, candidates: RouteProfile[], lastBotId?: string): RouteRanking {
   const words = routeWords(text)
   const lower = text.toLowerCase()
-  const scored = candidates.map(({ member, text: profile }) => {
+  const ranked = candidates.map(({ member, text: profile }) => {
     const hay = profile.toLowerCase()
     const hits = words.filter((w) => hay.includes(w))
     const named = member.name.trim() && lower.includes(member.name.trim().toLowerCase())
     const score = hits.length + (named ? NAME_SCORE : 0) + (member.botId === lastBotId ? LAST_SPEAKER_SCORE : 0)
-    return { member, score, words: named ? [member.name.trim(), ...joinHits(text, hits)] : joinHits(text, hits) }
+    return { member, score, words: (named ? [member.name.trim(), ...joinHits(text, hits)] : joinHits(text, hits)).slice(0, 4) }
   }).sort((a, b) => b.score - a.score)
-  const [best, next] = scored
-  if (!best || best.score < MIN_SCORE || best.score - (next?.score ?? 0) < MIN_LEAD || !best.words.length) return undefined
-  return { member: best.member, score: best.score, words: best.words.slice(0, 4) }
+  const [best, next] = ranked
+  const clear = candidates.length >= 2 && best && best.score >= MIN_SCORE && best.score - (next?.score ?? 0) >= MIN_LEAD && best.words.length > 0
+  const contested = !clear && ranked.filter((r) => r.score >= MIN_SCORE && r.words.length > 0).length >= 2
+  return { ranked, ...(clear ? { pick: best } : {}), contested }
+}
+
+/** The clear winner for this message, or undefined to keep the old first-online pick. */
+export function pickResponder(text: string, candidates: RouteProfile[], lastBotId?: string): RoutePick | undefined {
+  return rankResponders(text, candidates, lastBotId).pick
 }

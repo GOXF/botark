@@ -2,6 +2,7 @@ import type { AttachmentMeta, MuseMediaPart, MuseOptionWidget, MuseRichWidget, M
 import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
+import type { RouteStep } from './roomCoordinator'
 
 export interface RoomMember {
   botId: string
@@ -24,6 +25,8 @@ export function freshRoomSession(platform: PlatformId) {
 export interface RoomReference {
   label: string
   text: string
+  /** GOXF: the member whose message was quoted (引用), so it answers. */
+  fromBotId?: string
 }
 
 export interface RoomMessage {
@@ -50,6 +53,8 @@ export interface RoomMessage {
   richWidgets?: MuseRichWidget[]
   /** GOXF: an auto room chose this member by its name/description (roomRouting.ts). */
   routedTo?: { botId: string; name: string; words: string[] }
+  /** GOXF「谁来答」: each hand-over for this message, in order (roomCoordinator.ts); one line each. */
+  routes?: RouteStep[]
   /** GOXF: members that did not answer this human message, with why. */
   failures?: Array<{
     botId: string
@@ -82,6 +87,8 @@ export interface CollabRoom {
   /** GOXF: 'room' = a group chat's own administrator (only this room's members, editable);
    *  absent = the global 管理员调度 room that mirrors every bot. */
   adminScope?: 'room'
+  /** GOXF: which bots fill this room's 总控 / 备用总控 seats; absent = the global choice (prefs). */
+  coordinatorPick?: { coordinatorId?: string; backupId?: string }
   slackParent?: string
   slackChannel?: string
   slackThread?: string
@@ -237,10 +244,11 @@ type RoomReply =
   | { kind: 'final'; text: string }
   | { kind: 'post'; text: string; botIds: string[] }
 
-export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom, hasMedia = false): RoomReply {
+export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom, hasMedia = false, asCoordinator = false): RoomReply {
   if (isToolRequest(reply)) return { kind: 'tool', text: reply }
   const isCoordinator = speakerId === room.coordinatorId
-  const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
+  // GOXF: the app-wide 总控 seat may assign members in any room mode.
+  const canDelegate = isCoordinator || asCoordinator || (!room.coordinatorId && room.mode === 'auto')
   const handoff = explicitHandoff(reply)
   let text = handoff?.text ?? reply
 
@@ -288,7 +296,17 @@ export function refusesRoomFrame(platform: PlatformId): boolean {
   return platform === 'hark'
 }
 
-export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): string {
+/** GOXF「谁来答」: the member answers as the app-wide 总控 / 备用总控 seat. */
+export interface SeatTurn {
+  seat: 'coordinator' | 'backup'
+  /** Why the message came to the seat, in words (routeLineText). */
+  why: string
+  /** Each member's description by bot id, so the seat can choose whom to assign. */
+  profiles?: Record<string, string>
+}
+
+export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
+  if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
   const plainAssistant = refusesRoomFrame(member.platform) && !isCoordinator
   const formatPost = (message: RoomMessage) => {
@@ -334,6 +352,32 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     `Human brief: ${brief}`,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
     context
+  ].filter(Boolean).join('\n\n')
+}
+
+/**
+ * The 总控 seat's frame: plain Chinese, the same on every platform (no tool protocol here; the
+ * workspace part is added by the caller per platform).
+ */
+function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
+  const start = Math.max(member.cursor, room.messages.length - 20)
+  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
+  const brief = room.messages.findLast(isHumanRoomMessage)
+  const others = room.members.filter((m) => m.botId !== member.botId)
+  const roster = others.map((m) => {
+    const about = seat.profiles?.[m.botId]?.replace(/\s+/g, ' ').trim().slice(0, 60)
+    return about ? `@${m.name}（${about}）` : `@${m.name}`
+  }).join('、')
+  const triggerLine = trigger && !recent.some((m) => m.id === trigger.id) ? `交给你的消息：[${trigger.author}] ${messageWithReferences(trigger)}` : ''
+  return [
+    `这是多人协作群「${room.title}」，你是${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}。`,
+    roster ? `群成员：${roster}。` : '群里暂时没有其他成员。',
+    `这条消息交给你：${seat.why}。你可以自己直接回答；需要成员做事时，在回复里写「@成员名 + 要他做的事」派给他，可以派给几位。`,
+    '别人做的事要点名是谁做的（例如「@成员名 已完成……」），不要说成是你自己做的。',
+    '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
+    `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
+    triggerLine,
+    recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n')
 }
 

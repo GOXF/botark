@@ -1,0 +1,102 @@
+{
+  "title": "选不出交给总控",
+  "mode": "auto",
+  "limit": 4,
+  "prefs": {
+    "roomCoordinatorId": "bot-z"
+  },
+  "roomBots": [
+    "bot-a",
+    "bot-b"
+  ],
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-z",
+      "name": "总控",
+      "account": "fz",
+      "extra": {
+        "description": "统筹安排"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": [
+          {
+            "text": "[FINAL]\n码农：登录页已修好。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": []
+      },
+      {
+        "id": "fz",
+        "displayName": "总控",
+        "steps": [
+          {
+            "text": "@码农 请你看看登录页的问题。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "你好，最近有个事想问",
+      "expect": {
+        "order": [
+          "总控",
+          "码农"
+        ],
+        "routedTo": "总控",
+        "routeReasons": [
+          "no-pick"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 0,
+          "fz": 1
+        },
+        "sentIncludes": {
+          "fz": [
+            "你是总控 @总控",
+            "别人做的事要点名是谁做的",
+            "@码农（写代码"
+          ]
+        },
+        "members": [
+          "码农",
+          "文案",
+          "总控"
+        ],
+        "final": true,
+        "routedLines": [
+          "交给总控 @总控 · 没选出合适成员"
+        ]
+      }
+    }
+  ]
+}

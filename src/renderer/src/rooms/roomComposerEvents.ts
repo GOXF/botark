@@ -50,7 +50,7 @@ export const saveRoomReferenceDraft = (roomId: string, list: RoomReference[]) =>
 export function quoteRoomMessage(roomId: string, message: RoomMessage) {
   const text = stripFinalPrefix(message.text).trim() || (message.media ?? []).map((part) => part.name ?? part.path).join('\n')
   const excerpt = text.replace(/\s+/g, ' ').slice(0, 40)
-  appendRoomReference(roomId, { label: `引用 ${message.author}：${excerpt}${text.length > 40 ? '…' : ''}`, text })
+  appendRoomReference(roomId, { label: `引用 ${message.author}：${excerpt}${text.length > 40 ? '…' : ''}`, text, ...(message.authorBotId ? { fromBotId: message.authorBotId } : {}) })
 }
 
 /** GOXF 引用图片: the picture goes into the composer as an attachment, with a line saying whose it was. */

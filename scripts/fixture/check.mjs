@@ -7,6 +7,9 @@
  *   final      the round ended on a [FINAL]
  *   sentTo     how many messages each fake account got
  *   routedTo   the auto room picked this member for the last human message (null = no pick)
+ *   routeReasons  「谁来答」 steps on the last human message, as reason codes in order (roomCoordinator.ts)
+ *   sentIncludes  per fake account, texts its first message must contain (e.g. the 总控 prompt)
+ *   members    the room's member names afterwards (e.g. the 总控 joined)
  *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
  */
 export function checkRoom(expect, room, sent) {
@@ -26,8 +29,21 @@ export function checkRoom(expect, room, sent) {
   }
   if (expect.routedTo !== undefined) {
     const human = messages.findLast((m) => !m.authorBotId && m.author === 'User')
-    const got = human?.routedTo?.name ?? null
+    const got = human?.routes?.[0]?.name ?? human?.routedTo?.name ?? null
     if (got !== expect.routedTo) problems.push(`应分给 ${expect.routedTo ?? '（不分配）'}，实际 ${got ?? '（不分配）'}`)
+  }
+  if (expect.routeReasons) {
+    const human = messages.findLast((m) => !m.authorBotId && m.author === 'User')
+    const got = (human?.routes ?? []).map((r) => r.reason)
+    if (JSON.stringify(got) !== JSON.stringify(expect.routeReasons)) problems.push(`分派原因应为 ${expect.routeReasons.join(' → ') || '（无）'}，实际 ${got.join(' → ') || '（无）'}`)
+  }
+  for (const [account, texts] of Object.entries(expect.sentIncludes ?? {})) {
+    const first = sent.find((s) => s.accountId === account)?.text ?? ''
+    for (const t of texts) if (!first.includes(t)) problems.push(`${account} 收到的第一条应含「${t}」`)
+  }
+  if (expect.members) {
+    const got = (room?.members ?? []).map((m) => m.name)
+    if (JSON.stringify(got) !== JSON.stringify(expect.members)) problems.push(`群成员应为 ${expect.members.join('、')}，实际 ${got.join('、')}`)
   }
   return problems
 }

@@ -1,0 +1,119 @@
+{
+  "title": "总控报错交给最高分成员",
+  "mode": "auto",
+  "limit": 4,
+  "prefs": {
+    "roomCoordinatorId": "bot-z",
+    "roomBackupCoordinatorId": "bot-y"
+  },
+  "roomBots": [
+    "bot-a",
+    "bot-b"
+  ],
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-z",
+      "name": "总控",
+      "account": "fz",
+      "extra": {
+        "description": "统筹安排"
+      }
+    },
+    {
+      "id": "bot-y",
+      "name": "备用",
+      "account": "fy",
+      "extra": {
+        "description": "备用统筹"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": [
+          {
+            "text": "码农：这句不该出现。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": [
+          {
+            "text": "[FINAL]\n文案：标题已看。"
+          }
+        ]
+      },
+      {
+        "id": "fz",
+        "displayName": "总控",
+        "steps": [
+          {
+            "kind": "error",
+            "text": "服务器错误 500"
+          }
+        ]
+      },
+      {
+        "id": "fy",
+        "displayName": "备用",
+        "steps": [
+          {
+            "kind": "error",
+            "text": "连接断开"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "看看标题和代码",
+      "expect": {
+        "order": [
+          "文案"
+        ],
+        "routeReasons": [
+          "no-pick",
+          "error",
+          "error"
+        ],
+        "sentTo": {
+          "fz": 1,
+          "fy": 1,
+          "fb": 1,
+          "fa": 0
+        },
+        "excludes": [
+          "这句不该出现"
+        ],
+        "routedLines": [
+          "交给总控 @总控 · 没选出合适成员",
+          "总控 @总控 报错，改由备用总控 @备用",
+          "备用总控 @备用 报错，改由打分最高的在线成员 @文案"
+        ]
+      }
+    }
+  ]
+}
