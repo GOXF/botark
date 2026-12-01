@@ -483,3 +483,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-01 11:05 北京：合并 #40（d6494b7）：消息右键菜单锚点 createPortal 到 body，修 #39 content-visibility 导致菜单跑到右下。门槛：typecheck 0、vitest renderer 605 过、design:check 0、build 0。未真机。负责：Hark/GOXF。
 
 - 2026-12-01 12:10 北京：合并 #41（1dbdcfc，squash）：代理池分三步 + 软件默认代理（默认跟随系统）+ 订阅下载超时拆分。门槛：typecheck 0；vitest 全量 1222 过 3 跳过（首跑 2 个偶发失败，重跑全过）；新测 goxfDefaultProxy.test.ts 8 过；design:check OK；build 0；CI 三项通过。未真机。负责：Hark/GOXF。
+
+- 2026-12-01 13:30 北京 · Hark/fulsome_smile.3b · 合并 #42（441b55a）upload-artifact 升 v7，CI 全绿。
