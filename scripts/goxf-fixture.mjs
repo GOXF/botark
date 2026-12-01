@@ -55,7 +55,7 @@ function seed(fixture) {
     localStorage.setItem('BOTHUB_E2E', '1')
     localStorage.setItem('bothub.onboarding.seen.v2', '1')
     localStorage.setItem('BOTARK_FAKE_SCRIPT', ${JSON.stringify(JSON.stringify(fixture.script))})
-    localStorage.setItem('bothub-prefs-v1', ${JSON.stringify(JSON.stringify({ state: { locale: 'zh', theme: 'light' }, version: 0 }))})
+    localStorage.setItem('bothub-prefs-v1', ${JSON.stringify(JSON.stringify({ state: { locale: 'zh', theme: 'light', ...(fixture.prefs ?? {}) }, version: 0 }))})
     localStorage.setItem('bothub-workspace-v1', ${JSON.stringify(JSON.stringify(workspace))})
   })()`
 }
@@ -95,7 +95,7 @@ async function runFixture(name) {
     await waitFor(() => cdp.evaluate(`Boolean(window.__bothub?.roomActions)`), 30_000, '界面加载')
     const roomId = await cdp.evaluate(`(() => {
       const b = window.__bothub
-      const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
+      const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.roomBots ?? fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
       b.panes.setState({ view: 'collab' })
       b.store.setState({ selectedBotId: room.id })
       return room.id
@@ -125,7 +125,7 @@ async function runFixture(name) {
       problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
-      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo })), error, sent }, null, 2))
+      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes })), error, sent }, null, 2))
     }
     if (cdp.exceptions.length) problems.push(`页面报错：${cdp.exceptions.slice(0, 3).join(' | ')}`)
   } catch (error) {

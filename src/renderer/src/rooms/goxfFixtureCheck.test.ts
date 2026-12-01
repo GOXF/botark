@@ -29,3 +29,17 @@ describe('fixture check: routedTo', () => {
     expect(checkRoom({ routedTo: null }, routed, [])).toHaveLength(1)
   })
 })
+
+describe('fixture check: 谁来答', () => {
+  const room = {
+    members: [{ name: '码农' }, { name: '总控' }],
+    messages: [{ id: '1', author: 'User', text: 'q', routes: [{ name: '总控', reason: 'no-pick' }, { name: '备用', reason: 'quota' }] }]
+  }
+  it('routeReasons, routedTo from routes, members, sentIncludes', () => {
+    expect(checkRoom({ routeReasons: ['no-pick', 'quota'], routedTo: '总控', members: ['码农', '总控'] }, room, [])).toEqual([])
+    expect(checkRoom({ routeReasons: ['no-pick'] }, room, [])).toHaveLength(1)
+    expect(checkRoom({ members: ['码农'] }, room, [])).toHaveLength(1)
+    expect(checkRoom({ sentIncludes: { fz: ['点名'] } }, room, [{ accountId: 'fz', text: '要点名是谁做的' }])).toEqual([])
+    expect(checkRoom({ sentIncludes: { fz: ['点名'] } }, room, [{ accountId: 'fz', text: '别的' }])).toHaveLength(1)
+  })
+})

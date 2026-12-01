@@ -1,3 +1,4 @@
+import { RoomCoordinatorPick } from './RoomCoordinatorPicker'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useEffect, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
@@ -172,6 +173,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                         <p className="text-[11px] text-ink-muted">发到本群的消息先交给管理员，由它分派给本群成员并汇总。只管本群。</p>
                       </>
                     )}
+                    {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
                   </>}
 
                   <div className="flex items-center justify-between">
