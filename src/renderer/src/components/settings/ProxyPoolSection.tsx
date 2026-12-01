@@ -1,5 +1,5 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Activity, FileUp, Loader2, Trash2 } from 'lucide-react'
 import type { MuseProxyPoolItemView, MuseProxyScheme, MuseProxyTestResult, MuseProxyView } from '@shared/ipc'
 import { Button } from '@/components/ui/Button'
@@ -26,7 +26,9 @@ import {
   useProxySubs
 } from './GoxfProxySubs'
 import { ProxyPoolSettings, useDefaultProxy } from './ProxyPoolSettings'
-import { slotDot } from './ProxyAccountAssign'
+import { poolShortLabel, slotDot } from './ProxyAccountAssign'
+import { useAutoRuleSummary } from './ProxyAutoRule'
+import { ProxyRemoveConfirm } from './ProxyRemoveConfirm'
 
 const PROXY_PLACEHOLDER = `# 支持每行一个代理（自动识别格式）：
 https://user:pass@proxy.example.com:443
@@ -158,6 +160,11 @@ export function ProxyPoolSection({
   if (!active) return null
 
   const [filterPoolId, setFilterPoolId] = useState<string | undefined>()
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | undefined>()
+  const ruleSummary = useAutoRuleSummary()
+  const defaultChosen = pool.find((p) => p.id === defaultProxy.poolId)
+  const defaultLabel =
+    defaultProxy.value.choice === 'direct' ? '直连' : defaultChosen ? poolShortLabel(defaultChosen, pool.indexOf(defaultChosen)) : '系统代理'
   const settingsRef = useRef<HTMLDivElement>(null)
   const showAccountsOf = (poolId: string) => {
     setFilterPoolId(poolId)
@@ -401,9 +408,11 @@ export function ProxyPoolSection({
           className="block w-full resize-none rounded-xl border border-line bg-canvas p-3 font-mono text-[12px] leading-5 text-ink outline-none placeholder:text-ink-muted focus:border-accent-600"
         />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-[12px] text-ink-muted">导入后按第 ③ 步的设置自动分配</span>
+          <span className="text-[12px] text-ink-muted">
+            {ruleSummary ? `导入后${ruleSummary}（第 ③ 步「自动分配规则」可改）` : '导入后不自动分配，在第 ③ 步给账号选代理'}
+          </span>
           <Button variant="primary" size="sm" disabled={busy || !rawProxyText.trim()} onClick={() => void handleImportPool()}>
-            导入并分配
+            {ruleSummary ? '导入并分配' : '导入'}
           </Button>
         </div>
         </>
@@ -466,7 +475,8 @@ export function ProxyPoolSection({
                   : probe.error || desktopCopy("代理不可用", "Proxy is not available")
                 : undefined
               return (
-                <li key={item.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
+                <Fragment key={item.id}>
+                <li className="flex items-center justify-between gap-3 px-4 py-2.5 text-[13px]">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="w-6 font-mono text-[11px] text-ink-muted">#{idx + 1}</span>
                     {item.sub ? (
@@ -535,14 +545,32 @@ export function ProxyPoolSection({
                     )}
                     <IconButton
                       size="sm"
-                      label="移除代理（用它的账号改回跟随系统）"
+                      label="移除代理"
                       className="hover:text-status-error-ink"
-                      onClick={() => void handleRemovePoolItem(item.id)}
+                      onClick={() => (n > 0 ? setConfirmRemoveId(item.id) : void handleRemovePoolItem(item.id))}
                     >
                       <Trash2 className="size-3.5" />
                     </IconButton>
                   </div>
                 </li>
+                {confirmRemoveId === item.id && (
+                  <li>
+                    <ProxyRemoveConfirm
+                      item={item}
+                      pool={pool}
+                      defaultLabel={defaultLabel}
+                      onCancel={() => setConfirmRemoveId(undefined)}
+                      onError={setError}
+                      onRemoved={(next, hint) => {
+                        setConfirmRemoveId(undefined)
+                        setPool(next)
+                        setHint(hint)
+                        void refresh()
+                      }}
+                    />
+                  </li>
+                )}
+                </Fragment>
               )
             })}
           </ul>

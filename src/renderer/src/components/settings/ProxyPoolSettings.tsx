@@ -95,7 +95,7 @@ export function ProxyPoolSettings({
   const chosen = value.choice === 'pool' ? pool.find((p) => p.id === value.poolId) : undefined
   const chosenBad = chosen?.lastTest && !chosen.lastTest.ok
   const defaultLabel =
-    value.choice === 'direct' ? '直连' : chosen ? poolShortLabel(chosen, pool.indexOf(chosen)) : '跟随系统'
+    value.choice === 'direct' ? '直连' : chosen ? poolShortLabel(chosen, pool.indexOf(chosen)) : '系统代理'
 
   return (
     <div className="flex flex-col gap-3">

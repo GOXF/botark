@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { MuseProxyPoolItemView } from '@shared/ipc'
 import { ProxyPoolSection } from '@/components/settings/ProxyPoolSection'
 import { ProxyAccountAssign, type AssignAccountRow } from '@/components/settings/ProxyAccountAssign'
+import { ProxyRemoveConfirm } from '@/components/settings/ProxyRemoveConfirm'
 import { useBotStore } from '@/store/botStore'
 import { usePrefsStore } from '@/store/prefsStore'
 
@@ -77,22 +78,33 @@ export function V29ProxyAssignOpenMock() {
     platformId: a.platformId as AssignAccountRow['platformId'],
     title: bots[i]!.name,
     detail: bots[i]!.name === 'Muse' ? a.displayName : undefined,
-    current: POOL[0]!.assignedAccountIds.includes(a.id) ? 'p1' : a.platformId === 'dot' ? 'direct' : 'default'
+    current: a.id === museIds[1] ? 'p2' : POOL[0]!.assignedAccountIds.includes(a.id) ? 'p1' : a.platformId === 'dot' ? 'direct' : 'default'
   }))
   return (
     <div className="w-[860px]">
       <ProxyAccountAssign
         pool={POOL}
         rows={rows}
-        defaultLabel="跟随系统"
+        defaultLabel="系统代理"
         busy={false}
         filterPoolId={undefined}
         onFilterPoolId={() => undefined}
-        onChange={async () => undefined}
+        onChange={async () => []}
         onAutoAssign={async () => undefined}
         initialTab="meta-muse"
         initialPicked={[museIds[3]!, museIds[4]!]}
+        initialChanged={{ [museIds[1]!]: { from: 'p1' } }}
       />
+    </div>
+  )
+}
+
+/** Removing a proxy 41 accounts use: asks where they go. */
+export function V29ProxyRemoveConfirmMock() {
+  install()
+  return (
+    <div className="w-[860px] overflow-hidden rounded-2xl border border-line bg-surface">
+      <ProxyRemoveConfirm item={POOL[0]!} pool={POOL} defaultLabel="系统代理" onCancel={() => undefined} onRemoved={() => undefined} onError={() => undefined} />
     </div>
   )
 }

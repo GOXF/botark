@@ -83,22 +83,22 @@ export function useAccountAssign(
   const change = useCallback(
     async (accountIds: string[], target: AssignTarget) => {
       const muse = getBridge()?.muse
-      if (!muse?.setProxy || accountIds.length === 0) return
+      if (!muse?.setProxy || accountIds.length === 0) return accountIds
       const item = pool.find((p) => p.id === target)
       const config = item
         ? { mode: item.mode, poolId: item.id }
         : { mode: target === 'direct' ? ('direct' as const) : ('system' as const) }
       setChanging(true)
       onError(undefined)
-      let failed = 0
+      const failedIds: string[] = []
       // One at a time: each change reconnects that account's live streams.
       for (const id of accountIds) {
         try {
           const view = await muse.setProxy(id, config)
           setRoutes((prev) => ({ ...prev, [id]: view }))
         } catch (err) {
-          failed++
-          if (failed === 1) onError(errorText(err))
+          failedIds.push(id)
+          if (failedIds.length === 1) onError(errorText(err))
         }
       }
       try {
@@ -106,8 +106,9 @@ export function useAccountAssign(
       } finally {
         setChanging(false)
       }
-      const ok = accountIds.length - failed
-      if (ok > 0) onHint(`已改 ${ok} 个账号${failed ? `，${failed} 个失败` : ''}`)
+      const ok = accountIds.length - failedIds.length
+      if (ok > 1) onHint(`已改 ${ok} 个账号${failedIds.length ? `，${failedIds.length} 个失败` : ''}`)
+      return failedIds
     },
     [pool, onPoolChanged, onError, onHint]
   )
