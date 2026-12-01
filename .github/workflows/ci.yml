@@ -35,10 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # GOXF: Windows only for now (user 2026-12-01 北京: 先打包 win 版，其他版本以后再说).
+        # macOS waited 15+ min for a runner. Add it back here when needed.
         include:
-          - os: macos-latest
-            target: --mac
-            update_file: latest-mac.yml
           - os: windows-latest
             target: --win
             update_file: latest.yml
