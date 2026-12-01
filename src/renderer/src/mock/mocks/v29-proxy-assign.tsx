@@ -90,7 +90,7 @@ export function V29ProxyAssignOpenMock() {
         onFilterPoolId={() => undefined}
         onChange={async () => undefined}
         onAutoAssign={async () => undefined}
-        initialOpen={['meta-muse']}
+        initialTab="meta-muse"
         initialPicked={[museIds[3]!, museIds[4]!]}
       />
     </div>

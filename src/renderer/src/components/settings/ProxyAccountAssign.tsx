@@ -3,8 +3,8 @@
  * its own proxy picker; tick several for a batch change. The old platform rule
  * (平台 + 每个代理最多 + 按规则分配) stays, folded under 自动分配.
  *
- * Built for real scale (50+ accounts, long names): groups collapse, a search and
- * a proxy filter narrow the list, and the pool list's 「N 个账号」 jumps here filtered.
+ * Built for real scale (50+ accounts, long names): one platform at a time, a search and
+ * a proxy filter narrow the list, platforms are tabs, and the pool list's 「N 个账号」 jumps here filtered.
  */
 import { useMemo, useState } from 'react'
 import { ChevronRight, Search, Shuffle, X } from 'lucide-react'
@@ -48,7 +48,7 @@ export function ProxyAccountAssign({
   onFilterPoolId,
   onChange,
   onAutoAssign,
-  initialOpen = [],
+  initialTab,
   initialPicked = []
 }: {
   pool: MuseProxyPoolItemView[]
@@ -60,15 +60,14 @@ export function ProxyAccountAssign({
   onFilterPoolId: (id: string | undefined) => void
   onChange: (accountIds: string[], target: AssignTarget) => Promise<void>
   onAutoAssign: () => Promise<void>
-  /** Mock screenshots only: groups open and rows ticked on first render. */
-  initialOpen?: string[]
+  /** Mock screenshots only: starting tab and rows ticked on first render. */
+  initialTab?: PlatformId | 'all'
   initialPicked?: string[]
 }) {
   const [query, setQuery] = useState('')
-  const [platform, setPlatform] = useState<PlatformId | 'all'>('all')
+  const [tab, setTab] = useState<PlatformId | 'all' | undefined>(initialTab)
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initialPicked))
   const [batchTarget, setBatchTarget] = useState<AssignTarget>('default')
-  const [open, setOpen] = useState<Set<string>>(() => new Set(initialOpen))
   const [autoOpen, setAutoOpen] = useState(false)
 
   const targetOptions = useMemo(
@@ -87,19 +86,20 @@ export function ProxyAccountAssign({
     return [...counts.entries()].sort((a, b) => b[1] - a[1])
   }, [rows])
 
+  // Default tab: the platform with the most accounts. A search or a proxy filter looks across all platforms.
   const q = query.trim().toLowerCase()
+  const acrossAll = Boolean(q || filterPoolId)
+  const current: PlatformId | 'all' = acrossAll ? 'all' : (tab ?? platforms[0]?.[0] ?? 'all')
   const visible = rows.filter(
     (r) =>
-      (platform === 'all' || r.platformId === platform) &&
+      (current === 'all' || r.platformId === current) &&
       (!filterPoolId || r.current === filterPoolId) &&
       (!q || r.title.toLowerCase().includes(q) || (r.detail ?? '').toLowerCase().includes(q))
   )
-  const groups = platforms
-    .map(([pid]) => ({ pid, rows: visible.filter((r) => r.platformId === pid) }))
-    .filter((g) => g.rows.length > 0)
-  // Narrowed views open every group; the full list starts folded so 50 accounts fit on one screen.
-  const narrowed = Boolean(q || filterPoolId || platform !== 'all')
-  const isOpen = (pid: string) => narrowed || groups.length === 1 || open.has(pid)
+  const visibleIds = visible.map((r) => r.id)
+  const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.has(id))
+  const somePicked = !allPicked && visibleIds.some((id) => picked.has(id))
+  const usingPool = visible.filter((r) => slotIndex.has(r.current)).length
 
   const onPool = rows.filter((r) => r.current !== 'default' && r.current !== 'direct' && r.current !== 'manual').length
   const filterItem = filterPoolId ? pool.find((p) => p.id === filterPoolId) : undefined
@@ -137,17 +137,32 @@ export function ProxyAccountAssign({
             className="w-full bg-transparent outline-none placeholder:text-ink-muted"
           />
         </label>
-        <Select
-          size="xs"
-          variant="pill"
-          className="w-40"
-          value={platform}
-          onValueChange={(v) => setPlatform(v as PlatformId | 'all')}
-          options={[
-            { value: 'all', label: `全部平台（${rows.length}）` },
-            ...platforms.map(([pid, n]) => ({ value: pid, label: `${getPlatform(pid).name}（${n}）` }))
-          ]}
-        />
+      </div>
+
+      <div role="tablist" aria-label="按平台看账号" className="mt-3 flex flex-wrap gap-1.5">
+        {[['all', rows.length] as const, ...platforms].map(([pid, n]) => {
+          const on = current === pid
+          return (
+            <button
+              key={pid}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => {
+                setTab(pid)
+                setQuery('')
+                onFilterPoolId(undefined)
+              }}
+              className={cn(
+                'press h-8 rounded-full border px-3.5 text-[13px] transition-colors',
+                on ? 'border-accent-500 bg-accent-500 text-white' : 'border-line text-ink-secondary hover:bg-hover hover:text-ink'
+              )}
+            >
+              {pid === 'all' ? '全部' : getPlatform(pid).name}
+              <span className={cn('ml-1.5 tabular-nums', on ? 'text-white/80' : 'text-ink-muted')}>{n}</span>
+            </button>
+          )
+        })}
       </div>
 
       {filterItem && (
@@ -160,81 +175,60 @@ export function ProxyAccountAssign({
         </div>
       )}
 
-      <div className="mt-3 flex flex-col">
-        {groups.length === 0 && <p className="py-6 text-center text-[13px] text-ink-muted">没有符合条件的账号</p>}
-        {groups.map(({ pid, rows: list }) => {
-          const ids = list.map((r) => r.id)
-          const all = ids.every((id) => picked.has(id))
-          const some = !all && ids.some((id) => picked.has(id))
-          const usingPool = list.filter((r) => slotIndex.has(r.current)).length
-          const expanded = isOpen(pid)
+      <div className="mt-3 flex items-center gap-2 border-b border-line pb-2 pl-1 text-[12px] text-ink-muted">
+        <input
+          type="checkbox"
+          aria-label="全选当前列表"
+          checked={allPicked}
+          ref={(el) => {
+            if (el) el.indeterminate = somePicked
+          }}
+          onChange={(e) => toggle(visibleIds, e.target.checked)}
+          disabled={visibleIds.length === 0}
+          className="size-3.5 accent-accent-500"
+        />
+        <span>
+          {acrossAll ? '找到' : current === 'all' ? '全部' : getPlatform(current).name} {visible.length} 个
+          {usingPool ? `，${usingPool} 个用池中代理` : ''}
+        </span>
+      </div>
+      <ul className="flex max-h-[440px] flex-col overflow-y-auto">
+        {visible.length === 0 && <li className="py-6 text-center text-[13px] text-ink-muted">没有符合条件的账号</li>}
+        {visible.map((r) => {
+          const slot = slotIndex.get(r.current)
           return (
-            <section key={pid} className="border-t border-line first:border-t-0">
-              <div className="flex items-center gap-2 py-2">
-                <input
-                  type="checkbox"
-                  aria-label={`选中 ${getPlatform(pid).name} 全部账号`}
-                  checked={all}
-                  ref={(el) => {
-                    if (el) el.indeterminate = some
-                  }}
-                  onChange={(e) => toggle(ids, e.target.checked)}
-                  className="size-3.5 accent-accent-500"
-                />
-                <button
-                  type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setOpen((prev) => (prev.has(pid) ? new Set([...prev].filter((x) => x !== pid)) : new Set([...prev, pid])))}
-                  className="press flex grow items-center gap-1.5 text-left text-[13px] text-ink"
-                >
-                  <ChevronRight className={cn('size-3.5 text-ink-muted transition-transform', expanded && 'rotate-90')} />
-                  <span className="font-medium">{getPlatform(pid).name}</span>
-                  <span className="text-[12px] text-ink-muted">
-                    {list.length} 个{usingPool ? `，${usingPool} 个用池中代理` : ''}
-                  </span>
-                </button>
-              </div>
-              {expanded && (
-                <ul className="mb-2 flex flex-col">
-                  {list.map((r) => {
-                    const slot = slotIndex.get(r.current)
-                    return (
-                      <li key={r.id} className="flex min-h-10 items-center gap-2 rounded-lg pl-5 pr-1 hover:bg-hover">
-                        <input
-                          type="checkbox"
-                          aria-label={`选中 ${r.title}`}
-                          checked={picked.has(r.id)}
-                          onChange={(e) => toggle([r.id], e.target.checked)}
-                          className="size-3.5 accent-accent-500"
-                        />
-                        <span className="min-w-0 grow truncate text-[13px] text-ink" title={r.detail ? `${r.title}（${r.detail}）` : r.title}>
-                          {r.title}
-                          {r.detail && <span className="ml-1.5 text-[12px] text-ink-muted">{r.detail}</span>}
-                        </span>
-                        <span className={cn('size-2 shrink-0 rounded-full', slot === undefined ? 'bg-line' : slotDot(slot))} aria-hidden />
-                        <Select
-                          size="xs"
-                          variant="pill"
-                          className="w-56 shrink-0"
-                          disabled={busy}
-                          aria-label={`${r.title} 的代理`}
-                          value={r.current === 'manual' ? '' : r.current}
-                          placeholder={currentLabel(r)}
-                          onValueChange={(v) => void apply([r.id], v)}
-                          options={targetOptions}
-                        />
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </section>
+            <li key={r.id} className="flex min-h-10 items-center gap-2 rounded-lg pl-1 pr-1 hover:bg-hover">
+              <input
+                type="checkbox"
+                aria-label={`选中 ${r.title}`}
+                checked={picked.has(r.id)}
+                onChange={(e) => toggle([r.id], e.target.checked)}
+                className="size-3.5 accent-accent-500"
+              />
+              <span className="min-w-0 grow truncate text-[13px] text-ink" title={r.detail ? `${r.title}（${r.detail}）` : r.title}>
+                {r.title}
+                {r.detail && <span className="ml-1.5 text-[12px] text-ink-muted">{r.detail}</span>}
+                {current === 'all' && <span className="ml-1.5 text-[12px] text-ink-muted">{getPlatform(r.platformId).name}</span>}
+              </span>
+              <span className={cn('size-2 shrink-0 rounded-full', slot === undefined ? 'bg-line' : slotDot(slot))} aria-hidden />
+              <Select
+                size="xs"
+                variant="pill"
+                className="w-56 shrink-0"
+                disabled={busy}
+                aria-label={`${r.title} 的代理`}
+                value={r.current === 'manual' ? '' : r.current}
+                placeholder={currentLabel(r)}
+                onValueChange={(v) => void apply([r.id], v)}
+                options={targetOptions}
+              />
+            </li>
           )
         })}
-      </div>
+      </ul>
 
       {picked.size > 0 && (
-        <div className="sticky bottom-2 mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-accent-300 bg-accent-50 px-3 py-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-accent-300 bg-accent-50 px-3 py-2">
           <span className="text-[13px] font-medium text-ink">已选 {picked.size} 个</span>
           <button type="button" className="press text-[12px] text-ink-muted" onClick={() => setPicked(new Set())}>
             取消
