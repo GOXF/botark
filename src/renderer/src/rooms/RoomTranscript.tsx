@@ -32,7 +32,7 @@ import {
 import { submitBrief, useRooms } from './roomStore'
 import { HandoffMessage, HandoffPicker } from './HandoffViews'
 import { RoomMessageWidgets } from './RoomMessageWidgets'
-import { RoomDeliveryState, RoomNoticeRow } from './RoomMessageStatus'
+import { RoomDeliveryState, RoomNoticeRow, RoomRoutedLine } from './RoomMessageStatus'
 import { RoomAttachments, RoomReactButtons } from './RoomMessageExtras'
 import { RoomMessageShell } from './RoomMessageMenu'
 import { isShareable } from './roomShare'
@@ -126,6 +126,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
         <div className="max-w-[76%] rounded-[20px] bg-bubble-user px-4 py-2.5 text-[14px] leading-[22px] whitespace-pre-wrap break-words text-main">
           <HighlightMentions text={message.text} members={members} invert />
         </div>
+        <RoomRoutedLine message={message} />
         {message.attachments && message.attachments.length > 0 && (
           <RoomAttachments files={message.attachments} />
         )}

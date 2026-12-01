@@ -6,6 +6,8 @@
  *   excludes   no message contains it
  *   final      the round ended on a [FINAL]
  *   sentTo     how many messages each fake account got
+ *   routedTo   the auto room picked this member for the last human message (null = no pick)
+ *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
  */
 export function checkRoom(expect, room, sent) {
   const problems = []
@@ -21,6 +23,11 @@ export function checkRoom(expect, room, sent) {
   for (const [account, count] of Object.entries(expect.sentTo ?? {})) {
     const got = sent.filter((s) => s.accountId === account).length
     if (got !== count) problems.push(`${account} 应收到 ${count} 条，实际 ${got} 条`)
+  }
+  if (expect.routedTo !== undefined) {
+    const human = messages.findLast((m) => !m.authorBotId && m.author === 'User')
+    const got = human?.routedTo?.name ?? null
+    if (got !== expect.routedTo) problems.push(`应分给 ${expect.routedTo ?? '（不分配）'}，实际 ${got ?? '（不分配）'}`)
   }
   return problems
 }

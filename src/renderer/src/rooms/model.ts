@@ -48,6 +48,8 @@ export interface RoomMessage {
   /** GOXF: option chips (with 自定义…) and rich cards the member's reply carried; see replyWidgets.ts. */
   widgets?: MuseOptionWidget[]
   richWidgets?: MuseRichWidget[]
+  /** GOXF: an auto room chose this member by its name/description (roomRouting.ts). */
+  routedTo?: { botId: string; name: string; words: string[] }
   /** GOXF: members that did not answer this human message, with why. */
   failures?: Array<{
     botId: string

@@ -118,10 +118,14 @@ async function runFixture(name) {
       const { room, error, sent } = await cdp.evaluate(snapshot(roomId))
       const found = checkRoom(round.expect ?? {}, room, sent)
       if (round.expect?.errorIncludes && !(error ?? '').includes(round.expect.errorIncludes)) found.push(`错误条应含「${round.expect.errorIncludes}」，实际「${error ?? ''}」`)
+      if (round.expect?.routedLines !== undefined) {
+        const lines = await cdp.evaluate(`[...document.querySelectorAll('[data-testid=room-routed]')].map((e) => e.textContent.trim())`)
+        if (JSON.stringify(lines) !== JSON.stringify(round.expect.routedLines)) found.push(`「由谁回答」行应为 ${JSON.stringify(round.expect.routedLines)}，实际 ${JSON.stringify(lines)}`)
+      }
       problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
-      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures })), error, sent }, null, 2))
+      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo })), error, sent }, null, 2))
     }
     if (cdp.exceptions.length) problems.push(`页面报错：${cdp.exceptions.slice(0, 3).join(' | ')}`)
   } catch (error) {

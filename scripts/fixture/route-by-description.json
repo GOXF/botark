@@ -1,0 +1,124 @@
+{
+  "title": "谁来答",
+  "mode": "auto",
+  "limit": 3,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "码农",
+      "account": "fa",
+      "extra": {
+        "description": "写代码、改 bug、TypeScript 和 React 前端"
+      }
+    },
+    {
+      "id": "bot-b",
+      "name": "文案",
+      "account": "fb",
+      "extra": {
+        "description": "写公众号文章、润色标题和营销文案"
+      }
+    },
+    {
+      "id": "bot-c",
+      "name": "研究员",
+      "account": "fc",
+      "extra": {
+        "description": "查资料、做调研、整理论文和数据"
+      }
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "码农",
+        "steps": [
+          {
+            "text": "码农：bug 在表单校验，已改。"
+          },
+          {
+            "text": "码农：第二次也是我。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "文案",
+        "steps": [
+          {
+            "text": "文案：标题改成《三分钟上手》。"
+          }
+        ]
+      },
+      {
+        "id": "fc",
+        "displayName": "研究员",
+        "steps": [
+          {
+            "text": "研究员：这句不该出现。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "这个 React 页面有个 bug，帮我改代码",
+      "expect": {
+        "order": [
+          "码农"
+        ],
+        "routedTo": "码农",
+        "sentTo": {
+          "fa": 1,
+          "fb": 0,
+          "fc": 0
+        },
+        "routedLines": [
+          "由@码农回答 · 匹配：代码、react、bug"
+        ]
+      }
+    },
+    {
+      "say": "给新品写一篇公众号文章，标题要吸引人",
+      "expect": {
+        "order": [
+          "码农",
+          "文案"
+        ],
+        "routedTo": "文案",
+        "sentTo": {
+          "fa": 1,
+          "fb": 1,
+          "fc": 0
+        },
+        "routedLines": [
+          "由@码农回答 · 匹配：代码、react、bug",
+          "由@文案回答 · 匹配：公众号文章、标题"
+        ]
+      }
+    },
+    {
+      "say": "你好",
+      "expect": {
+        "order": [
+          "码农",
+          "文案",
+          "码农"
+        ],
+        "routedTo": null,
+        "sentTo": {
+          "fa": 2,
+          "fb": 1,
+          "fc": 0
+        },
+        "routedLines": [
+          "由@码农回答 · 匹配：代码、react、bug",
+          "由@文案回答 · 匹配：公众号文章、标题"
+        ]
+      }
+    }
+  ]
+}
