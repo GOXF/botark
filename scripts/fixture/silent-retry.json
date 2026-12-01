@@ -1,0 +1,71 @@
+{
+  "title": "超时后再发一次",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "kind": "silent",
+            "delayMs": 1500
+          },
+          {
+            "text": "甲：抱歉刚才没回，现在补上。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": []
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "甲在吗",
+      "expect": {
+        "order": [],
+        "includes": [
+          "甲 已收到消息，本轮还没有回复。"
+        ],
+        "sentTo": {
+          "fa": 1
+        }
+      }
+    },
+    {
+      "retry": "bot-a",
+      "expect": {
+        "order": [
+          "甲"
+        ],
+        "includes": [
+          "甲：抱歉刚才没回"
+        ],
+        "excludes": [
+          "甲 已收到消息，本轮还没有回复。"
+        ],
+        "sentTo": {
+          "fa": 2
+        }
+      }
+    }
+  ]
+}

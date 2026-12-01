@@ -1,0 +1,60 @@
+{
+  "title": "轮转",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "甲：先列需求。@乙 你补充一下。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "[FINAL]\n乙：补充两点，结论如上。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "请两位讨论一下登录页怎么改",
+      "expect": {
+        "order": [
+          "甲",
+          "乙"
+        ],
+        "includes": [
+          "甲：先列需求",
+          "乙：补充两点"
+        ],
+        "final": true,
+        "sentTo": {
+          "fa": 1,
+          "fb": 1
+        }
+      }
+    }
+  ]
+}

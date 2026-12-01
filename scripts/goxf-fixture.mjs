@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+/**
+ * GOXF acceptance runs on a scripted fake platform (idea from OpenMausBot's fake engine;
+ * our own code). Starts the built app in Electron with a throwaway profile, seeds bots on the
+ * fake platform, plays a group chat from scripts/fixture/<name>.json, checks the transcript
+ * and saves screenshots. Never touches a real BotArk or its data folder.
+ *
+ *   node scripts/goxf-fixture.mjs <name…|all> [--no-build] [--out <dir>]
+ *
+ * Linux without a display: run it under `xvfb-run -a`. Exit 0 = every fixture passed.
+ */
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { connect, sleep, waitFor } from './fixture/cdp.mjs'
+import { checkRoom } from './fixture/check.mjs'
+
+const root = resolve(import.meta.dirname, '..')
+const fixtureDir = join(root, 'scripts/fixture')
+const args = process.argv.slice(2)
+let out = resolve(root, 'work/fixture')
+let build = true
+const names = []
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === '--out') out = resolve(args[++i])
+  else if (args[i] === '--no-build') build = false
+  else names.push(args[i])
+}
+const all = readdirSync(fixtureDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort()
+const picked = !names.length || names.includes('all') ? all : names
+for (const n of picked) if (!all.includes(n)) { console.error(`没有这个剧本：${n}（有：${all.join('、')}）`); process.exit(2) }
+mkdirSync(out, { recursive: true })
+
+if (build) {
+  const res = spawnSync('npx', ['electron-vite', 'build'], { cwd: root, stdio: 'inherit' })
+  if (res.status !== 0) process.exit(res.status ?? 1)
+}
+
+function seed(fixture) {
+  const accounts = Object.fromEntries(fixture.bots.map((b) => [b.account, {
+    id: b.account, platformId: fixture.script.platform ?? 'meta-muse', displayName: b.name, handle: b.account, status: 'online'
+  }]))
+  const bots = fixture.bots.map((b, i) => ({
+    id: b.id, name: b.name, platformId: fixture.script.platform ?? 'meta-muse', emoji: '🤖', accountIds: [b.account],
+    activeAccountId: b.account, groupId: null, pinned: false, unread: 0, createdAt: i + 1, ...(b.extra ?? {})
+  }))
+  const workspace = { state: { groups: [], accounts, bots, messages: {}, selectedBotId: null, infoPanelOpen: false, collapsedGroups: {} }, version: 0 }
+  return `(() => {
+    if (sessionStorage.getItem('fixture-seeded')) return
+    sessionStorage.setItem('fixture-seeded', '1')
+    localStorage.clear()
+    localStorage.setItem('BOTHUB_E2E', '1')
+    localStorage.setItem('bothub.onboarding.seen.v2', '1')
+    localStorage.setItem('BOTARK_FAKE_SCRIPT', ${JSON.stringify(JSON.stringify(fixture.script))})
+    localStorage.setItem('bothub-prefs-v1', ${JSON.stringify(JSON.stringify({ state: { locale: 'zh', theme: 'light' }, version: 0 }))})
+    localStorage.setItem('bothub-workspace-v1', ${JSON.stringify(JSON.stringify(workspace))})
+  })()`
+}
+
+const idle = (roomId) => `(() => { const s = window.__bothub.rooms.getState(); return !s.speakers[${JSON.stringify(roomId)}] && !s.turnProgress[${JSON.stringify(roomId)}] })()`
+const snapshot = (roomId) => `(() => {
+  const room = window.__bothub.rooms.getState().rooms.find((r) => r.id === ${JSON.stringify(roomId)})
+  const fake = window.__bothub.adapterRegistry.get(${JSON.stringify('meta-muse')})
+  return { room, error: window.__bothub.rooms.getState().errors[${JSON.stringify(roomId)}], sent: fake.sent ?? [] }
+})()`
+
+async function runFixture(name) {
+  const fixture = JSON.parse(readFileSync(join(fixtureDir, `${name}.json`), 'utf8'))
+  const profile = mkdtempSync(join(tmpdir(), 'botark-fixture-'))
+  const require = createRequire(import.meta.url)
+  const { ELECTRON_RUN_AS_NODE: _drop, ...env } = process.env
+  const child = spawn(require('electron'), ['.', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-sandbox'], {
+    cwd: root, env: { ...env, TZ: env.TZ ?? 'Asia/Shanghai', BOTARK_FIXTURE: '1' }, stdio: ['ignore', 'ignore', 'pipe']
+  })
+  let stderr = ''
+  child.stderr.on('data', (b) => { stderr = (stderr + String(b)).slice(-3000) })
+  let cdp
+  const problems = []
+  try {
+    const portFile = join(profile, 'DevToolsActivePort')
+    const port = await waitFor(async () => existsSync(portFile) && readFileSync(portFile, 'utf8').split('\n')[0], 30_000, 'Electron 启动')
+    const target = await waitFor(async () => {
+      const list = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
+      return list.find((t) => t.type === 'page' && t.url.startsWith('file://'))
+    }, 30_000, '主窗口')
+    cdp = await connect(target.webSocketDebuggerUrl)
+    await cdp.send('Runtime.enable')
+    await cdp.send('Page.enable')
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: seed(fixture) })
+    await cdp.send('Page.navigate', { url: pathToFileURL(join(root, 'out/renderer/index.html')).href + '?e2e=1' })
+    await waitFor(() => cdp.evaluate(`Boolean(window.__bothub?.roomActions)`), 30_000, '界面加载')
+    const roomId = await cdp.evaluate(`(() => {
+      const b = window.__bothub
+      const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
+      b.panes.setState({ view: 'collab' })
+      b.store.setState({ selectedBotId: room.id })
+      return room.id
+    })()`)
+    let lastHuman
+    for (const [i, round] of fixture.rounds.entries()) {
+      if (round.say) {
+        lastHuman = await cdp.evaluate(`(async () => {
+          const id = 'post-fixture-${i}'
+          await window.__bothub.roomActions.submitBrief(${JSON.stringify(roomId)}, ${JSON.stringify(round.say)}, { messageId: id })
+          return id
+        })()`)
+      } else if (round.retry) {
+        const ok = await cdp.evaluate(`window.__bothub.roomActions.retryRoomMember(${JSON.stringify(roomId)}, { messageId: ${JSON.stringify(lastHuman)}, botId: ${JSON.stringify(round.retry)} })`)
+        if (!ok) problems.push(`第 ${i + 1} 步：再发一次没有找到要重试的成员`)
+        await sleep(200)
+      }
+      await waitFor(() => cdp.evaluate(idle(roomId)), round.timeoutMs ?? 30_000, `第 ${i + 1} 步结束`)
+      await sleep(400)
+      const { room, error, sent } = await cdp.evaluate(snapshot(roomId))
+      const found = checkRoom(round.expect ?? {}, room, sent)
+      if (round.expect?.errorIncludes && !(error ?? '').includes(round.expect.errorIncludes)) found.push(`错误条应含「${round.expect.errorIncludes}」，实际「${error ?? ''}」`)
+      problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
+      const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
+      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures })), error, sent }, null, 2))
+    }
+    if (cdp.exceptions.length) problems.push(`页面报错：${cdp.exceptions.slice(0, 3).join(' | ')}`)
+  } catch (error) {
+    problems.push(error.message)
+    if (stderr) problems.push(`Electron stderr 末尾：${stderr.slice(-800)}`)
+  } finally {
+    try { cdp?.close() } catch {}
+    child.kill('SIGTERM')
+    await Promise.race([new Promise((r) => child.once('exit', r)), sleep(3000)])
+    if (child.exitCode === null) child.kill('SIGKILL')
+    rmSync(profile, { recursive: true, force: true })
+  }
+  return problems
+}
+
+let failed = 0
+for (const name of picked) {
+  const problems = await runFixture(name)
+  if (problems.length) { failed++; console.log(`✗ ${name}\n  ${problems.join('\n  ')}`) }
+  else console.log(`✓ ${name}`)
+}
+console.log(`${picked.length - failed}/${picked.length} 通过，截图与记录在 ${out}`)
+process.exit(failed ? 1 : 0)

@@ -1,0 +1,58 @@
+{
+  "title": "FINAL 收尾",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "[FINAL]\n甲：已经完成。@乙 不用再看了。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "乙：这句不该出现。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "一句话说完就行",
+      "expect": {
+        "order": [
+          "甲"
+        ],
+        "final": true,
+        "excludes": [
+          "这句不该出现"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 0
+        }
+      }
+    }
+  ]
+}
