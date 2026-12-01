@@ -3,6 +3,10 @@ import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
+import {
+  CREDIT_RULE, HEAD_CHARS, HISTORY_COUNT, SHORT_REPLY_RULE, clipLong, closingLine, headerLines, historyBlock, historyLines,
+  promptMessageText, roomAnnouncement
+} from './roomPrompt'
 
 export interface RoomMember {
   botId: string
@@ -82,6 +86,8 @@ export interface CollabRoom {
   mode: 'manual' | 'auto'
   limit: number
   brief: string
+  /** GOXF: 群公告, shared in every member's prompt (after the member list). */
+  announcement?: string
   /** Present on a native coordination room owned by this administrator. */
   coordinatorId?: string
   /** GOXF: 'room' = a group chat's own administrator (only this room's members, editable);
@@ -288,9 +294,9 @@ export function roomRecipient(room: CollabRoom, externalAudience?: string): stri
 
 /**
  * Members whose platform refuses to run behind another application's tool
- * protocol. Hark's policy rejects a multi-agent room frame outright, so it
- * gets a plain assistant frame and accesses local workspaces via the hardened
- * workspace portal instead of `[TOOL]` instructions.
+ * protocol. Hark's policy rejects the [HANDOFF]/[FINAL]/[TOOL] protocol, so it gets
+ * the shared 写法 B frame without those lines and reaches local workspaces via the
+ * hardened workspace portal instead of `[TOOL]` instructions.
  */
 export function refusesRoomFrame(platform: PlatformId): boolean {
   return platform === 'hark'
@@ -308,76 +314,82 @@ export interface SeatTurn {
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
+  // GOXF: every platform gets the same 写法 B frame; only the [HANDOFF]/[FINAL] protocol lines stay
+  // off for a platform that refuses another app's protocol (refusesRoomFrame).
   const plainAssistant = refusesRoomFrame(member.platform) && !isCoordinator
-  const formatPost = (message: RoomMessage) => {
-    const text = plainAssistant && (message.authorBotId || message.final) && isFinal(message.text)
-      ? stripFinalPrefix(message.text) : message.text
-    return `[${message.author}] ${messageWithReferences(message, text)}`
-  }
-  const start = Math.max(member.cursor, room.messages.length - 20)
-  const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
-  const missedBrief = briefIndex >= member.cursor && briefIndex < start ? room.messages[briefIndex] : undefined
-  const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
-  const recent = room.messages.slice(start)
-  const context = recent
-    .filter((m) => !m.authorBotId || !isToolRequest(m.text))
-    .map(formatPost)
-    .join('\n')
-  const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
-  if (plainAssistant) {
-    return [
-      'Please help with the user’s request using the discussion and references below.',
-      `User request:\n${brief}`,
-      missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
-      context && `Recent discussion:\n${context}`
-    ].filter(Boolean).join('\n\n')
-  }
-
+  const format = (message: RoomMessage) => promptMessageText(message,
+    plainAssistant && (message.authorBotId || message.final) && isFinal(message.text) ? stripFinalPrefix(message.text) : message.text)
   const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
-  return [
-    `Collaboration room: ${room.title}. You are @${member.name}.`,
-    `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
-    room.coordinatorId
-      ? isCoordinator
-        ? 'Coordinate the human brief and assign work as needed. Teammates’ replies come back to you.'
-        : 'Answer the administrator’s request. Your reply returns to the administrator for review.'
-      : canDelegate ? 'Review, revise and choose a writer as needed.' : 'Reply to the human brief.',
+  const role = room.coordinatorId
+    ? isCoordinator
+      ? '你是本群管理员：统筹用户的需求，按需给成员派活；成员的回复会回到你这里。'
+      : '请回答管理员交给你的请求，你的回复会交回管理员审阅。'
+    : canDelegate && !plainAssistant ? '你可以审阅、修改，也可以请别的成员接着做。' : ''
+  const protocol = plainAssistant ? [] : [
     canDelegate && (
-      'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
-      'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
-      `Bot IDs: ${room.members.map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')}.`
+      '要请某位成员接着发言，在回复里写「@成员名 + 要他做的事」，或在第一行写 [HANDOFF] ["<botId>"]。' +
+      '派活时第一行不要写 [FINAL]：[FINAL] 会立刻结束本轮，@ 也送不到。' +
+      `成员 ID：${room.members.map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join('、')}。`
     ),
-    (!room.coordinatorId || isCoordinator) &&
-      'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
-    `Human brief: ${brief}`,
-    missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
-    context
+    (!room.coordinatorId || isCoordinator) && '只有不再需要任何成员发言、要给用户最终答复时，才在第一行单独写 [FINAL]。'
+  ]
+  return [
+    ...headerLines({ title: room.title, roster: room.members.map((m) => '@' + m.name), self: '@' + member.name, announcement: roomAnnouncement(room) }),
+    SHORT_REPLY_RULE + CREDIT_RULE,
+    role,
+    ...protocol,
+    turnHistory(room, member, trigger, format),
+    closingLine(trigger, member)
   ].filter(Boolean).join('\n\n')
 }
 
 /**
- * The 总控 seat's frame: plain Chinese, the same on every platform (no tool protocol here; the
+ * The「最近聊天」block: the last 20 messages since the member's cursor, plus the person's latest
+ * request and the post that assigned this turn when they fall outside it (both kept whole).
+ */
+function turnHistory(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, format?: (m: RoomMessage) => string): string {
+  const start = Math.max(member.cursor, room.messages.length - HISTORY_COUNT)
+  const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
+  const picked = new Set<string>()
+  const focus = new Set<string>()
+  room.messages.forEach((m, i) => { if (i >= start) picked.add(m.id) })
+  if (briefIndex >= member.cursor) {
+    const brief = room.messages[briefIndex]!
+    picked.add(brief.id)
+    focus.add(brief.id)
+  }
+  if (trigger && room.messages.some((m) => m.id === trigger.id)) {
+    picked.add(trigger.id)
+    focus.add(trigger.id)
+  }
+  const messages = room.messages.filter((m) => picked.has(m.id) && (!m.authorBotId || !isToolRequest(m.text)))
+  if (trigger && !room.messages.some((m) => m.id === trigger.id)) {
+    messages.push(trigger)
+    focus.add(trigger.id)
+  }
+  const block = historyBlock(historyLines({ messages, focusIds: focus, format }))
+  // The member saw the request earlier in its own session; name it once more so it stays on topic.
+  const seen = briefIndex < member.cursor && room.brief.trim() ? `用户最近的需求：${clipLong(room.brief.trim(), HEAD_CHARS)}` : ''
+  return [seen, block].filter(Boolean).join('\n\n')
+}
+
+/**
+ * The 总控 seat's frame: the same 写法 B frame, plus who to assign (no tool protocol here; the
  * workspace part is added by the caller per platform).
  */
 function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
-  const start = Math.max(member.cursor, room.messages.length - 20)
-  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
-  const brief = room.messages.findLast(isHumanRoomMessage)
   const others = room.members.filter((m) => m.botId !== member.botId)
   const roster = others.map((m) => {
     const about = seat.profiles?.[m.botId]?.replace(/\s+/g, ' ').trim().slice(0, 60)
     return about ? `@${m.name}（${about}）` : `@${m.name}`
-  }).join('、')
-  const triggerLine = trigger && !recent.some((m) => m.id === trigger.id) ? `交给你的消息：[${trigger.author}] ${messageWithReferences(trigger)}` : ''
+  })
   return [
-    `这是多人协作群「${room.title}」，你是${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}。`,
-    roster ? `群成员：${roster}。` : '群里暂时没有其他成员。',
+    ...headerLines({ title: room.title, roster, self: `${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}`, announcement: roomAnnouncement(room) }),
+    SHORT_REPLY_RULE + CREDIT_RULE,
     `这条消息交给你：${seat.why}。你可以自己直接回答；需要成员做事时，在回复里写「@成员名 + 要他做的事」派给他，可以派给几位。`,
-    '别人做的事要点名是谁做的（例如「@成员名 已完成……」），不要说成是你自己做的。',
-    '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
-    `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
-    triggerLine,
-    recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
+    '全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
+    turnHistory(room, member, trigger),
+    closingLine(trigger, member)
   ].filter(Boolean).join('\n\n')
 }
 

@@ -156,8 +156,8 @@ it.each([
   await submitBrief('room', '让 Muse · agent 1 回一声')
 
   expect(calls.map((msg) => msg.agentId)).toEqual(['admin', 'agent-1', 'admin'])
-  expect(calls[0]!.text).toContain('[FINAL] immediately ends the round and prevents @mentions from being delivered')
-  expect(calls[0]!.text).toContain('[HANDOFF] ["<botId>"] on the first line')
+  expect(calls[0]!.text).toContain('[FINAL] 会立刻结束本轮，@ 也送不到')
+  expect(calls[0]!.text).toContain('在第一行写 [HANDOFF] ["<botId>"]')
   expect(calls[0]!.text).toContain('@Muse · agent 1 = "worker"')
   expect(calls[1]!.text).toContain(`[Muse · Admin] ${callout}`)
   const updated = useRooms.getState().rooms[0]!
@@ -178,7 +178,7 @@ it('recovers issue #59 in an ordinary auto room', async () => {
 
   expect(calls.map((msg) => msg.accountId)).toEqual(['Muse', 'Dot'])
   expect(calls[1]?.text).toContain(callout)
-  expect(calls[1]?.text).not.toMatch(/Collaboration room:|Members:|\[FINAL\]|\[HANDOFF\]/)
+  expect(calls[1]?.text).not.toMatch(/Collaboration room:|\[FINAL\]|\[HANDOFF\]/)
   const room = useRooms.getState().rooms[0]!
   expect(room.messages[1]).toMatchObject({ text: callout, handoffBotIds: ['hark'] })
   expect(room.messages[1]?.final).toBeUndefined()
@@ -244,11 +244,11 @@ it('strips an explicit handoff line and routes only eligible roster IDs', async 
 it('delivers the handoff by bot ID when the target is renamed during the reply', async () => {
   const send = vi.fn(async (msg: OutgoingMessage) => {
     if (msg.accountId === 'Muse') {
-      expect(msg.text).toContain('Members: @Muse, @Dot.')
+      expect(msg.text).toContain('成员：@Muse、@Dot，还有人类用户。')
       useBotStore.setState(({ bots }) => ({ bots: bots.map((bot) => bot.id === 'Dot' ? { ...bot, name: 'New Dot' } : bot) }))
       return '[FINAL]\n__@Dot__ please review.'
     }
-    expect(msg.text).toContain('You are @New Dot.')
+    expect(msg.text).toContain('你是 @New Dot，')
     expect(msg.text).toContain('[Muse] __@Dot__ please review.')
     return '[FINAL]\nDone'
   })
@@ -295,7 +295,7 @@ it('completes a native room with an approved local tool while Slack is unavailab
     return answers.shift()!
   })
   await submitBrief('room', 'Review the notes')
-  expect(prompts[0]).toContain('use "." for the workspace root')
+  expect(prompts[0]).toContain('工作区根目录写 "."')
   const room = useRooms.getState().rooms[0]!
   expect(room.finalId).toBe(room.messages.at(-1)?.id)
   expect(roomMarkdown(room)).toContain('Accepted')
@@ -722,11 +722,11 @@ it.each([
   }
 
   const prompt = turnPrompt(room, hark!, assignment)
-  expect(prompt).toContain(`User request:\n${brief}`)
-  expect(prompt).toContain(`[Slack Taylor] ${brief}\n\n[Reference: notes.txt:3-4]\nEvent date: Sep 20\nSchedule confirmed`)
-  expect(prompt).toContain(`Recent discussion:\n[Slack Taylor]`)
+  expect(prompt).toContain(`最近聊天（较长的消息只保留开头）：\n[Slack Taylor] ${brief}\n\n（附：notes.txt:3-4）\nEvent date: Sep 20\nSchedule confirmed`)
   expect(prompt).toContain(`[${admin!.name}] The earlier draft said Sep 21.\n[${admin!.name}] ${assignment.text}`)
-  expect(prompt).not.toMatch(/Collaboration room:|Members:|\[FINAL\]|\[HANDOFF\]|Bot IDs:/)
+  expect(prompt).toContain(`你是 @${hark!.name}，大家都能看到群里的聊天记录。`)
+  expect(prompt).toContain(`请回复 @${admin!.name} 最后这条消息。`)
+  expect(prompt).not.toMatch(/\[FINAL\]|\[HANDOFF\]|成员 ID：|Collaboration room:/)
 })
 
 it('includes the exact brief, references and assigning post for Hark after a long queue', () => {
@@ -743,8 +743,7 @@ it('includes the exact brief, references and assigning post for Hark after a lon
   }
 
   const prompt = turnPrompt(room, hark!, assignment)
-  expect(prompt).toContain(`User request:\n${brief}\n\n[Reference: source]\n${excerpt}`)
-  expect(prompt).toContain(`Earlier message relevant to this request:\n[${admin!.name}] ${assignment.text}`)
+  expect(prompt).toContain(`[User] ${brief}\n\n（附：source）\n${excerpt}\n[${admin!.name}] ${assignment.text}`)
   expect(prompt).toContain(`[${worker!.name}] Update 20.`)
   expect(prompt).not.toContain('Update 0.')
   expect(turnPrompt(room, { ...hark!, cursor: room.messages.length }, assignment)).not.toContain(excerpt)
@@ -758,7 +757,7 @@ it('keeps the exact user request and reference text when they mention protocol m
     id: 'room', title: 'Review', members: issueRoster, mode: 'manual', limit: 8, brief,
     messages: [{ id: 'brief', author: 'User', text: brief, references: [{ label: 'notes', text: excerpt }] }]
   }
-  expect(turnPrompt(room, hark)).toContain(`[User] ${brief}\n\n[Reference: notes]\n${excerpt}`)
+  expect(turnPrompt(room, hark)).toContain(`[User] ${brief}\n\n（附：notes）\n${excerpt}`)
 })
 
 it.each([0, 1])('keeps coordinator dispatch and non-Hark participant prompts (coordinator index %i)', (index) => {
@@ -769,14 +768,14 @@ it.each([0, 1])('keeps coordinator dispatch and non-Hark participant prompts (co
     coordinatorId: coordinator.botId, messages: [{ id: 'draft', author: worker.name, authorBotId: worker.botId, text: '[FINAL] Dates verified.' }]
   }
   const prompt = turnPrompt(room, coordinator)
-  expect(prompt).toContain(`Collaboration room: Review. You are @${coordinator.name}.`)
-  expect(prompt).toContain(`Members: ${issueRoster.map((member) => `@${member.name}`).join(', ')}.`)
-  expect(prompt).toContain('Coordinate the human brief and assign work as needed.')
+  expect(prompt).toContain(`这是一个多人协作群「Review」。成员：${issueRoster.map((member) => `@${member.name}`).join('、')}，还有人类用户。你是 @${coordinator.name}，`)
+  expect(prompt).toContain('你是本群管理员：统筹用户的需求，按需给成员派活')
   expect(prompt).toContain('[HANDOFF] ["<botId>"]')
-  expect(prompt).toContain('Use [FINAL] on its own first line')
-  expect(prompt).toContain('Human brief: Review the schedule')
+  expect(prompt).toContain('才在第一行单独写 [FINAL]')
+  expect(prompt).toContain('用户最近的需求：Review the schedule')
   expect(prompt).toContain(`[${worker.name}] [FINAL] Dates verified.`)
-  expect(turnPrompt(room, worker)).toContain('Answer the administrator’s request.')
+  expect(turnPrompt(room, worker)).toContain('请回答管理员交给你的请求')
+  expect(turnPrompt(room, worker)).not.toContain('才在第一行单独写 [FINAL]')
 })
 
 it('delivers the exact assigning post and brief after a long queue', async () => {
@@ -798,7 +797,7 @@ it('delivers the exact assigning post and brief after a long queue', async () =>
   }, 24, roster)
   await submitBrief('room', brief, { references: [{ label: 'source', text: excerpt }] })
   expect(calls).toHaveLength(23)
-  expect(calls[22]?.text).toContain(`Human brief: ${brief}\n\n[Reference: source]\n${excerpt}`)
+  expect(calls[22]?.text).toContain(`[User] ${brief}\n\n（附：source）\n${excerpt}`)
   expect(calls[22]?.text).toContain(`[Bot0] ${assignment}`)
   expect(calls[22]?.text).not.toContain('[Bot1] Progress')
 })
@@ -874,7 +873,7 @@ it('recovers invalid tool JSON locally and continues queued peers', async () => 
   vi.stubGlobal('window', { electron: { workspace: { run, manage: async () => ({ tools: [{ name: 'list' }] }) } } })
   const send = vi.fn(async (msg: OutgoingMessage) => {
     if (msg.accountId === 'Muse') {
-      expect(msg.text).toContain('use "." for the workspace root')
+      expect(msg.text).toContain('工作区根目录写 "."')
       return '[TOOL] {"name":"list", "args": {"path":"@Dot"}'
     }
     expect(msg.text).toContain('[Tool] 工具请求失败：无效的工具请求：JSON 格式有误')
@@ -949,10 +948,10 @@ it('gives Hark a plain assistant frame plus the hardened workspace portal instea
   expect(sentPrompts).toHaveLength(1)
   const prompt = sentPrompts[0]!
   expect(prompt).not.toContain('[TOOL]')
-  expect(prompt).not.toContain('Collaboration room:')
-  expect(prompt).not.toContain('Members:')
-  expect(prompt).not.toContain('Human brief:')
-  expect(prompt).toContain('Please help with the user’s request')
+  expect(prompt).not.toContain('成员 ID：')
+  expect(prompt).not.toContain('[HANDOFF]')
+  expect(prompt).toContain('这是一个多人协作群「')
+  expect(prompt).toContain('请像在群里聊天一样简短回复')
   expect(prompt).toContain('https://portal.example.trycloudflare.com/?token=abc')
   expect(portal).toHaveBeenCalledWith({ op: 'open', scope: 'room' })
   expect(manage).not.toHaveBeenCalled()

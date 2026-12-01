@@ -30,6 +30,7 @@ import {
 } from './model'
 import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
+import { ANNOUNCEMENT_CHARS } from './roomPrompt'
 import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
@@ -149,6 +150,7 @@ export const useRooms = create<RoomState>()(
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
                 limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
                 brief: typeof r.brief === 'string' ? r.brief : '',
+                announcement: typeof r.announcement === 'string' && r.announcement.trim() ? r.announcement : undefined,
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
                 coordinatorPick: storedCoordinatorPick(r.coordinatorPick),
@@ -439,6 +441,12 @@ export function updateRoomConfig(
       ? { limit: Math.max(1, Math.min(24, Math.round(patch.limit))) }
       : {})
   }))
+}
+
+/** GOXF: the room's 群公告 (shared in every member's prompt); blank clears it. */
+export function setRoomAnnouncement(id: string, text: string) {
+  const announcement = text.trim() ? text.replace(/\s+$/u, '').slice(0, ANNOUNCEMENT_CHARS) : undefined
+  update(id, (r) => (r.announcement === announcement ? r : { ...r, announcement }))
 }
 
 /** GOXF: make one member this group chat's own administrator (only this room). */
@@ -916,8 +924,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
       const workspace = hub ? await hub.manage(room.id, { op: 'status' }) : undefined
       if (workspace?.tools.length) {
         prompt +=
-          '\n\nTo request one workspace tool, reply with [TOOL] followed by JSON {"name":"…","args":{…}}. A person approves each call. ' +
-          'Use paths relative to the workspace directory and use "." for the workspace root (never "/workspace" or "~/workspace"). Available tools: ' +
+          '\n\n需要用工作区工具时，回复 [TOOL] 加 JSON {"name":"…","args":{…}}，一次一个，每次调用都要人确认。' +
+          '路径写相对工作区目录的路径，工作区根目录写 "."（不要写 "/workspace" 或 "~/workspace"）。可用工具：' +
           JSON.stringify(workspace.tools.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema })))
       }
     }

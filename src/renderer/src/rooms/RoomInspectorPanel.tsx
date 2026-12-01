@@ -1,4 +1,5 @@
 import { RoomCoordinatorPick } from './RoomCoordinatorPicker'
+import { RoomAnnouncementField } from './RoomAnnouncementField'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useEffect, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
@@ -187,6 +188,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />
                   </div>
+                  <RoomAnnouncementField room={room} />
                 </div>
               </Section>
 

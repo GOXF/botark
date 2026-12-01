@@ -99,7 +99,7 @@ it('queues and deduplicates rapid Slack messages while pinning each run to its i
   const first = new Promise<string>((resolve) => { finishFirst = resolve })
   const send = mockReplies((msg) => {
     if (msg.accountId === 'dot-account') return '[FINAL]\nFirst thread finished'
-    return msg.text.includes('Human brief: @Grok first') ? first : '[FINAL]\nSecond thread finished'
+    return msg.text.includes('] @Grok first') && !msg.text.includes('@Grok second') ? first : '[FINAL]\nSecond thread finished'
   })
   useRooms.setState({ rooms: [{ ...parent, mode: 'auto' }] })
   connect('C1', '1.0', 1)
