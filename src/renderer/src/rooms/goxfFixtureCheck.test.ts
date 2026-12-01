@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest'
+import { checkRoom } from '../../../../scripts/fixture/check.mjs'
+
+const room = {
+  finalId: 'p3',
+  messages: [
+    { id: 'p1', author: 'User', text: '开始' },
+    { id: 'p2', author: '甲', authorBotId: 'a', text: '甲说' },
+    { id: 'n1', author: 'BotArk', notice: true, text: '乙 本轮未送达。' },
+    { id: 'p3', author: '乙', authorBotId: 'b', text: '[FINAL] 乙说' }
+  ]
+}
+
+describe('fixture check', () => {
+  it('passes a room that matches', () => {
+    expect(checkRoom({ order: ['甲', '乙'], includes: ['甲说', '本轮未送达'], excludes: ['丙'], final: true, sentTo: { fa: 1 } }, room, [{ accountId: 'fa', text: 'x' }])).toEqual([])
+  })
+  it('names each thing that differs', () => {
+    const problems = checkRoom({ order: ['乙', '甲'], includes: ['丙说'], excludes: ['甲说'], final: false, sentTo: { fb: 2 } }, room, [])
+    expect(problems).toHaveLength(5)
+    expect(problems[0]).toContain('甲 → 乙')
+  })
+})

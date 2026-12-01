@@ -9,6 +9,7 @@ import { createAntigravityAdapter } from "./antigravity/AntigravityAdapter"
 import { createCueAdapter } from "./cue/CueAdapter"
 import { createDsBotAdapter } from "./dsbot/DsBotAdapter"
 import { adapterRegistry, type AdapterRegistry } from "./registry"
+import { FakeAdapter, readFakeScript } from "./fake/FakeAdapter"
 
 export { adapterRegistry, AdapterRegistry } from "./registry"
 export { PLATFORMS, getPlatform } from "./platforms"
@@ -32,6 +33,9 @@ function useMockMuse(): boolean {
  * Grok Bot uses ConnectRPC against api2.cursor.sh once an accessToken is set.
  */
 export function registerBuiltInAdapters(registry: AdapterRegistry = adapterRegistry): void {
+  // GOXF: an acceptance run (scripts/goxf-fixture.mjs) puts a scripted platform first.
+  const fake = typeof window === "undefined" ? undefined : readFakeScript(window.localStorage, window.location.search)
+  if (fake && !registry.has(fake.platform ?? "meta-muse")) registry.register(new FakeAdapter(fake))
   if (!registry.has("meta-muse")) {
     if (useMockMuse()) registry.register(createMetaMuseMockAdapter())
     else registry.register(createMuseAdapter())

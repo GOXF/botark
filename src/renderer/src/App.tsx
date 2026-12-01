@@ -14,7 +14,8 @@ import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
-import { useRooms } from '@/rooms/roomStore'
+import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
+import { retryRoomMember } from '@/rooms/roomRetry'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
@@ -252,7 +253,10 @@ export default function App() {
         store: useBotStore,
         rooms: useRooms,
         prefs: usePrefsStore,
-        adapterRegistry
+        adapterRegistry,
+        // GOXF: room actions for scripts/goxf-fixture.mjs.
+        panes: usePanes,
+        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember }
       }
     })
   }, [])

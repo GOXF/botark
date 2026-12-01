@@ -1,0 +1,58 @@
+{
+  "title": "交接",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "[HANDOFF] [\"bot-b\"]\n甲：这部分交给乙。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "乙：收到，我来写。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "把接口文档整理一下",
+      "expect": {
+        "order": [
+          "甲",
+          "乙"
+        ],
+        "includes": [
+          "乙：收到，我来写"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 1
+        }
+      }
+    }
+  ]
+}
