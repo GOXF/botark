@@ -7,6 +7,7 @@ import { appendFileSync, statSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow, webContents } from 'electron'
 import { PORTABLE_DATA_DIR } from './goxfPortable'
+import { startStallWatch } from './goxfStalls'
 
 const MEMORY_INTERVAL_MS = 10 * 60 * 1000
 const MAX_LOG_BYTES = 512 * 1024
@@ -80,6 +81,7 @@ async function rendererSummary(win: BrowserWindow): Promise<string> {
 export function startPerfLog(win: BrowserWindow): void {
   if (!PORTABLE_DATA_DIR) return
   logLine(`start v${app.getVersion()} window-created=${process.uptime().toFixed(2)}s`)
+  startStallWatch(logLine, join(PORTABLE_DATA_DIR, 'perf.log'))
   win.once('ready-to-show', () => {
     logLine(`window-shown=${process.uptime().toFixed(2)}s ${memorySummary()}`)
   })
