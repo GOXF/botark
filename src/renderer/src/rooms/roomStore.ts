@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { turnErrorText } from './unaskedStop'
+import { lastAnswerer, pickResponder } from './roomRouting'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
@@ -1085,13 +1086,24 @@ export async function submitBrief(
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
     const initial = existing ? [...continueFrom] : coordinator ? [coordinator] : mentions(text, room.members)
     if (!initial.length && room.mode === 'auto') {
-      const { accounts } = useBotStore.getState()
-      const first = room.members.find((member) => {
+      const { accounts, bots } = useBotStore.getState()
+      const online = room.members.filter((member) => {
         const status = adapterRegistry.get(member.platform)?.getStatus(member.accountId)
         return status === 'online' || status === 'attention'
-      }) ?? room.members.find((member) => isConnectedStatus(accounts[member.accountId]?.status))
+      })
+      // GOXF: a member whose name or description clearly fits the message answers it.
+      const routed = pickResponder(text, online.map((member) => {
+        const bot = bots.find((b) => b.id === member.botId)
+        return { member, text: [member.name, bot?.name, bot?.description].filter(Boolean).join(' ') }
+      }), lastAnswerer(room.messages, room.messages.length))
+      const first = routed?.member ?? online[0]
+        ?? room.members.find((member) => isConnectedStatus(accounts[member.accountId]?.status))
         ?? room.members[0]
       if (first) initial.push(first)
+      if (routed && !existing) {
+        const routedTo = { botId: routed.member.botId, name: routed.member.name, words: routed.words }
+        update(id, (r) => ({ ...r, messages: r.messages.map((m) => m.id === message.id ? { ...m, routedTo } : m) }))
+      }
     }
     const queue: Array<{ member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage }> =
       initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}) }))

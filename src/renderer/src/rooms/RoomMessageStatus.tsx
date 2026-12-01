@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { AlertCircle, Check, CheckCheck, Loader2, RotateCw } from 'lucide-react'
+import { AlertCircle, Check, CheckCheck, Loader2, RotateCw, Route } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import type { RoomMember, RoomMessage } from './model'
 import { NO_REPLY_ERROR, resendRoomMessage, useRooms } from './roomStore'
@@ -102,5 +102,29 @@ export function RoomNoticeRow({ roomId, message }: { roomId: string; message: Ro
         </button>
       )}
     </p>
+  )
+}
+
+/** GOXF: auto mode picked who answers by name / profile (roomRouting) — say so under the message. */
+export function RoomRoutedLine({ message }: { message: RoomMessage }) {
+  useDesktopLocale()
+  const routed = message.routedTo
+  if (!routed) return null
+  const words = routed.words.filter((w) => w !== routed.name.trim()).slice(0, 4)
+  return (
+    <span
+      data-testid="room-routed"
+      title={desktopCopy("没有 @ 人，按成员的名字和简介挑了 @{0}。想换人，直接 @ 他。", "No one was @-mentioned, so @{0} was picked by name and profile. @-mention someone to choose.", [routed.name])}
+      className="inline-flex max-w-[76%] items-center gap-1 px-1 text-[11px] text-ink-muted"
+    >
+      <Route className="size-3 shrink-0" aria-hidden />
+      <span className="shrink-0">{desktopCopy("由", "Answered by")}</span>
+      <span className="min-w-0 max-w-[14em] truncate font-medium text-ink-secondary">@{routed.name}</span>
+      <span className="shrink-0">
+        {words.length > 0
+          ? desktopCopy("回答 · 匹配：{0}", "· matched: {0}", [words.join('、')])
+          : desktopCopy("回答", "")}
+      </span>
+    </span>
   )
 }

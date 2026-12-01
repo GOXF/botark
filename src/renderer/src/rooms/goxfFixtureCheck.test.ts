@@ -21,3 +21,11 @@ describe('fixture check', () => {
     expect(problems[0]).toContain('甲 → 乙')
   })
 })
+
+describe('fixture check: routedTo', () => {
+  it('compares the pick on the last human message', () => {
+    const routed = { messages: [{ id: '1', author: 'User', text: 'q', routedTo: { name: '文案' } }] }
+    expect(checkRoom({ routedTo: '文案' }, routed, [])).toEqual([])
+    expect(checkRoom({ routedTo: null }, routed, [])).toHaveLength(1)
+  })
+})
