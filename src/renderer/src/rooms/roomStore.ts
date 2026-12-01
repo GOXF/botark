@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { turnErrorText } from './unaskedStop'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
@@ -973,7 +974,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
     if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-    throw new RoomTurnError(error instanceof Error ? error.message : String(error), delivered)
+    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
   } finally {
     unsubscribe()
     clearRoomLive(room.id)
@@ -1283,7 +1284,7 @@ export async function submitBrief(
       }
     }
   } catch (e) {
-    if (!signal.aborted) setError(id, e instanceof Error ? e.message : String(e))
+    if (!signal.aborted) setError(id, turnErrorText(e, false))
   } finally {
     if (runs.get(id) === run) {
       runs.delete(id)
