@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Archive,
   ArchiveRestore,
@@ -306,7 +306,8 @@ export function HarkProjects({
               key={p.id}
               {...conversationRowProps(botId, p.id, p.title)}
               className={cn(
-                'group flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors',
+                // GOXF: actions float over the row's right side on hover, so names and status use the full width.
+                'group relative flex items-center gap-2 rounded-xl px-2 py-1.5 transition-colors',
                 isCurrent ? 'bg-active text-ink' : 'hover:bg-hover text-ink'
               )}
             >
@@ -317,7 +318,12 @@ export function HarkProjects({
                 aria-current={isCurrent}
                 onClick={() => { if (!busy) void select(p.id) }}
                 onDoubleClick={(e) => { if (p.main || renaming === p.id) return; e.preventDefault(); setRenaming(p.id) }}
-                className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+                className={cn(
+                  'flex min-w-0 flex-1 items-center gap-2 text-left outline-none',
+                  // Fade out the text under the floating actions (no background needed, works on any card colour).
+                  !p.main && renaming !== p.id && 'group-hover:[mask-image:linear-gradient(to_left,transparent_var(--row-actions),black_calc(var(--row-actions)_+_22px))] group-focus-within:[mask-image:linear-gradient(to_left,transparent_var(--row-actions),black_calc(var(--row-actions)_+_22px))]'
+                )}
+                style={{ '--row-actions': confirmDelete === p.id ? '190px' : '124px' } as CSSProperties}
               >
                 <WorkDot work={work?.[p.id]} current={isCurrent} />
                 {renaming === p.id ? (
@@ -341,7 +347,7 @@ export function HarkProjects({
               </button>
 
               {!p.main && (
-                <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <div className="pointer-events-none absolute inset-y-0 right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
                   <IconButton size="sm" label="重命名" disabled={busy} onClick={() => setRenaming(p.id)}>
                     <Pencil />
                   </IconButton>

@@ -14,9 +14,11 @@ import { V26MuseCardsMock } from './mocks/v26-muse-cards'
 import { V29ProxyAssignOpenMock, V29ProxyAssignPageMock, V29ProxyRemoveConfirmMock } from './mocks/v29-proxy-assign'
 import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-pool-steps'
 import { V30RoomRoutedMock } from './mocks/v30-room-routed'
+import { V31ProjectRowMock } from './mocks/v31-project-row'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
+  'v31-project-row': V31ProjectRowMock,
   'v17-tray': V17TrayMock,
   'v19-status-dot': V19StatusDotMock,
   'v20-proxy-sub': V20ProxySubMock,
