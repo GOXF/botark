@@ -4,6 +4,7 @@ import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinat
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
+import { isServiceDownText, serviceDownText } from '@adapters/serviceDown'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
 import { getBridge } from '@/lib/bridge'
@@ -13,6 +14,7 @@ import type { Bot } from '@/types'
 import {
   classifyRoomReply,
   freshRoomSession,
+  turnFrameKey,
   isGlobalAdmin,
   isHumanRoomMessage,
   isFinal,
@@ -30,6 +32,7 @@ import {
 } from './model'
 import { requestedTool } from './toolRequests'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
+import { ANNOUNCEMENT_CHARS } from './roomPrompt'
 import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
@@ -149,6 +152,7 @@ export const useRooms = create<RoomState>()(
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
                 limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
                 brief: typeof r.brief === 'string' ? r.brief : '',
+                announcement: typeof r.announcement === 'string' && r.announcement.trim() ? r.announcement : undefined,
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
                 coordinatorPick: storedCoordinatorPick(r.coordinatorPick),
@@ -439,6 +443,12 @@ export function updateRoomConfig(
       ? { limit: Math.max(1, Math.min(24, Math.round(patch.limit))) }
       : {})
   }))
+}
+
+/** GOXF: the room's 群公告 (shared in every member's prompt); blank clears it. */
+export function setRoomAnnouncement(id: string, text: string) {
+  const announcement = text.trim() ? text.replace(/\s+$/u, '').slice(0, ANNOUNCEMENT_CHARS) : undefined
+  update(id, (r) => (r.announcement === announcement ? r : { ...r, announcement }))
 }
 
 /** GOXF: make one member this group chat's own administrator (only this room). */
@@ -916,8 +926,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
       const workspace = hub ? await hub.manage(room.id, { op: 'status' }) : undefined
       if (workspace?.tools.length) {
         prompt +=
-          '\n\nTo request one workspace tool, reply with [TOOL] followed by JSON {"name":"…","args":{…}}. A person approves each call. ' +
-          'Use paths relative to the workspace directory and use "." for the workspace root (never "/workspace" or "~/workspace"). Available tools: ' +
+          '\n\n需要用工作区工具时，回复 [TOOL] 加 JSON {"name":"…","args":{…}}，一次一个，每次调用都要人确认。' +
+          '路径写相对工作区目录的路径，工作区根目录写 "."（不要写 "/workspace" 或 "~/workspace"）。可用工具：' +
           JSON.stringify(workspace.tools.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema })))
       }
     }
@@ -980,7 +990,9 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
     if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
+    // GOXF: the platform's server is down: say so, then what it said, as two sentences.
+    const down = error instanceof AdapterError && error.code === 'unavailable' && error.reason
+    throw new RoomTurnError(down ? serviceDownText(error.message.replace(/ 服务暂时不可用$/, ''), down) : turnErrorText(error, signal.aborted), delivered)
   } finally {
     unsubscribe()
     clearRoomLive(room.id)
@@ -1229,7 +1241,7 @@ export async function submitBrief(
         const delivered = error instanceof RoomTurnError && error.delivered
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
-          text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+          text: isServiceDownText(detail) ? `${member.name}：${detail}` : roomFailureNotice(member.name, delivered), createdAt: Date.now()
         }
         // GOXF: a human message shows who did not answer under itself, with 再发一次.
         if (isHumanRoomMessage(next.trigger)) {
@@ -1248,7 +1260,8 @@ export async function submitBrief(
         update(id, (r) => ({
           ...r,
           messages: [...r.messages, notice],
-          members: read ? r.members.map((m) => m.botId === member.botId ? { ...m, cursor: r.messages.length + 1 } : m) : r.members
+          members: read ? r.members.map((m) => m.botId === member.botId
+            ? { ...m, cursor: r.messages.length + 1, frameKey: turnFrameKey(current, member, seatTurn) } : m) : r.members
         }))
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
@@ -1292,10 +1305,12 @@ export async function submitBrief(
       const appendPost = Boolean(post.text || targets.length || reply.media.length || hasWidgets(reply.widgets))
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
+      // GOXF: the session now holds this turn's frame; the next turn skips it while the key holds.
+      const frameKey = cursor ? turnFrameKey(current, member, seatTurn) : undefined
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||
-        storedMember.hermesSessionKey !== reply.hermesSessionKey)
+        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.frameKey !== frameKey)
         ? latest.members.map((m) => m === storedMember ? {
-          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey
+          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, frameKey
         } : m)
         : latest.members
       useRooms.setState((s) => ({

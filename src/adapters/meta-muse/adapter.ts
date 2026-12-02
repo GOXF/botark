@@ -1,4 +1,5 @@
 import { statusAfterSendFailure } from '../sendFailure'
+import { ServiceDownWatch, raceServiceDown, serviceDownHeadline, serviceDownReason } from '../serviceDown'
 import { createId } from '@shared/id'
 import type { MuseMainEvent } from '@shared/ipc'
 import {
@@ -115,6 +116,8 @@ interface PendingSend {
   accepted: boolean
   delivered: boolean
   sessionId?: string
+  /** GOXF: when Muse last showed any sign of this turn (sent, stream). */
+  lastActivity: number
 }
 
 export class MuseAdapter implements PlatformAdapter {
@@ -184,6 +187,7 @@ export class MuseAdapter implements PlatformAdapter {
         break
       case 'sent': {
         const send = this.correlatedSend(event)
+        if (send) send.lastActivity = Date.now()
         if (send && !send.accepted) {
           send.accepted = true
           send.sessionId = event.sessionId ?? send.sessionId
@@ -198,6 +202,7 @@ export class MuseAdapter implements PlatformAdapter {
       case 'stream': {
         const send = this.correlatedSend(event)
         if (event.sendId && !send) break
+        if (send) send.lastActivity = Date.now()
         const widgets = event.widgets as MuseOptionWidget[] | undefined
         const tools = event.tools as import('../types').MuseToolCall[] | undefined
         const media = event.media as import('../types').MuseMediaPart[] | undefined
@@ -359,6 +364,9 @@ export class MuseAdapter implements PlatformAdapter {
     return send
   }
 
+  /** GOXF: Muse's server keeps failing and this turn heard nothing: stop early with what Muse said. */
+  private readonly serviceDown = new ServiceDownWatch()
+
   private pollApprovals(accountId: string): () => void {
     let poll = this.approvalPolling.get(accountId)
     if (!poll) {
@@ -385,7 +393,7 @@ export class MuseAdapter implements PlatformAdapter {
     this.bindBridgeEvents()
     const muse = this.bridge()
     const id = createId('mm_out')
-    const send: PendingSend = { id, message, accepted: false, delivered: false, sessionId: message.sessionId }
+    const send: PendingSend = { id, message, accepted: false, delivered: false, sessionId: message.sessionId, lastActivity: Date.now() }
     this.sends.set(id, send)
     this.activeSends.set(accountId, send)
     this.setStatus(accountId, 'busy')
@@ -412,10 +420,12 @@ export class MuseAdapter implements PlatformAdapter {
         }
       }
       dispatched = true
-      const result = await muse.rpc(request).catch((error) => {
+      const result = await raceServiceDown(this.serviceDown, accountId, () => send.lastActivity, muse.rpc(request).catch((error) => {
         if (error instanceof Error && /Muse turn timed out/.test(error.message)) throw new AdapterError('timeout', error.message)
+        const reason = serviceDownReason(error)
+        if (reason) throw new AdapterError('unavailable', serviceDownHeadline('Muse'), reason)
         throw error
-      })
+      }), requestStop)
       message.signal?.throwIfAborted()
       const resultObj = result && typeof result === 'object' ? result as Record<string, unknown> : null
       const receipt: SendReceipt = {
@@ -537,10 +547,12 @@ export class MuseAdapter implements PlatformAdapter {
     const read = (async () => {
       try {
         const raw = await this.bridge().rpc({ accountId, method: 'egress.approvals', params: {} })
+        this.serviceDown.clear(accountId)
         const metadata = raw && typeof raw === 'object' ? raw as MuseApprovalStreamMetadata : {}
         if (metadata.approvalVersion === undefined && state.version !== versionAtStart) return this.pendingApprovals.get(accountId) ?? []
         return this.applyApprovals(accountId, state, raw, metadata)
-      } catch {
+      } catch (error) {
+        this.serviceDown.record(accountId, error)
         return this.pendingApprovals.get(accountId) ?? []
       }
     })().finally(() => {

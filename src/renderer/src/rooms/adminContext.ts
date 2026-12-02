@@ -28,15 +28,15 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…'
 export function teamStatusBlock(members: MemberSnapshot[], now = Date.now()): string {
   if (!members.length) return ''
   const lines = members.map((m) => {
-    const parts = [`@${m.name}: ${label(m.column)}`]
-    if (m.working?.length) parts.push(`working on ${m.working.map((t) => `「${clip(t, 40)}」`).join(', ')}`)
+    const parts = [`@${m.name}：${label(m.column)}`]
+    if (m.working?.length) parts.push(`正在做${m.working.map((t) => `「${clip(t, 40)}」`).join('、')}`)
     if (m.last) {
-      const ago = m.lastAt ? ` (${Math.max(0, Math.round((now - m.lastAt) / 60_000))} min ago)` : ''
-      parts.push(`latest: ${clip(m.last, 120)}${ago}`)
+      const ago = m.lastAt ? `（${Math.max(0, Math.round((now - m.lastAt) / 60_000))} 分钟前）` : ''
+      parts.push(`最近：${clip(m.last, 120)}${ago}`)
     }
     return '- ' + parts.join(' · ')
   })
-  return 'Teammates’ current work (from their own conversations, refreshed each turn):\n' + lines.join('\n')
+  return '成员现在在做什么（取自各自的对话，每轮刷新）：\n' + lines.join('\n')
 }
 
 /** Reads the live stores; one entry per member other than the administrator. */
@@ -64,7 +64,7 @@ export function snapshotMembers(members: RoomMember[], exceptBotId?: string): Me
     const text = last?.text.replace(/\s+/g, ' ').trim()
     return {
       name: m.name, column: classifyBot(signals), working, workingTitles,
-      ...(text ? { last: (last!.role === 'user' ? 'user: ' : '') + text, lastAt: last!.createdAt } : {})
+      ...(text ? { last: (last!.role === 'user' ? '用户：' : '') + text, lastAt: last!.createdAt } : {})
     }
   })
 }

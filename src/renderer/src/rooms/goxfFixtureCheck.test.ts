@@ -43,3 +43,22 @@ describe('fixture check: 谁来答', () => {
     expect(checkRoom({ sentIncludes: { fz: ['点名'] } }, room, [{ accountId: 'fz', text: '别的' }])).toHaveLength(1)
   })
 })
+
+describe('fixture check: 简短回复', () => {
+  const room = { messages: [{ id: '1', author: 'User', text: 'q' }] }
+  const sent = [
+    { accountId: 'fa', text: '群公告：甲 · 旧' },
+    { accountId: 'fb', text: '群公告：甲' },
+    { accountId: 'fa', text: '群公告：甲 ……（全文 900 字，已省略）' }
+  ]
+  it('sentLastIncludes / sentLastExcludes look at the latest message only', () => {
+    expect(checkRoom({ sentLastIncludes: { fa: ['全文 900 字'] }, sentLastExcludes: { fa: ['旧'] } }, room, sent)).toEqual([])
+    expect(checkRoom({ sentLastIncludes: { fa: ['旧'] } }, room, sent)).toHaveLength(1)
+    expect(checkRoom({ sentLastExcludes: { fa: ['全文'] } }, room, sent)).toHaveLength(1)
+  })
+  it('sentAllInclude needs every message, and at least one', () => {
+    expect(checkRoom({ sentAllInclude: ['群公告：甲'] }, room, sent)).toEqual([])
+    expect(checkRoom({ sentAllInclude: ['全文'] }, room, sent)).toEqual(['fa、fb 收到的消息缺「全文」'])
+    expect(checkRoom({ sentAllInclude: ['x'] }, room, [])).toHaveLength(1)
+  })
+})

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // GOXF fork: fast dev build (no electron-builder) for .github/workflows/goxf-portable.yml. Run with node ≥22.18 (type stripping).
-//   plan <releases.json>                           → "mode=fast\nbase=<tag>" or "mode=full\nreason=…" (GITHUB_OUTPUT lines)
+//   plan <releases.json> [branch]                  → "mode=fast\nbase=<tag>", "mode=full\nreason=…" or "mode=skip\nreason=…"
+//                                                    (GITHUB_OUTPUT lines). branch defaults to goxf/portable; a goxf/** branch
+//                                                    build is skipped when its head is already on goxf/portable.
 //   assemble <baseResources> <baseManifest> <version> <outDir>
 //                                                  → <outDir>/resources (base resources, app.asar rebuilt from out/ +
 //                                                    package.json, node_modules kept from the base asar) and
@@ -24,16 +26,38 @@ import {
 type Pkg = Record<string, unknown>
 const DEV_RE = /-goxf\.dev\./i
 const KEEP_DEV = 5
+/** The fork's mainline branch; every other goxf/** branch build is marked with branchNote() in its release notes. */
+export const MAINLINE = 'goxf/portable'
+const BRANCH_RE = /^goxf-branch: *(\S+) *$/m
+
+/** Branch a dev release was built from (release notes line "goxf-branch: <name>"); null = mainline or a stable tag. */
+export function releaseBranch(r: GitHubRelease): string | null {
+  const m = BRANCH_RE.exec(r.body ?? '')
+  return m && m[1] !== MAINLINE ? m[1] : null
+}
+
+/** Release notes line that marks a dev release with the branch it was built from. */
+export const branchNote = (branch: string): string => `goxf-branch: ${branch}`
 
 const publishedMs = (r: GitHubRelease): number => Date.parse(r.published_at ?? '') || 0
 const newestFirst = (rs: GitHubRelease[]): GitHubRelease[] => [...rs].sort((a, b) => publishedMs(b) - publishedMs(a))
 const isFull = (r: GitHubRelease): boolean => pickPortableZipAsset(r.assets) !== null
 
-/** Base of a fast build: newest published goxf release (stable or dev) with full zip + manifest + patch. */
-export function pickBaseRelease(releases: GitHubRelease[]): GitHubRelease | null {
+/**
+ * Base of a fast build: newest published goxf release (stable or dev) with full zip + manifest + patch, built from
+ * mainline or from this same branch. Another branch's full build never becomes a base, so a branch that changed the
+ * runtime cannot move mainline's (or a third branch's) delta baseline.
+ */
+export function pickBaseRelease(releases: GitHubRelease[], branch: string = MAINLINE): GitHubRelease | null {
+  const own = branch === MAINLINE ? null : branch
   return (
     newestFirst(releases).find(
-      (r) => !r.draft && /-goxf\./i.test(r.tag_name ?? '') && isFull(r) && pickDeltaAssets(r.assets) !== null
+      (r) =>
+        !r.draft &&
+        /-goxf\./i.test(r.tag_name ?? '') &&
+        isFull(r) &&
+        pickDeltaAssets(r.assets) !== null &&
+        (releaseBranch(r) === null || releaseBranch(r) === own)
     ) ?? null
   )
 }
@@ -68,10 +92,13 @@ export function mergeManifest(base: ManifestFile[], resources: ManifestFile[]): 
   return [...base.filter((f) => !f.path.startsWith(PATCH_PREFIX)), ...resources].sort((a, b) => (a.path < b.path ? -1 : 1))
 }
 
-/** Dev releases to delete: all but the newest KEEP_DEV, never the newest release that has a full zip. */
+/**
+ * Dev releases to delete (mainline and branch builds together): all but the newest KEEP_DEV, never the newest
+ * mainline release that has a full zip (the base of mainline fast builds).
+ */
 export function devReleasesToPrune(releases: GitHubRelease[]): string[] {
   const sorted = newestFirst(releases)
-  const keepFull = sorted.find((r) => !r.draft && isFull(r))
+  const keepFull = sorted.find((r) => !r.draft && isFull(r) && releaseBranch(r) === null)
   return sorted
     .filter((r) => r.prerelease && DEV_RE.test(r.tag_name ?? ''))
     .slice(KEEP_DEV)
@@ -79,10 +106,19 @@ export function devReleasesToPrune(releases: GitHubRelease[]): string[] {
     .map((r) => r.tag_name!)
 }
 
-function plan(releasesFile: string): string {
-  const base = pickBaseRelease(JSON.parse(readFileSync(releasesFile, 'utf8')) as GitHubRelease[])
+function plan(releasesFile: string, branch: string): string {
+  const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  if (branch !== MAINLINE) {
+    // A branch just cut from (or fast-forwarded into) mainline has nothing new; its tag would clash with mainline's.
+    try {
+      git('merge-base', '--is-ancestor', 'HEAD', `origin/${MAINLINE}`)
+      return `mode=skip\nreason=${branch} head is already on ${MAINLINE}`
+    } catch {
+      /* not an ancestor (exit 1) or no origin ref: build it */
+    }
+  }
+  const base = pickBaseRelease(JSON.parse(readFileSync(releasesFile, 'utf8')) as GitHubRelease[], branch)
   if (!base?.tag_name) return 'mode=full\nreason=no full release with manifest + patch to build on'
-  const git = (...args: string[]): string => execFileSync('git', args, { encoding: 'utf8' })
   let reason: string | null
   try {
     const basePkg = JSON.parse(git('show', `${base.tag_name}:package.json`)) as Pkg
@@ -129,13 +165,13 @@ async function assemble(baseResources: string, baseManifest: string, version: st
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, ...args] = process.argv.slice(2)
-  if (cmd === 'plan' && args[0]) console.log(plan(args[0]))
+  if (cmd === 'plan' && args[0]) console.log(plan(args[0], args[1] || MAINLINE))
   else if (cmd === 'prune' && args[0]) {
     const tags = devReleasesToPrune(JSON.parse(readFileSync(args[0], 'utf8')) as GitHubRelease[])
     if (tags.length) console.log(tags.join('\n'))
   } else if (cmd === 'assemble' && args.length === 4) await assemble(args[0], args[1], args[2], args[3])
   else {
-    console.error('usage: goxf-fast.mts plan <releases.json> | prune <releases.json> | assemble <baseResources> <baseManifest> <version> <outDir>')
+    console.error('usage: goxf-fast.mts plan <releases.json> [branch] | prune <releases.json> | assemble <baseResources> <baseManifest> <version> <outDir>')
     process.exit(1)
   }
 }

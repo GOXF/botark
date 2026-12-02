@@ -4,6 +4,7 @@ import {
   clearRoomPersistence,
   flushRoomPersistence,
   renameRoom,
+  setRoomAnnouncement,
   updateRoomConfig,
   useRooms
 } from './roomStore'
@@ -80,4 +81,18 @@ it('cancels any queued room write when persistence is cleared', () => {
   vi.advanceTimersByTime(1000)
   expect(storage.setItem).not.toHaveBeenCalled()
   expect(storage.getItem(KEY)).toBeNull()
+})
+
+it('saves the 群公告 and reads it back; a blank one is cleared', () => {
+  const room = seedRoom()
+  setRoomAnnouncement(room.id, '先只打 Windows 包\n')
+  flushRoomPersistence()
+  const saved = JSON.parse(storage.getItem(KEY) ?? '{}') as { state: { rooms: CollabRoom[] } }
+  expect(saved.state.rooms[0]?.announcement).toBe('先只打 Windows 包')
+  const merge = useRooms.persist.getOptions().merge!
+  const merged = merge(saved.state, useRooms.getState()) as { rooms: CollabRoom[] }
+  expect(merged.rooms[0]?.announcement).toBe('先只打 Windows 包')
+  expect((merge({ rooms: [{ ...saved.state.rooms[0], announcement: 7 }] }, useRooms.getState()) as { rooms: CollabRoom[] }).rooms[0]?.announcement).toBeUndefined()
+  setRoomAnnouncement(room.id, '   ')
+  expect(useRooms.getState().rooms[0]?.announcement).toBeUndefined()
 })

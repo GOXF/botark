@@ -56,7 +56,7 @@ it('the receiving group sees the quoted final as its brief, and its own final ca
   setup()
   handOffFinal('dev', 'f', 'review', { note: '重点看并发竞态', autoStart: false })
   const prompt = turnPrompt(room('review'), member('Grok'))
-  expect(prompt).toContain('[Reference: 引用 · 开发组 Dot 的定稿 [FINAL]')
+  expect(prompt).toContain('（附：引用 · 开发组 Dot 的定稿 [FINAL]')
   expect(prompt).toContain('并发派发 · 定稿')
 
   const reviewFinal: RoomMessage = { id: 'rf', author: 'Grok', authorBotId: 'Grok', text: '[FINAL] 评审通过', final: true }
