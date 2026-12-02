@@ -11,6 +11,7 @@ import { app, autoUpdater, BrowserWindow, ipcMain, Menu, type Rectangle } from '
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { createSettingsRequestQueue, settingsMenuTemplate } from './settingsMenu'
 import { attachWebViewManager, registerWebViewIpc } from './webViewIpc'
+import { attachNoticeOverlay } from './goxfNoticeOverlay'
 import { attachMuseSessionManager, disposeAllMuseManagers, registerMuseIpc } from './muse/museIpc'
 // GOXF fork: fork-aware updater (upstream + portable prompts) instead of electron-updater.
 import { exitIfUpdating, registerUpdaterIpc, startAutoUpdater } from './goxfUpdater'
@@ -198,6 +199,8 @@ function createMainWindow(): BrowserWindow {
   // Embedded platform web sessions (hidden until the renderer attaches one).
   const views = attachWebViewManager(win)
   attachMuseSessionManager(win, views)
+  // GOXF: update notices float above embedded pages instead of cutting them short.
+  attachNoticeOverlay(win, loadRenderer)
 
   const showMainWindow = (): void => {
     if (win.isDestroyed()) return
@@ -272,7 +275,7 @@ function createMainWindow(): BrowserWindow {
   return win
 }
 
-function loadRenderer(win: BrowserWindow, query?: Record<string, string>): void {
+function loadRenderer(win: Pick<BrowserWindow, 'loadURL' | 'loadFile'>, query?: Record<string, string>): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (!app.isPackaged && devUrl) {
     const search = query ? new URLSearchParams(query).toString() : ''

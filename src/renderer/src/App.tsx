@@ -12,6 +12,8 @@ import { AppShell } from '@/components/layout/AppShell'
 import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
+import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
+import { getBridge } from '@/lib/bridge'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
@@ -51,6 +53,7 @@ function OnDemandMount({ open, children }: { open: boolean; children: ReactNode 
 
 export default function App() {
   usePrefsStore((s) => s.locale)
+  useNoticeBusySync()
   const settingsOpen = useBotStore((s) => s.settingsOpen)
   const addBotOpen = useBotStore((s) => s.addBotOpen)
   const onboardingOpen = useBotStore((s) => s.onboardingOpen)
@@ -264,7 +267,8 @@ export default function App() {
   return (
     <>
       <div className="relative isolate h-full">
-        <GoxfUpdateBanner />
+        {/* GOXF: in Electron the notices render in their own overlay view (NoticeOverlayApp). */}
+        {!getBridge()?.goxfNotice && <GoxfUpdateBanner />}
         <AppShell
           asideOpen={infoOpen || boardAside}
           sidebar={<Sidebar onAddBot={() => setAddBotOpen(true)} />}

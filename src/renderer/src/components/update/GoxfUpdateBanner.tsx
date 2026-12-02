@@ -30,7 +30,8 @@ const shortVersion = (v?: string): string => {
   return dev ? `测试版 ${dev[1]}` : `v${v}`
 }
 
-export function GoxfUpdateBanner() {
+/** `busy` comes from the main window when this renders in the notice overlay (no bot store there). */
+export function GoxfUpdateBanner({ busy }: { busy?: boolean } = {}) {
   const [upstream, setUpstream] = useState<GoxfUpstreamPrompt | null>(null)
   // Remembered across restarts: one dismiss per upstream version.
   const [dismissedUpstream, setDismissedUpstreamState] = useState<string | null>(() =>
@@ -46,7 +47,8 @@ export function GoxfUpdateBanner() {
   const [progressHidden, setProgressHidden] = useState(false)
   useEffect(() => setProgressHidden(false), [portable.kind])
   // Swapping files quits the app; never cut off a bot that is still replying.
-  const botBusy = useBotStore((s) => Object.values(s.typing).some(Boolean))
+  const storeBusy = useBotStore((s) => Object.values(s.typing).some(Boolean))
+  const botBusy = busy ?? storeBusy
   // GOXF: 更新 while a bot replies = queue it; it installs the moment every reply ends.
   const [queued, setQueued] = useState(false)
   useEffect(() => {

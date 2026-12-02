@@ -8,6 +8,9 @@ import { registerBuiltInAdapters } from '@adapters/index'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import App from './App'
 import { PopoutApp } from './components/workspace/PopoutApp'
+import { NoticeOverlayApp } from './components/update/NoticeOverlayApp'
+
+const noticeOverlay = new URLSearchParams(window.location.search).has('noticeOverlay')
 
 // Adapters must be registered before the store talks to them.
 registerBuiltInAdapters()
@@ -23,7 +26,7 @@ if (!container) throw new Error('Root element #root not found')
 createRoot(container).render(
   <StrictMode>
     <ErrorBoundary>
-      {popoutBotId ? <PopoutApp botId={popoutBotId} /> : <App />}
+      {noticeOverlay ? <NoticeOverlayApp /> : popoutBotId ? <PopoutApp botId={popoutBotId} /> : <App />}
     </ErrorBoundary>
   </StrictMode>
 )
