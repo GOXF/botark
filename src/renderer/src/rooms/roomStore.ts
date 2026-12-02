@@ -4,6 +4,7 @@ import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinat
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
+import { isServiceDownText, serviceDownText } from '@adapters/serviceDown'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
 import { getBridge } from '@/lib/bridge'
@@ -989,7 +990,9 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
     if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
+    // GOXF: the platform's server is down: say so, then what it said, as two sentences.
+    const down = error instanceof AdapterError && error.code === 'unavailable' && error.reason
+    throw new RoomTurnError(down ? serviceDownText(error.message.replace(/ 服务暂时不可用$/, ''), down) : turnErrorText(error, signal.aborted), delivered)
   } finally {
     unsubscribe()
     clearRoomLive(room.id)
@@ -1238,7 +1241,7 @@ export async function submitBrief(
         const delivered = error instanceof RoomTurnError && error.delivered
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
-          text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+          text: isServiceDownText(detail) ? `${member.name}：${detail}` : roomFailureNotice(member.name, delivered), createdAt: Date.now()
         }
         // GOXF: a human message shows who did not answer under itself, with 再发一次.
         if (isHumanRoomMessage(next.trigger)) {

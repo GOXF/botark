@@ -1,10 +1,12 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { AlertCircle, Check, CheckCheck, Loader2, RotateCw, Route } from 'lucide-react'
+import { AlertCircle, Check, CheckCheck, RotateCw, Route } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import type { RoomMember, RoomMessage } from './model'
 import { NO_REPLY_ERROR, resendRoomMessage, useRooms } from './roomStore'
 import { messageRouteSteps, routeLineText } from './roomCoordinator'
 import { findRetryTarget, retryRoomMember, roomDeliveryState } from './roomRetry'
+import { isServiceDownText } from '@adapters/serviceDown'
+import { RoomWaitingLine } from './RoomWaitingLine'
 
 const retryButton = 'inline-flex items-center gap-1 rounded-full px-1 text-[11px] font-medium underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline'
 
@@ -26,26 +28,23 @@ export function RoomDeliveryState({ roomId, message, members }: {
   const failures = message.failures ?? []
   return (
     <>
-      {state === 'replying' && (
-        <span className="inline-flex items-center gap-1 px-1 text-[11px] text-ink-muted">
-          <Loader2 className="size-3 animate-spin" aria-hidden /> {desktopCopy("已发出 · 回复中", "Delivered · replying")}
-        </span>
-      )}
+      {state === 'replying' && <RoomWaitingLine roomId={roomId} />}
       {state === 'sent' && (
         <span className="inline-flex items-center px-1 text-ink-muted" title={desktopCopy("已送达", "Delivered")}>
           <Check className="size-3" aria-label={desktopCopy("已送达", "Delivered")} />
         </span>
       )}
       {failures.map((raw) => {
-        const delivered = raw.delivered ?? (raw.error === NO_REPLY_ERROR || /送达|已收到/.test(raw.error))
-        // A delivered message never reads as undelivered.
-        const text = delivered
+        const down = isServiceDownText(raw.error)
+        const delivered = !down && (raw.delivered ?? (raw.error === NO_REPLY_ERROR || /送达|已收到/.test(raw.error)))
+        // A delivered message never reads as undelivered; a server that is down says so, then what it said.
+        const text = down ? raw.error : delivered
           ? raw.error === NO_REPLY_ERROR ? NO_REPLY_ERROR : `已送达，但没有回复（${raw.error}）`
           : `未送达：${raw.error}`
         const member = members.find((m) => m.botId === raw.botId)
         return (
           <span key={raw.botId} title={raw.error}
-            className={cn('inline-flex items-center gap-1.5 px-1 text-[11px]', delivered ? 'text-ink-muted' : 'text-status-attention-ink')}>
+            className={cn('inline-flex items-center gap-1.5 whitespace-pre-line px-1 text-[11px]', delivered ? 'text-ink-muted' : 'text-status-attention-ink')}>
             {delivered ? <CheckCheck className="size-3" aria-hidden /> : <AlertCircle className="size-3" aria-hidden />}
             {desktopNotice(failures.length > 1 ? `@${raw.name}：${text}` : text)}
             {member && (
@@ -86,7 +85,7 @@ export function RoomNoticeRow({ roomId, message }: { roomId: string; message: Ro
     return found ? `${found.messageId}\u0000${found.botId}` : undefined
   })
   return (
-    <p className="mx-auto flex items-center gap-1.5 text-xs text-ink-muted">
+    <p className="mx-auto flex items-center gap-1.5 whitespace-pre-line text-center text-xs text-ink-muted">
       {desktopNotice(message.text)}
       {target && (
         <button

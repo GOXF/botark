@@ -612,6 +612,20 @@ it('treats an adapter no-reply error as delivered', async () => {
   expect(useRooms.getState().errors.room).toBeUndefined()
 })
 
+it('says the server is down and what it said, as two lines', async () => {
+  fixture('manual', async () => '')
+  vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
+    onMessage: () => () => {},
+    sendMessage: async (): Promise<SendReceipt> => {
+      throw new AdapterError('unavailable', 'Muse 服务暂时不可用', 'HTTP 502 service unavailable')
+    }
+  } as unknown as PlatformAdapter)
+  await submitBrief('room', '@Muse review')
+  const messages = useRooms.getState().rooms[0]!.messages
+  expect(messages.at(-1)?.text).toBe('Muse：Muse 服务暂时不可用\nMuse 那边说：HTTP 502 service unavailable')
+  expect(messages.at(-2)?.failures?.[0]?.error).toBe('Muse 服务暂时不可用\nMuse 那边说：HTTP 502 service unavailable')
+})
+
 it('returns a delegated failure to the administrator and records only its accepted final', async () => {
   const calls: OutgoingMessage[] = []
   const id = adminFixture(async (msg) => {

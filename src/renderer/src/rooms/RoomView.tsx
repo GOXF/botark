@@ -194,7 +194,7 @@ function RoomConversation({ id }: { id: string }) {
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
-          <p role="alert" className="text-[12.5px] text-status-error">
+          <p role="alert" className="whitespace-pre-line text-[12.5px] text-status-error">
             {desktopNotice(error)}
           </p>
           {!room.coordinatorId && room.mode === 'manual' &&

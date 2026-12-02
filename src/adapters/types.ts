@@ -384,13 +384,17 @@ export type AdapterErrorCode =
   | 'network'
   | 'timeout'
   | 'no-reply'
+  /** GOXF: the platform's server answered 5xx; `reason` is what it said. */
+  | 'unavailable'
 
 export class AdapterError extends Error {
   readonly code: AdapterErrorCode
+  readonly reason?: string
 
-  constructor(code: AdapterErrorCode, message: string) {
+  constructor(code: AdapterErrorCode, message: string, reason?: string) {
     super(message)
     this.name = 'AdapterError'
     this.code = code
+    if (reason) this.reason = reason
   }
 }
