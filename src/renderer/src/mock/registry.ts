@@ -21,6 +21,7 @@ import { V32RoomContextMock } from './mocks/v32-room-context'
 import { V32bRoomContextLiveMock } from './mocks/v32b-room-context-live'
 import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
 import { V32RoomWorkflowRealMock } from './mocks/v32-room-workflow-real'
+import { V34ReskinAfterMock, V34ReskinBeforeMock } from './mocks/v34-reskin-room'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -49,5 +50,7 @@ export const MOCKS: Record<string, ComponentType> = {
   'v32-room-context': V32RoomContextMock,
   'v32b-room-context-live': V32bRoomContextLiveMock,
   'v32-room-workflow': V32RoomWorkflowMock,
-  'v32-room-workflow-real': V32RoomWorkflowRealMock
+  'v32-room-workflow-real': V32RoomWorkflowRealMock,
+  'v34-reskin-before': V34ReskinBeforeMock,
+  'v34-reskin-after': V34ReskinAfterMock
 }
