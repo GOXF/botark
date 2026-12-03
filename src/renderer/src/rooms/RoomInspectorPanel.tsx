@@ -19,6 +19,7 @@ import { NumberStepper } from '@/components/ui/Controls'
 import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
+import { RoomWorkflowSetting } from './RoomWorkflowSetting'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -175,6 +176,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       </>
                     )}
                     {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
+                    <RoomWorkflowSetting room={room} />
                   </>}
 
                   <div className="flex items-center justify-between">

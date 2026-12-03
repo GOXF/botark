@@ -157,15 +157,17 @@ export function ProxyPoolSection({
     setTestingAll(false)
   }, [credentialRevision])
 
-  if (!active) return null
-
+  // GOXF fix: every hook must run before the early return (React #310).
   const [filterPoolId, setFilterPoolId] = useState<string | undefined>()
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | undefined>()
   const ruleSummary = useAutoRuleSummary()
+  const settingsRef = useRef<HTMLDivElement>(null)
+
+  if (!active) return null
+
   const defaultChosen = pool.find((p) => p.id === defaultProxy.poolId)
   const defaultLabel =
     defaultProxy.value.choice === 'direct' ? '直连' : defaultChosen ? poolShortLabel(defaultChosen, pool.indexOf(defaultChosen)) : '系统代理'
-  const settingsRef = useRef<HTMLDivElement>(null)
   const showAccountsOf = (poolId: string) => {
     setFilterPoolId(poolId)
     settingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })

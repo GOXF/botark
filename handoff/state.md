@@ -16,3 +16,7 @@
 - 退回 v0.17.1-goxf 及更早：先退出，把 BotArkData 改回 BotArk-Data。
 - 待拆大文件：roomStore.ts、RoomInspectorPanel.tsx、MessageBubble.tsx。
 - 下一步：① 真机试 93671a6（设总控+备用，群里发「你好」、@成员、@总控；连带 #43–#48）；② 群聊「谁来答」第 2 步 PR：简短回复（成员写法 B、长文压缩、群公告）；③ 第 3 步界面先出效果图（skills/ui-mock），用户说「开工」再写。其余待办见 handoff/next.md（Issue #2–#7）。
+
+## 2026-12-03 11:21 北京
+- 已合并 #59（代理池 #310 修复），测试版 dev.dbe74c1 出包中，未真机验证。
+- 待合并：#57（ready）、#55（ready）、#58（ready）、#56（草稿，界面待接）。顺序 57→55→58→56。
