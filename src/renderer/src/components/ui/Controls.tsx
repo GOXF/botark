@@ -11,7 +11,7 @@ export interface SwitchPillProps {
 }
 
 /**
- * Tactile spring-animated toggle switch (Grok Bot Sand style).
+ * Toggle switch, BoardUI proportions (200ms ease); on-state keeps the goxf green.
  */
 export function SwitchPill({
   checked,
@@ -31,18 +31,19 @@ export function SwitchPill({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        'no-drag press relative inline-flex shrink-0 items-center rounded-full border border-transparent transition-colors duration-150 outline-none',
-        'focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-1',
+        'no-drag press relative inline-flex shrink-0 items-center rounded-full border border-transparent transition-colors duration-200 outline-none',
+        'focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2',
         'disabled:pointer-events-none disabled:opacity-40',
-        sm ? 'h-[20px] w-[34px] p-[2px]' : 'h-[24px] w-[42px] p-[2px]',
-        checked ? 'bg-status-online' : 'bg-ink/16 hover:bg-ink/22',
+        sm ? 'h-5 w-[34px] p-0.5' : 'h-6 w-[42px] p-0.5',
+        /* GOXF: on-state stays green (user 2026-12-03); off-state is BoardUI #ebebeb. */
+        checked ? 'bg-status-online' : 'bg-active hover:bg-line-hover',
         className
       )}
     >
       <span
         aria-hidden
         className={cn(
-          'pointer-events-none block rounded-full bg-white shadow-soft transition-transform duration-[290ms] ease-spring-tap',
+          'pointer-events-none block rounded-full bg-white shadow-soft transition-transform duration-200 ease-standard',
           sm ? 'size-4' : 'size-5',
           checked ? (sm ? 'translate-x-[14px]' : 'translate-x-[18px]') : 'translate-x-0'
         )}
@@ -86,14 +87,14 @@ export function NumberStepper({
       <div
         role="group"
         aria-label={ariaLabel}
-        className="inline-flex h-8 items-center rounded-full border-[0.5px] border-line-strong bg-surface p-0.5 shadow-soft"
+        className="inline-flex h-8 items-center rounded-xl bg-sunken p-0.5"
       >
         <button
           type="button"
           aria-label="Decrease"
           disabled={disabled || value <= min}
           onClick={() => onChange(clamp(value - step))}
-          className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-30"
+          className="press-icon grid size-7 place-items-center rounded-md text-ink-muted hover:bg-line-hover hover:text-ink disabled:pointer-events-none disabled:text-ink-disabled"
         >
           <Minus className="size-3.5" />
         </button>
@@ -106,7 +107,7 @@ export function NumberStepper({
           aria-label="Increase"
           disabled={disabled || value >= max}
           onClick={() => onChange(clamp(value + step))}
-          className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-30"
+          className="press-icon grid size-7 place-items-center rounded-md text-ink-muted hover:bg-line-hover hover:text-ink disabled:pointer-events-none disabled:text-ink-disabled"
         >
           <Plus className="size-3.5" />
         </button>
@@ -123,10 +124,10 @@ export function NumberStepper({
                 disabled={disabled}
                 onClick={() => onChange(clamp(p))}
                 className={cn(
-                  'press h-7 rounded-full px-2.5 text-[12px] font-medium tabular-nums transition-colors',
+                  'press h-7 rounded-lg px-2.5 text-[12px] font-medium tabular-nums transition-colors',
                   active
-                    ? 'bg-accent-600 text-white shadow-soft'
-                    : 'bg-hover text-ink-secondary hover:bg-active hover:text-ink'
+                    ? 'bg-accent-100 text-accent-700 dark:text-accent-400'
+                    : 'border border-line-strong bg-surface text-ink-secondary shadow-soft hover:border-line-hover hover:text-ink'
                 )}
               >
                 {p}

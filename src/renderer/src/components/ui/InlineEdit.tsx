@@ -46,7 +46,7 @@ export function InlineEdit({ value, onCommit, onDone, label, maxLength = 40, cla
         }
       }}
       className={cn(
-        'h-7 w-full min-w-0 rounded-md border border-accent-600 bg-surface px-1.5 text-ink ring-3 ring-accent-100 outline-none',
+        'h-7 w-full min-w-0 rounded-lg bg-sunken px-1.5 text-ink ring-2 ring-line-active ring-inset outline-none',
         className
       )}
     />
