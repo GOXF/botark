@@ -44,6 +44,7 @@ import { HandoffPanel } from './HandoffViews'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
+import { RoomContextSections } from './RoomContextSections'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -400,6 +401,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                   })}
                 </ul>
               </Section>
+
+              {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>
                 <div className="flex items-center gap-1.5">

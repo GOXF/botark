@@ -12,6 +12,7 @@ import { findRetryTarget, retryRoomMember } from './roomRetry'
 import { QUICK_REACTIONS, toggleRoomReaction } from './roomReactions'
 import { isShareable } from './roomShare'
 import { RoomReactionPills } from './RoomMessageExtras'
+import { DistillMenuItem } from './RoomContextUi'
 import { openRoomShare, quoteRoomImage, quoteRoomMessage, recallToComposer } from './roomComposerEvents'
 
 type Spot = { x: number; y: number; selection: string; img: { src: string; name?: string } | null; link: string | null }
@@ -153,6 +154,7 @@ export function RoomMessageShell({ roomId, message, recallable, children }: {
                     </MenuItem>
                   ))}
                 </div>
+                <DistillMenuItem roomId={roomId} message={message} />
                 {isShareable(message) && (
                   <MenuItem onSelect={() => openRoomShare(roomId, message.id)}>
                     <ArkExportDocSvg aria-hidden /> {desktopCopy("生成分享页", "Create share page")}
