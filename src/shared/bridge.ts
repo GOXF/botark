@@ -6,6 +6,7 @@ import type { GoxfInAppBridge } from './goxfInApp'
 import type { GoxfTrayBridge } from './goxfTray'
 import type { GoxfImageBridge } from './goxfImage'
 import type { GoxfProxySubsBridge } from './goxfProxySubs'
+import type { RoomsBridge } from './ipc'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -351,4 +352,6 @@ export interface BotHubBridge {
   readonly goxfImage?: GoxfImageBridge
   /** GOXF fork: proxy-pool subscriptions on a user-installed Mihomo kernel. */
   readonly goxfProxySubs?: GoxfProxySubsBridge
+  /** GOXF: 群聊存储在主进程文件里（旧版本没有这个桥时退回 localStorage）。 */
+  readonly rooms?: RoomsBridge
 }
