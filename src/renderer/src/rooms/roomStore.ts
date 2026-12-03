@@ -961,6 +961,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           accountId: member.accountId,
           agentId: member.agentId,
           hermesSessionKey,
+          workspaceScope: room.id,
           text: prompt,
           replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
           onAccepted: () => { accepted = true },

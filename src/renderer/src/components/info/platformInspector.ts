@@ -48,6 +48,14 @@ export const PLATFORM_INSPECTORS: Record<PlatformId, PlatformInspectorSpec> = {
       { id: 'members', label: 'Agents' }
     ]
   },
+  external: {
+    platformId: 'external',
+    displayName: '外部成员',
+    protocolLabel: 'OpenAI 兼容 API · 本地命令',
+    supportsWebSession: false,
+    supportsQuickNewConversation: false,
+    tabs: [{ id: 'overview', label: 'Overview' }]
+  },
   hark: {
     platformId: 'hark',
     displayName: 'Hark',

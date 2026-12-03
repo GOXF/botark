@@ -1,5 +1,6 @@
 import { DISPLAY_LOCALE_CHANNEL, isDisplayLocale } from '@shared/displayLocale'
 import type { GeminiEvent } from '@shared/gemini'
+import { EXTERNAL_CHANNELS, type ExternalEvent } from '@shared/externalAgents'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { SLACK_CHANNEL, SLACK_INBOUND, type SlackInbound } from '@shared/slack'
 import { WORKSPACE_CHANNEL } from '@shared/workspace'
@@ -349,6 +350,22 @@ const bridge: BotHubBridge = {
       const handler = (_event: unknown, payload: GeminiEvent) => listener(payload)
       ipcRenderer.on(GEMINI_CHANNELS.event, handler)
       return () => ipcRenderer.removeListener(GEMINI_CHANNELS.event, handler)
+    }
+  },
+  // GOXF 外部成员: the API key only goes in (configure), never comes back.
+  external: {
+    listAccounts: () => ipcRenderer.invoke(EXTERNAL_CHANNELS.listAccounts),
+    config: (accountId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.config, accountId),
+    configure: (accountId, draft) => ipcRenderer.invoke(EXTERNAL_CHANNELS.configure, accountId, draft),
+    confirmCommand: (accountId, fingerprint) => ipcRenderer.invoke(EXTERNAL_CHANNELS.confirmCommand, accountId, fingerprint),
+    remove: (accountId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.remove, accountId),
+    chat: (request) => ipcRenderer.invoke(EXTERNAL_CHANNELS.chat, request),
+    cancel: (accountId, requestId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.cancel, accountId, requestId),
+    pickDirectory: () => ipcRenderer.invoke(EXTERNAL_CHANNELS.pickDirectory),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: ExternalEvent) => listener(payload)
+      ipcRenderer.on(EXTERNAL_CHANNELS.event, handler)
+      return () => ipcRenderer.removeListener(EXTERNAL_CHANNELS.event, handler)
     }
   },
   dsBot: {

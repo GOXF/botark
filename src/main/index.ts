@@ -37,6 +37,7 @@ import { findCueCallbackArg, handleCueDesktopCallbackUrl } from './cue/cueDeskto
 import { stopCueAccountWatch } from './cue/cueWatchManager'
 import { registerGeminiIpc, disposeGeminiIpc } from './gemini/geminiIpc'
 import { registerDsBotIpc } from './dsbot/dsBotIpc'
+import { registerExternalIpc, disposeExternalIpc } from './external/externalIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
 import { registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
 import { applyAllStoredProxies } from './muse/accountProxy'
@@ -338,6 +339,7 @@ app.on('before-quit', (event) => {
   cancelAllHermesRuns('*')
   cancelAllAntigravityRuns('*')
   disposeGeminiIpc()
+  disposeExternalIpc()
   cancelAllDsBotRuns('*')
   stopCueAccountWatch('*')
   disposeAllMuseManagers()
@@ -398,6 +400,7 @@ app.whenReady().then(async () => {
   registerCueIpc()
   registerGeminiIpc(() => mainWindow)
   registerDsBotIpc()
+  registerExternalIpc(() => mainWindow) // GOXF 外部成员
   registerMobileSyncIpc()
   registerVaultIpc()
   registerWorkspaceIpc(() => mainWindow)

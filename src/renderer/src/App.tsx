@@ -25,6 +25,7 @@ import { useBotStore } from '@/store/botStore'
 import { startPrefsSync, usePrefsStore } from '@/store/prefsStore'
 import { ChatArea } from '@/components/chat/ChatArea'
 import { usePromptStore } from '@/store/promptStore'
+import { ExternalConfirmHost } from '@/components/external/ExternalConfirmHost'
 
 const PromptLibraryDialog = lazy(() => import('@/components/chat/PromptLibraryDialog').then(({ PromptLibraryDialog }) => ({ default: PromptLibraryDialog })))
 const SettingsView = lazy(() => import('@/components/settings/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })))
@@ -306,6 +307,8 @@ export default function App() {
       <OnDemandMount open={addBotOpen}>
         <AddBotDialog />
       </OnDemandMount>
+      {/* GOXF 外部成员: first-run approval of a local command, asked whenever a member is called. */}
+      <ExternalConfirmHost />
       <OnDemandMount open={onboardingOpen}>
         <OnboardingDialog />
       </OnDemandMount>

@@ -8,6 +8,7 @@ import { createHermesAdapter } from "./hermes/HermesAdapter"
 import { createAntigravityAdapter } from "./antigravity/AntigravityAdapter"
 import { createCueAdapter } from "./cue/CueAdapter"
 import { createDsBotAdapter } from "./dsbot/DsBotAdapter"
+import { createExternalAdapter } from "./external/ExternalAdapter"
 import { adapterRegistry, type AdapterRegistry } from "./registry"
 import { FakeAdapter, readFakeScript } from "./fake/FakeAdapter"
 
@@ -48,4 +49,5 @@ export function registerBuiltInAdapters(registry: AdapterRegistry = adapterRegis
   if (!registry.has("antigravity")) registry.register(createAntigravityAdapter())
   if (!registry.has("cue")) registry.register(createCueAdapter())
   if (!registry.has("ds-bot")) registry.register(createDsBotAdapter())
+  if (!registry.has("external")) registry.register(createExternalAdapter())
 }
