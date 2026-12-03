@@ -28,6 +28,8 @@ export type FakeStep =
   | { kind: 'abort'; text?: string; delayMs?: number }
   /** The send fails before the platform takes it. */
   | { kind: 'error'; text: string; delayMs?: number }
+  /** The send goes out but times out before the platform confirms it; `text`, if any, arrives later as a late reply. */
+  | { kind: 'lost'; text?: string; delayMs?: number; lateMs?: number }
 
 export interface FakeAccount {
   id: string
@@ -95,7 +97,16 @@ export class FakeAdapter implements PlatformAdapter {
     const step: FakeStep = this.queues.get(accountId)?.shift() ?? { text: OUT_OF_SCRIPT }
     if (step.kind === 'error') {
       await wait(step.delayMs ?? 0, signal)
-      throw new AdapterError('network', step.text)
+      throw new AdapterError('not-connected', step.text)
+    }
+    if (step.kind === 'lost') {
+      await wait(step.delayMs ?? 500, signal)
+      const late = step.text
+      if (late) setTimeout(() => this.emit({
+        type: 'message',
+        message: { id: createId('fake_in'), conversationId, accountId, text: late, createdAt: Date.now() }
+      }), step.lateMs ?? 1_000)
+      throw new AdapterError('timeout', '等待确认超时')
     }
     const receipt: SendReceipt = { messageId: createId('fake_out'), acceptedAt: Date.now() }
     message.onAccepted?.()

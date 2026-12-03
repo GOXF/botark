@@ -25,11 +25,14 @@ export function failedSendKind(error: unknown): Exclude<RoomDeliveryKind, 'recei
   return LOST_WORDS.test(text) ? 'uncertain' : 'not-sent'
 }
 
+/** The tail of the group notice for an uncertain turn: 「<name> 本轮可能已送达，未确认。」 */
+export const UNCERTAIN_NOTICE = '本轮可能已送达，未确认。'
+
 /** The line posted in the group when a member did not answer. */
 export function roomFailureNotice(name: string, kind: RoomDeliveryKind | boolean): string {
   const k = typeof kind === 'boolean' ? (kind ? 'received' : 'not-sent') : kind
   if (k === 'received') return `${name} 已收到消息，本轮还没有回复。`
-  if (k === 'uncertain') return `${name} 本轮可能已送达，未确认。`
+  if (k === 'uncertain') return `${name} ${UNCERTAIN_NOTICE}`
   return `${name} 本轮未送达。`
 }
 

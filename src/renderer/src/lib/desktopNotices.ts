@@ -221,6 +221,7 @@ export const desktopNotices: Record<string, string> = {
   "已退出 Grok Bot": "Exited Grok Bot",
   "已送达，但应用关闭时回复还没收完": "Delivered, but the app closed before the reply finished.",
   "已送达，但没有回复（{0}）": "Delivered, but no reply was received ({0}).",
+  "可能已送达，未确认（{0}）": "May have been delivered, not confirmed ({0}).",
   "已送达，但没有收到回复": "Delivered, but no reply received",
   "已送达，但等待回复时出错；重发前先确认对方是否已回复": "Delivered, but waiting for the reply failed. Check for a reply before sending again.",
   "已送达，后续新消息已接替等待": "Delivered. A newer message is now being tracked.",
