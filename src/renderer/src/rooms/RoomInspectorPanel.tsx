@@ -19,6 +19,7 @@ import { NumberStepper } from '@/components/ui/Controls'
 import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
+import { RoomWorkflowSetting } from './RoomWorkflowSetting'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -44,6 +45,7 @@ import { HandoffPanel } from './HandoffViews'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
+import { RoomContextSections } from './RoomContextSections'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -174,6 +176,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       </>
                     )}
                     {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
+                    <RoomWorkflowSetting room={room} />
                   </>}
 
                   <div className="flex items-center justify-between">
@@ -400,6 +403,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                   })}
                 </ul>
               </Section>
+
+              {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>
                 <div className="flex items-center gap-1.5">

@@ -25,6 +25,7 @@ import {
   HARK_CHANNELS,
   HERMES_CHANNELS,
   MUSE_CHANNELS,
+  ROOMS_CHANNELS,
   UPDATE_CHANNELS,
   VAULT_CHANNELS,
   WEB_VIEW_CHANNELS,
@@ -427,6 +428,22 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
+    }
+  },
+  rooms: {
+    load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),
+    save: (payload) => ipcRenderer.invoke(ROOMS_CHANNELS.save, payload),
+    clear: () => ipcRenderer.invoke(ROOMS_CHANNELS.clear),
+    onFlushRequest: (listener) => {
+      const handler = (_event: unknown, requestId: string) => {
+        try {
+          listener()
+        } finally {
+          ipcRenderer.send(ROOMS_CHANNELS.flushDone, requestId)
+        }
+      }
+      ipcRenderer.on(ROOMS_CHANNELS.flushRequest, handler)
+      return () => ipcRenderer.removeListener(ROOMS_CHANNELS.flushRequest, handler)
     }
   },
   vault: {

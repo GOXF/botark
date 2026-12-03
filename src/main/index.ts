@@ -48,6 +48,7 @@ import { hasPopouts, registerPopoutIpc, restorePopouts } from './goxfPopout'
 import { openInApp, registerInAppIpc } from './goxfInApp'
 import { allowHarkLiveViewFrames } from './goxfLiveView'
 import { hideToTray, registerTrayIpc, startTray } from './goxfTray'
+import { flushRoomsBeforeQuit, registerRoomsIpc } from './rooms/roomsIpc'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -345,6 +346,8 @@ app.on('before-quit', (event) => {
   const cleanup = Promise.allSettled([
     // GOXF: write session cookies (Hark login) before quitting.
     flushSessionCookies(),
+    // GOXF: rooms file store — pull the renderer's debounced save, then finish writing.
+    flushRoomsBeforeQuit(),
     stopSlack(),
     stopWorkspaces(),
     stopWorkspacePortals(),
@@ -383,6 +386,7 @@ app.whenReady().then(async () => {
   await applyAllStoredProxies()
   // GOXF: put back session cookies Electron dropped at the last quit, before any page loads.
   await startSessionCookiePersistence().catch(() => undefined)
+  registerRoomsIpc() // GOXF: before any window loads (the renderer reads rooms synchronously)
   registerWebViewIpc()
   registerMuseIpc()
   registerUpdaterIpc()

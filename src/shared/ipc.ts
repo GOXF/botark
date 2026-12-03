@@ -2060,3 +2060,41 @@ export const GEMINI_CHANNELS = {
   cancelChat: 'bothub:gemini:cancelChat',
   event: 'bothub:gemini:event'
 } as const
+
+/**
+ * GOXF: 群聊（rooms）存储下沉到主进程文件（userData/rooms/rooms.json）。
+ * `load` is a synchronous IPC (ipcRenderer.sendSync) so the rooms store still
+ * hydrates before the first render, exactly like the localStorage it replaces.
+ */
+export const ROOMS_CHANNELS = {
+  load: 'bothub:rooms:load',
+  save: 'bothub:rooms:save',
+  clear: 'bothub:rooms:clear',
+  /** main → renderer: write any debounced rooms save now (before quit). */
+  flushRequest: 'bothub:rooms:flush-request',
+  /** renderer → main: the flush request's saves have been sent. */
+  flushDone: 'bothub:rooms:flush-done'
+} as const
+
+/**
+ * - `ok`: `payload` is the persisted string (same shape as the old localStorage
+ *   value: `{"state":{"rooms":[...]},"version":0}`); `source` says whether the
+ *   main file or its `.bak` produced it.
+ * - `missing`: no file yet (first launch after the move → migrate localStorage).
+ *   `corrupt` lists files that failed to parse and were moved aside.
+ * - `error`: the file exists but cannot be read right now. Callers must not
+ *   save over it.
+ */
+export type RoomsLoadResult =
+  | { status: 'ok'; payload: string; source: 'main' | 'bak' }
+  | { status: 'missing'; corrupt?: string[] }
+  | { status: 'error'; message: string }
+
+export interface RoomsBridge {
+  /** Synchronous: blocks the renderer for one file read at startup. */
+  load(): RoomsLoadResult
+  save(payload: string): Promise<void>
+  clear(): Promise<void>
+  /** Main asks for pending saves before quitting; answer once they are sent. */
+  onFlushRequest(listener: () => void): () => void
+}

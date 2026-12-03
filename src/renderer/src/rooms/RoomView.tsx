@@ -1,5 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { RoomLiveBubble } from './RoomLiveBubble'
+import { NewTopicButton, RoomContextFlash } from './RoomContextUi'
+import { RoomTurnLive } from './RoomParallelLive'
 import { RoomMemberStreams } from './RoomMemberStreams'
 import { useRoomLive } from './roomLive'
 import { livePhrase } from './roomReading'
@@ -46,7 +47,7 @@ import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
 import { RoomTranscript } from './RoomTranscript'
 import { RoomComposer } from './RoomComposer'
 import { RoomShareDialog } from './RoomShareDialog'
-import type { RoomMessage } from './model'
+import { isGlobalAdmin, type RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
 
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
@@ -69,7 +70,6 @@ function RoomConversation({ id }: { id: string }) {
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
-  const bots = useBotStore((s) => s.bots)
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
@@ -89,10 +89,6 @@ function RoomConversation({ id }: { id: string }) {
 
   if (!room) return <CreateRoom />
 
-  const speakingMember = speaker ? room.members.find((m) => m.name === speaker) : undefined
-  const speakingBot = speakingMember
-    ? bots.find((b) => b.id === speakingMember.botId)
-    : undefined
   const slackDestination = roomSlackDestination(room)
   const slackLabel = (slackDestination?.channel ?? room.slackChannel ?? audience?.replace(/^Slack\s+/, ''))?.trim()
 
@@ -156,6 +152,7 @@ function RoomConversation({ id }: { id: string }) {
 
         {/* Quiet Icon-Only Right Actions */}
         <div className="no-drag flex min-w-0 flex-1 items-center justify-end gap-1">
+          {!isGlobalAdmin(room) && <NewTopicButton roomId={room.id} disabled={room.messages.length === 0} />}
           <TranscriptSearchButton />
           {room.messages.length > 0 && (
             <Menu>
@@ -192,6 +189,7 @@ function RoomConversation({ id }: { id: string }) {
       </PaneHeader>
 
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
+      <RoomContextFlash roomId={room.id} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
           <p role="alert" className="text-[12.5px] text-status-error">
@@ -252,7 +250,7 @@ function RoomConversation({ id }: { id: string }) {
               />
 
               {speaker && (
-                <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
+                <RoomTurnLive roomId={id} members={room.members} speaker={speaker}
                   tools={liveTools} onStop={() => stopRoom(id)} />
               )}
               <RoomMemberStreams roomId={id} members={room.members} speaker={speaker} />
