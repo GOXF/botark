@@ -101,6 +101,8 @@ export interface ExternalBridge {
   chat(request: ExternalChatRequest): Promise<ExternalChatResult>
   cancel(accountId: string, requestId: string): Promise<void>
   onEvent(listener: (event: ExternalEvent) => void): () => void
+  /** Native folder picker for a CLI member's working directory; undefined = cancelled. */
+  pickDirectory?(): Promise<string | undefined>
 }
 
 export const EXTERNAL_CHANNELS = {
@@ -111,6 +113,7 @@ export const EXTERNAL_CHANNELS = {
   remove: 'bothub:external:remove',
   chat: 'bothub:external:chat',
   cancel: 'bothub:external:cancel',
+  pickDirectory: 'bothub:external:pickDirectory',
   event: 'bothub:external:event'
 } as const
 

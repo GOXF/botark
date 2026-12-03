@@ -361,6 +361,7 @@ const bridge: BotHubBridge = {
     remove: (accountId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.remove, accountId),
     chat: (request) => ipcRenderer.invoke(EXTERNAL_CHANNELS.chat, request),
     cancel: (accountId, requestId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.cancel, accountId, requestId),
+    pickDirectory: () => ipcRenderer.invoke(EXTERNAL_CHANNELS.pickDirectory),
     onEvent: (listener) => {
       const handler = (_event: unknown, payload: ExternalEvent) => listener(payload)
       ipcRenderer.on(EXTERNAL_CHANNELS.event, handler)

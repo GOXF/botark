@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ExternalBridge, ExternalEvent } from '@shared/externalAgents'
 import { AdapterError, type AdapterEvent } from '../types'
 import { ExternalAdapter, decodeExternalError } from './ExternalAdapter'
+import { setExternalConfirmHandler } from './confirmGate'
 
 function fakeBridge(chat: ExternalBridge['chat']) {
   const listeners = new Set<(e: ExternalEvent) => void>()
@@ -70,9 +71,34 @@ describe('ExternalAdapter', () => {
     const hang = fakeBridge(() => new Promise(() => undefined))
     const a2 = new ExternalAdapter(() => hang.bridge)
     const run = a2.sendMessage({ conversationId: 'c', accountId: 'x1', text: 'hi', signal: controller.signal })
+    void run.catch(() => undefined)
+    // The first-run check reads the config first; abort once the run is under way.
+    await new Promise((r) => setTimeout(r, 0))
     controller.abort()
     await new Promise((r) => setTimeout(r, 0))
     expect(hang.cancelled).toHaveLength(1)
     void run.catch(() => undefined)
+  })
+
+  it('asks the UI before a first run: refused skips the turn, allowed runs it', async () => {
+    let chats = 0
+    const fake = fakeBridge(async () => { chats++; return { messageId: 'm', text: 'ok', createdAt: 1 } })
+    const adapter = new ExternalAdapter(() => fake.bridge)
+    let answer = false
+    const asked: string[] = []
+    const off = setExternalConfirmHandler(async (req) => { asked.push(req.config.command); return answer })
+    try {
+      const err = await adapter.sendMessage({ conversationId: 'c', accountId: 'x1', text: 'hi' }).catch((e) => e)
+      expect(err).toBeInstanceOf(AdapterError)
+      expect(err.code).toBe('not-connected')
+      expect(chats).toBe(0)
+      expect(adapter.getStatus('x1')).toBe('attention')
+      answer = true
+      await adapter.sendMessage({ conversationId: 'c', accountId: 'x1', text: 'hi' })
+      expect(chats).toBe(1)
+      expect(asked).toEqual(['claude', 'claude'])
+    } finally {
+      off()
+    }
   })
 })

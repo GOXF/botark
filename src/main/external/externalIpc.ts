@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, ipcMain, type BrowserWindow } from 'electron'
+import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
 import { EXTERNAL_CHANNELS, type ExternalBridge, type ExternalChatRequest } from '@shared/externalAgents'
 import { readJsonFile, writeJsonAtomicAsync } from '../jsonFile'
 import { resolveWorkspaceRootFor } from '../mcp/hub'
@@ -44,14 +44,20 @@ export function registerExternalIpc(getWindow: () => BrowserWindow | null): void
     confirmCommand: svc.confirmCommand,
     remove: svc.remove,
     cancel: svc.cancel,
+    pickDirectory: async () => {
+      const win = getWindow()
+      if (!win) return undefined
+      const pick = await dialog.showOpenDialog(win, { title: '选择本地命令的工作目录', properties: ['openDirectory'] })
+      return pick.canceled ? undefined : pick.filePaths[0]
+    },
     chat: (req: ExternalChatRequest) => {
       const contents = getWindow()?.webContents
       const stop = () => void svc.cancel(req.accountId, req.requestId)
       contents?.once('destroyed', stop)
       return svc.chat(req).finally(() => contents?.removeListener('destroyed', stop))
     }
-  } satisfies { [K in Exclude<keyof ExternalBridge, 'onEvent'>]:
-    (...args: Parameters<ExternalBridge[K]>) => ReturnType<ExternalBridge[K]> | Awaited<ReturnType<ExternalBridge[K]>> }
+  } satisfies { [K in Exclude<keyof ExternalBridge, 'onEvent'>]-?:
+    (...args: Parameters<NonNullable<ExternalBridge[K]>>) => ReturnType<NonNullable<ExternalBridge[K]>> | Awaited<ReturnType<NonNullable<ExternalBridge[K]>>> }
   for (const name of Object.keys(methods) as (keyof typeof methods)[]) {
     ipcMain.handle(EXTERNAL_CHANNELS[name], async (event, ...args) => {
       const sender = getWindow()?.webContents

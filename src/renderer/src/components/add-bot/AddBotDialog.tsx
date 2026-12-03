@@ -8,6 +8,8 @@ import { createId } from '@shared/id'
 import { Camera, ChevronLeft, ChevronRight, ExternalLink, ListPlus, Plus, RefreshCw } from 'lucide-react'
 import { MuseBatchImport } from './MuseBatchImport'
 import { DsBotConnectForm } from '@/components/dsbot/DsBotConnectForm'
+import { EXTERNAL_KIND_TITLES, ExternalConnectStep, ExternalPlatformRows } from '@/components/external/ExternalConnectStep'
+import type { ExternalKind } from '@shared/externalAgents'
 import { ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
@@ -102,6 +104,8 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
   const [hermesConnectOpen, setHermesConnectOpen] = useState(false)
   const [hermesReady, setHermesReady] = useState<{ handle: string; displayName: string } | null>(null)
   const [dsBotConnectOpen, setDsBotConnectOpen] = useState(false)
+  // GOXF 外部成员: its own form step and account id (ExternalConnectStep), not the sign-in hook.
+  const [externalKind, setExternalKind] = useState<ExternalKind | null>(null)
   const activeGeminiAccount = useRef<string | null>(null)
   activeGeminiAccount.current = geminiOpen ? login.accountId : null
   const { phase } = login
@@ -258,6 +262,7 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
   const platform = phase.kind === 'idle' ? undefined : getPlatform(phase.platformId)
   const title = batch
     ? t('Batch import Muse accounts')
+    : externalKind ? EXTERNAL_KIND_TITLES[externalKind]
     : geminiOpen ? t('Configure Gemini connection')
     : hermesReady
       ? t('Set up your bot')
@@ -290,6 +295,10 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
             onClick={() => guardLeaveBatch(() => setBatch(false))}
             className="-ml-1"
           >
+            <ChevronLeft />
+          </IconButton>
+        ) : externalKind ? (
+          <IconButton label={t('Back')} size="sm" onClick={() => setExternalKind(null)} className="-ml-1">
             <ChevronLeft />
           </IconButton>
         ) : geminiOpen ? (
@@ -433,7 +442,30 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
               />
             </div>
           )}
-          {!batch && phase.kind === 'idle' && !grokAccountChoiceOpen && !geminiOpen && !hermesConnectOpen && !hermesReady && !dsBotConnectOpen && (
+          {!batch && phase.kind === 'idle' && externalKind && (
+            <ExternalConnectStep
+              key={externalKind}
+              kind={externalKind}
+              onCreated={(accountId, config) => {
+                if (!isCurrentWizard()) return
+                created.current = true
+                addBot({
+                  id: botId,
+                  platformId: 'external',
+                  name: freshName(config.name, bots.map((b) => b.name)),
+                  customName: true,
+                  emoji: config.kind === 'cli' ? '🖥️' : '🌐',
+                  accounts: [{
+                    key: accountId,
+                    accountId,
+                    displayName: config.name,
+                    handle: config.kind === 'cli' ? config.command : config.model
+                  }]
+                })
+              }}
+            />
+          )}
+          {!batch && phase.kind === 'idle' && !externalKind && !grokAccountChoiceOpen && !geminiOpen && !hermesConnectOpen && !hermesReady && !dsBotConnectOpen && (
             <PlatformStep
               key="platform"
               listRef={listRef}
@@ -441,6 +473,7 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
               error={phase.error}
               onPick={handlePickPlatform}
               onBatch={() => setBatch(true)}
+              onExternal={setExternalKind}
               onCreateRoom={() => {
                 close()
                 useBotStore.getState().selectBot(NEW_ROOM_ID)
@@ -715,6 +748,7 @@ function PlatformStep({
   error,
   onPick,
   onBatch,
+  onExternal,
   onCreateRoom
 }: {
   listRef: RefObject<HTMLUListElement | null>
@@ -722,10 +756,11 @@ function PlatformStep({
   error?: string
   onPick: (platformId: PlatformId) => void
   onBatch: () => void
+  onExternal: (kind: ExternalKind) => void
   onCreateRoom: () => void
 }) {
   useDesktopLocale()
-  const platforms = adapterRegistry.listPlatforms().filter((p) => p.usable)
+  const platforms = adapterRegistry.listPlatforms().filter((p) => p.usable && p.id !== 'external')
   const t = useT()
   return (
     <div className="animate-veil-in">
@@ -761,6 +796,7 @@ function PlatformStep({
           )
         })}
       </ul>
+      <ExternalPlatformRows onPick={onExternal} />
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button
           type="button"

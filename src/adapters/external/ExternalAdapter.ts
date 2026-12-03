@@ -1,6 +1,7 @@
 import type { ExternalBridge, ExternalErrorCode } from '@shared/externalAgents'
 import { createId } from '@shared/id'
 import { getBotHubBridge } from '../meta-muse/electronBridge'
+import { requestExternalConfirm } from './confirmGate'
 import { statusAfterSendFailure } from '../sendFailure'
 import {
   AdapterError, type AdapterErrorCode, type AdapterEvent, type AdapterListener, type ConnectionStatus,
@@ -80,10 +81,23 @@ export class ExternalAdapter implements PlatformAdapter {
       .map(([requestId]) => this.api().cancel(accountId, requestId).catch(() => undefined)))
   }
 
+  /** A CLI member's first run (or a changed command line) waits for the user's 允许 in the UI. */
+  private async confirmFirstRun(api: ExternalBridge, accountId: string): Promise<void> {
+    const config = await api.config(accountId).catch(() => null)
+    if (config?.kind !== 'cli' || !config.needsConfirm) return
+    const asked = requestExternalConfirm({ accountId, config })
+    if (!asked) return
+    if (await asked) return
+    this.status(accountId, 'attention', '首次运行需确认命令')
+    throw new AdapterError('not-connected', '你拒绝了运行这个本地命令，这一轮已跳过')
+  }
+
   async sendMessage(input: OutgoingMessage): Promise<SendReceipt> {
     const { accountId, conversationId, signal } = input
     signal?.throwIfAborted()
     const api = this.api()
+    await this.confirmFirstRun(api, accountId)
+    signal?.throwIfAborted()
     const requestId = createId('external')
     let accepted = false
     let acceptedAt = 0
