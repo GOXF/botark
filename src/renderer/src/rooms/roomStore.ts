@@ -36,6 +36,7 @@ import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStored
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
+import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
 
 export interface RoomTurnProgress {
   turn: number
@@ -60,7 +61,7 @@ interface RoomState {
   errors: Record<string, string | undefined>
 }
 
-function roomStorageBacking(): Storage | undefined {
+function legacyRoomStorage(): Storage | undefined {
   try {
     return globalThis.localStorage
   } catch {
@@ -68,9 +69,14 @@ function roomStorageBacking(): Storage | undefined {
   }
 }
 
+// GOXF: Electron saves rooms in a main-process file (migrated once from localStorage).
+function roomStorageBacking(): RoomsBacking | undefined {
+  return selectRoomsBacking(getBridge()?.rooms, legacyRoomStorage)
+}
+
 const ROOMS_STORAGE_KEY = 'botark-collaboration-rooms'
 let storedRooms: {
-  backing: Storage
+  backing: RoomsBacking
   name: string
   rooms?: CollabRoom[]
   version?: number
@@ -86,6 +92,7 @@ export function clearRoomPersistence(): void {
 
 if (typeof window !== 'undefined') {
   window.addEventListener?.('pagehide', flushRoomPersistence)
+  getBridge()?.rooms?.onFlushRequest(flushRoomPersistence)
 }
 
 const roomStorage: PersistStorage<Pick<RoomState, 'rooms'>> = {
