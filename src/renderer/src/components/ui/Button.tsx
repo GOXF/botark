@@ -10,7 +10,7 @@ const VARIANTS = {
   ghost: 'text-ink-secondary hover:bg-hover hover:text-ink disabled:text-ink-disabled',
   danger: 'text-status-error hover:bg-status-error/10 disabled:text-ink-disabled',
   /** Destructive action waiting for a second click (BoardUI danger: solid red gradient). */
-  'danger-confirm': 'bg-gradient-danger text-white shadow-primary'
+  'danger-confirm': 'bg-gradient-danger text-white shadow-primary disabled:text-ink-faint disabled:shadow-none'
 } as const
 
 const SIZES = {
