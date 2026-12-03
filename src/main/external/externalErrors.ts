@@ -57,3 +57,9 @@ export function turnSignal(signal: AbortSignal | undefined, timeoutMs: number) {
     }
   }
 }
+
+/** Error text crossing IPC keeps its code: `[external:<code>] message`. Unknown errors lose their text. */
+export function encodeIpcError(error: unknown): Error {
+  if (error instanceof ExternalRunError) return new Error(`[external:${error.code}] ${error.message}`)
+  return new Error('[external:network] 外部成员运行失败')
+}

@@ -6,18 +6,12 @@ import { resolveWorkspaceRootFor } from '../mcp/hub'
 import { loadAccountProxyUrl } from '../muse/accountProxy'
 import { proxyFetch } from '../proxyTransport'
 import { deleteVaultSecret, getVaultSecret, listVaultKeys, setVaultSecret } from '../securityVault'
-import { ExternalRunError } from './externalErrors'
+import { encodeIpcError } from './externalErrors'
 import { ExternalHistory, type HistorySnapshot } from './externalHistory'
 import { createExternalService, type ExternalService } from './externalService'
 
 const HISTORY_FILE = 'external-sessions.json'
 let service: ExternalService | undefined
-
-/** Error text crossing IPC keeps its code: `[external:<code>] message`. */
-export function encodeIpcError(error: unknown): Error {
-  if (error instanceof ExternalRunError) return new Error(`[external:${error.code}] ${error.message}`)
-  return new Error('[external:network] 外部成员运行失败')
-}
 
 function createHistory(): ExternalHistory {
   const path = join(app.getPath('userData'), HISTORY_FILE)
