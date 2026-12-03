@@ -493,3 +493,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-03 北京 · #54 合并（9d6c160）：Hark 额度面板每分钟及每次回复后刷新，失败显示「刷新失败」。未真机。
 
 - 2026-12-03 11:21 北京 · 合并 #59 fix(proxy-pool)：修复代理池页 React #310（提前 return 后调用 hook），新增 hooksOrder 守卫测试。测试版 dev.dbe74c1（CI 出包中，未真机验）。
+
+- 2026-12-03 12:35 北京 · 按序合并 #57（存储下沉主进程）、#55（并行/评审/接力+界面）、#58（群背景/角色/技能/新话题+界面）。#55、#58 合并前各自合进新主线解冲突，全量 vitest 通过、CI 两项绿。测试版 dev.34d2dd9（出包中，未真机验）。
