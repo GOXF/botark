@@ -524,14 +524,15 @@ it('continues queued participants after a failed turn without retrying the faile
   fixture('auto', async (msg) => {
     calls.push(msg.accountId)
     if (msg.accountId === 'Muse') throw new Error('transport timeout')
-    expect(msg.text).toContain('Muse 本轮未送达。')
+    // GOXF: a timeout after the send may have reached Muse, so it is not called undelivered.
+    expect(msg.text).toContain('Muse 本轮可能已送达，未确认。')
     return '@Muse retry'
   })
   await submitBrief('room', '@Muse @Dot review')
   expect(calls).toEqual(['Muse', 'Dot'])
   // GOXF: the failure sits on the human message (with 再发一次), not as a red room error.
   const brief = useRooms.getState().rooms[0]!.messages[0]!
-  expect(brief.failures).toEqual([expect.objectContaining({ botId: 'Muse', name: 'Muse', error: 'transport timeout', delivered: false })])
+  expect(brief.failures).toEqual([expect.objectContaining({ botId: 'Muse', name: 'Muse', error: 'transport timeout', delivered: false, uncertain: true })])
   expect(useRooms.getState().errors.room).toBeUndefined()
 })
 
@@ -598,6 +599,46 @@ it('says a delivered turn without a reply was delivered instead of not sent', as
   expect(room.messages.at(-1)).toMatchObject({ notice: true, text: 'Muse 已收到消息，本轮还没有回复。' })
   // GOXF: no room-wide error bar; the failure sits under the message (failures + 再发一次).
   expect(useRooms.getState().errors.room).toBeUndefined()
+})
+
+it('says a message that never left was not delivered, and keeps no uncertain mark', async () => {
+  fixture('manual', async () => '')
+  vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
+    onMessage: () => () => {},
+    sendMessage: async (): Promise<SendReceipt> => { throw new AdapterError('not-connected', '未连接') }
+  } as unknown as PlatformAdapter)
+  await submitBrief('room', '@Muse review')
+  const room = useRooms.getState().rooms[0]!
+  expect(room.messages.at(-1)?.text).toBe('Muse 本轮未送达。')
+  expect(room.messages[0]!.failures).toEqual([expect.objectContaining({ botId: 'Muse', delivered: false })])
+  expect(room.messages[0]!.failures![0]).not.toHaveProperty('uncertain')
+})
+
+it('says a send that timed out before the platform confirmed may have arrived, and still posts a late reply', async () => {
+  vi.useFakeTimers()
+  try {
+    fixture('manual', async () => '')
+    const listeners = new Set<(msg: IncomingMessage) => void>()
+    let turn = ''
+    vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
+      onMessage: (listener: (msg: IncomingMessage) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      sendMessage: async (m: OutgoingMessage): Promise<SendReceipt> => {
+        turn = m.conversationId
+        throw new AdapterError('timeout', '等待确认超时')
+      }
+    } as unknown as PlatformAdapter)
+    await submitBrief('room', '@Muse review')
+    let state = useRooms.getState().rooms[0]!
+    expect(state.messages.at(-1)?.text).toBe('Muse 本轮可能已送达，未确认。')
+    expect(state.messages[0]!.failures).toEqual([expect.objectContaining({ botId: 'Muse', delivered: false, uncertain: true })])
+    for (const listener of listeners) listener({ id: 'late', accountId: 'Muse', conversationId: turn, text: 'late answer', createdAt: 2 } as IncomingMessage)
+    vi.advanceTimersByTime(3_000)
+    state = useRooms.getState().rooms[0]!
+    expect(state.messages[0]!.failures).toEqual([])
+    expect(state.messages.map((m) => m.text)).toEqual(['@Muse review', 'late answer'])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('treats an adapter no-reply error as delivered', async () => {

@@ -7,6 +7,7 @@ export const desktopNotices: Record<string, string> = {
   "{0} 中未包含任何 MCP 服务": "{0} does not contain any MCP services",
   "{0} 已收到消息，本轮还没有回复。": "{0} received the message but hasn’t replied yet.",
   "{0} 必须为对象": "{0} must be an object.",
+  "{0} 本轮可能已送达，未确认。": "{0} may have received the message, but it wasn’t confirmed.",
   "{0} 本轮未送达。": "The message wasn’t delivered to {0}.",
   "@{0} 正忙或已断开连接": "@{0} is busy or disconnected.",
   "⚠️ **Grok Bot 执行中断 ({0})**：{1}": "⚠️ **Grok Bot stopped ({0})**: {1}",
