@@ -2,7 +2,7 @@ import type { AttachmentMeta } from '@adapters/types'
 import { isFinal, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import {
   RELAY_HOPS_DEFAULT, briefText, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
-  relayPrompt, relayStart, reviewMaterial, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
+  relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
   type PromptBase, type RelayReply, type WorkflowStage
 } from './roomWorkflow'
 
@@ -91,10 +91,11 @@ export async function runReview(deps: WorkflowDeps): Promise<void> {
     const stage = reviewStageAt(position, position + remaining)
     const previous = sections.join('\n\n')
     const material = previous ? reviewMaterial(previous, position, member.platform, `review-stage-${position}-${member.botId}`) : undefined
+    const note = material ? reviewNote(previous, material, member.name) : undefined
     const [result] = await runBatch(deps, [member], () => ({
       prompt: reviewPrompt({ ...promptBase(room, member, deps.trigger), stage, total: position + remaining, previous: material?.inline }),
       attachments: [...(deps.trigger.attachments ?? []), ...(material?.attachments ?? [])],
-      stage
+      stage: note ? { ...stage, note } : stage
     }))
     if (!result) return // 已达轮数上限
     if (!result.reply) {
@@ -111,7 +112,7 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
   if (!room) return
   const maxHops = clampRelayHops(room.relayHops) ?? RELAY_HOPS_DEFAULT
   const visited = new Set<string>()
-  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string } }> =
+  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string; note?: string } }> =
     relayStart(deps.trigger.text, room.members, deps.isOnline).map((member) => ({ member }))
   for (let hop = 0; wave.length; hop++) {
     for (const { member } of wave) visited.add(member.botId)
@@ -120,14 +121,14 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
     const settled = await runBatch(deps, wave.map((w) => w.member), (member) => ({
       prompt: relayPrompt({ ...promptBase(room, member, deps.trigger), hop, maxHops, from: fromOf.get(member.botId), visitedNames }),
       attachments: hop === 0 ? deps.trigger.attachments : undefined,
-      stage: { kind: 'relay', index: hop }
+      stage: { kind: 'relay', index: hop, ...(fromOf.get(member.botId)?.note ? { note: fromOf.get(member.botId)!.note } : {}) }
     }))
     const replies: RelayReply[] = settled.flatMap(({ member, reply }) =>
       reply && !isFinal(reply.text) ? [{ botId: member.botId, name: member.name, text: reply.text }] : [])
     if (settled.length < wave.length || settled.some(({ reply }) => reply && isFinal(reply.text))) return
     const roster = deps.room()?.members ?? room.members
     wave = relayNext(replies, roster, visited, hop, maxHops)
-      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt } }))
+      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt, note: relayNote(t.from.name, t.from.text) } }))
   }
 }
 

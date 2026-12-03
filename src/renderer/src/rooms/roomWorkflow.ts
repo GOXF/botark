@@ -21,6 +21,8 @@ export interface WorkflowStage {
   kind: 'parallel' | 'draft' | 'review' | 'final' | 'relay'
   /** review：第几阶段（从 1 起）；relay：第几跳（0 = 用户点名的第一棒）。 */
   index: number
+  /** 气泡下一行的说明：前稿走附件 / 被截断、接力只收到前 600 字。 */
+  note?: string
 }
 
 export const RELAY_HOPS_DEFAULT = 2
@@ -176,6 +178,20 @@ export function reviewMaterial(text: string, stageNo: number, platform: Platform
   }
   if (length <= REVIEW_INLINE_MAX) return { inline: text, attachments: [], truncated: false }
   return { inline: `${clip(text, REVIEW_INLINE_MAX)}\n\n（前稿共 ${length} 字，已截断，只给出前 ${REVIEW_INLINE_MAX} 字）`, attachments: [], truncated: true }
+}
+
+/** 评审：前稿怎么交给这位成员（附件 / 截断）；直接内联全文时没有说明。 */
+export function reviewNote(previous: string, material: ReviewMaterial, memberName: string): string | undefined {
+  const length = charCount(previous).toLocaleString('en-US')
+  const file = material.attachments[0]
+  if (file) return `前稿 ${length} 字，已作为附件 ${file.name} 发给 @${memberName}`
+  if (material.truncated) return `前稿 ${length} 字，已截断，只给 @${memberName} 前 ${REVIEW_INLINE_MAX.toLocaleString('en-US')} 字`
+  return undefined
+}
+
+/** 接力：点名那条回复超过 600 字时，只收到了前 600 字。 */
+export function relayNote(fromName: string, fromText: string): string | undefined {
+  return charCount(fromText) > RELAY_EXCERPT ? `收到 @${fromName} 回复的前 ${RELAY_EXCERPT} 字` : undefined
 }
 
 // ── 阶段提示词（纯函数） ───────────────────────────────

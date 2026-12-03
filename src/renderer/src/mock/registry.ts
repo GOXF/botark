@@ -16,6 +16,7 @@ import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-
 import { V30RoomRoutedMock } from './mocks/v30-room-routed'
 import { V31ProjectRowMock } from './mocks/v31-project-row'
 import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
+import { V32RoomWorkflowRealMock } from './mocks/v32-room-workflow-real'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -38,5 +39,6 @@ export const MOCKS: Record<string, ComponentType> = {
   'v29-proxy-assign-open': V29ProxyAssignOpenMock,
   'v29-proxy-remove-confirm': V29ProxyRemoveConfirmMock,
   'v30-room-routed': V30RoomRoutedMock,
-  'v32-room-workflow': V32RoomWorkflowMock
+  'v32-room-workflow': V32RoomWorkflowMock,
+  'v32-room-workflow-real': V32RoomWorkflowRealMock
 }

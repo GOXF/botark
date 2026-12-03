@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { RoomLiveBubble } from './RoomLiveBubble'
+import { RoomTurnLive } from './RoomParallelLive'
 import { RoomMemberStreams } from './RoomMemberStreams'
 import { useRoomLive } from './roomLive'
 import { livePhrase } from './roomReading'
@@ -69,7 +69,6 @@ function RoomConversation({ id }: { id: string }) {
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
-  const bots = useBotStore((s) => s.bots)
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
@@ -89,10 +88,6 @@ function RoomConversation({ id }: { id: string }) {
 
   if (!room) return <CreateRoom />
 
-  const speakingMember = speaker ? room.members.find((m) => m.name === speaker) : undefined
-  const speakingBot = speakingMember
-    ? bots.find((b) => b.id === speakingMember.botId)
-    : undefined
   const slackDestination = roomSlackDestination(room)
   const slackLabel = (slackDestination?.channel ?? room.slackChannel ?? audience?.replace(/^Slack\s+/, ''))?.trim()
 
@@ -252,7 +247,7 @@ function RoomConversation({ id }: { id: string }) {
               />
 
               {speaker && (
-                <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
+                <RoomTurnLive roomId={id} members={room.members} speaker={speaker}
                   tools={liveTools} onStop={() => stopRoom(id)} />
               )}
               <RoomMemberStreams roomId={id} members={room.members} speaker={speaker} />

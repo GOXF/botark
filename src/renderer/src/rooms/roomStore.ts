@@ -857,10 +857,10 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     })
     : undefined
   let sessionId = member.sessionId
-  const stopLive = trackRoomTurn(room.id, adapter, member.accountId, conversationId, () => sessionId)
+  const stopLive = trackRoomTurn(room.id, adapter, member.accountId, conversationId, () => sessionId, member.botId)
   // Upstream #89: Grok streams its reply on the bridge, not as adapter deltas.
   const stopGrokLive = member.platform === 'grok'
-    ? trackGrokRoomStream(room.id, member.accountId, conversationId, member.agentId, signal)
+    ? trackGrokRoomStream(room.id, member.accountId, conversationId, member.agentId, signal, member.botId)
     : undefined
   const unsubscribe = () => {
     stopMessages()
@@ -990,7 +990,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
   } finally {
     unsubscribe()
-    clearRoomLive(room.id)
+    clearRoomLive(room.id, member.botId)
     useRooms.setState((s) => ({ liveTools: { ...s.liveTools, [room.id]: undefined } }))
     activeAccounts.delete(lockKey)
     signal.removeEventListener('abort', cancel)
