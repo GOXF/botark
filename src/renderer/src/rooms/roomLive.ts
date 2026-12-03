@@ -16,19 +16,62 @@ export interface RoomLive {
   emoji?: string
 }
 
-export const useRoomLive = create<{ live: Record<string, RoomLive | undefined> }>(() => ({ live: {} }))
+/**
+ * `live[roomId]`：房间级（旧接口，向后兼容，最后一个写入的成员）。
+ * `members[roomId][botId]`：GOXF 并行模式下每个成员各自的实时气泡。
+ */
+export const useRoomLive = create<{
+  live: Record<string, RoomLive | undefined>
+  members: Record<string, Record<string, RoomLive> | undefined>
+}>(() => ({ live: {}, members: {} }))
 
-function patch(roomId: string, p: RoomLive): void {
+const sameLive = (a: RoomLive, b: RoomLive) => a.text === b.text && a.line === b.line && a.emoji === b.emoji
+
+function patch(roomId: string, p: RoomLive, memberId?: string): void {
   useRoomLive.setState((s) => {
     const prev = s.live[roomId] ?? {}
     const next = { ...prev, ...p }
-    if (next.text === prev.text && next.line === prev.line && next.emoji === prev.emoji) return s
-    return { live: { ...s.live, [roomId]: next } }
+    const byMember = memberId ? s.members[roomId] ?? {} : undefined
+    const memberPrev = byMember?.[memberId!] ?? {}
+    const memberNext = { ...memberPrev, ...p }
+    const roomNext = memberId ? memberNext : next
+    const roomSame = sameLive(prev, roomNext)
+    const memberSame = !memberId || sameLive(memberPrev, memberNext)
+    if (roomSame && memberSame) return s
+    return {
+      live: roomSame ? s.live : { ...s.live, [roomId]: roomNext },
+      members: memberSame ? s.members : { ...s.members, [roomId]: { ...byMember, [memberId!]: memberNext } }
+    }
   })
 }
 
-export function clearRoomLive(roomId: string): void {
-  useRoomLive.setState((s) => (s.live[roomId] ? { live: { ...s.live, [roomId]: undefined } } : s))
+/** 清空房间的实时状态；给了 memberId 只清这一位（房间级退回仍在写的另一位）。 */
+export function clearRoomLive(roomId: string, memberId?: string): void {
+  useRoomLive.setState((s) => {
+    if (!memberId) {
+      return s.live[roomId] || s.members[roomId] ? { live: { ...s.live, [roomId]: undefined }, members: { ...s.members, [roomId]: undefined } } : s
+    }
+    const byMember = s.members[roomId]
+    if (!byMember?.[memberId] && !s.live[roomId]) return s
+    const rest = Object.fromEntries(Object.entries(byMember ?? {}).filter(([id]) => id !== memberId))
+    const remaining = Object.values(rest)
+    return {
+      live: { ...s.live, [roomId]: remaining.length ? remaining[remaining.length - 1] : undefined },
+      members: { ...s.members, [roomId]: remaining.length ? rest : undefined }
+    }
+  })
+}
+
+/** 成员开始回复：先占一个空气泡（还没有字时也显示「正在回复」）。 */
+export function startMemberLive(roomId: string, memberId: string): void {
+  useRoomLive.setState((s) => s.members[roomId]?.[memberId]
+    ? s
+    : { members: { ...s.members, [roomId]: { ...s.members[roomId], [memberId]: {} } } })
+}
+
+/** 一位成员的实时气泡（并行时按成员分开）。 */
+export function memberLive(state: { members: Record<string, Record<string, RoomLive> | undefined> }, roomId: string, botId?: string): RoomLive | undefined {
+  return botId ? state.members[roomId]?.[botId] : undefined
 }
 
 /** Joins reply parts by message id; a part only grows (reconnects can resend shorter snapshots). */
@@ -48,22 +91,24 @@ export function trackRoomTurn(
   adapter: Pick<PlatformAdapter, 'subscribe'>,
   accountId: string,
   conversationId: string,
-  sessionId: () => string | undefined
+  sessionId: () => string | undefined,
+  memberId?: string
 ): () => void {
+  clearRoomLive(roomId, memberId)
+  if (memberId) startMemberLive(roomId, memberId)
   if (typeof adapter.subscribe !== 'function') return () => {}
   const parts = new Map<string, string>()
-  clearRoomLive(roomId)
   return adapter.subscribe((event: AdapterEvent) => {
     if (event.type === 'message_delta' || event.type === 'message') {
       const m = event.type === 'message' ? event.message : event
       if (m.conversationId !== conversationId || m.accountId !== accountId) return
       const id = event.type === 'message' ? event.message.id : event.messageId
-      patch(roomId, { text: mergePart(parts, id, m.text ?? '') || undefined })
+      patch(roomId, { text: mergePart(parts, id, m.text ?? '') || undefined }, memberId)
     } else if (event.type === 'activity' && event.accountId === accountId) {
       const own = sessionId()
       if (event.sessionId && own && event.sessionId !== own) return
       const text = event.activity.busy ? event.activity.text?.trim() : ''
-      patch(roomId, { line: text || undefined, emoji: (text && event.activity.emoji) || undefined })
+      patch(roomId, { line: text || undefined, emoji: (text && event.activity.emoji) || undefined }, memberId)
     }
   })
 }
@@ -77,7 +122,8 @@ export function trackGrokRoomStream(
   accountId: string,
   conversationId: string,
   agentId: string | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  memberId?: string
 ): () => void {
   const parts = new Map<string, string>()
   return getBridge()?.grok?.onEvent?.((event) => {
@@ -87,6 +133,6 @@ export function trackGrokRoomStream(
     const text = stripFinalPrefix(event.text)
     if (text.trim()) parts.set(event.messageId, text)
     else parts.delete(event.messageId)
-    patch(roomId, { text: [...parts.values()].join('\n\n') || undefined })
+    patch(roomId, { text: [...parts.values()].join('\n\n') || undefined }, memberId)
   }) ?? (() => {})
 }
