@@ -25,7 +25,7 @@ interface DialogProps {
 }
 
 /**
- * Centered modal. Rises on the shape spring and sinks out in .16s; Radix keeps
+ * Centered modal (BoardUI: white, 1px line, 40% scrim). Scales in from .85 with a blur (300ms) and sinks out in .16s; Radix keeps
  * it mounted until the exit animation ends. Esc, the scrim and the close
  * button all dismiss it.
  */
@@ -46,13 +46,13 @@ export function Dialog({
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
-        <RadixDialog.Overlay className="no-drag fixed inset-0 z-40 bg-black/25 data-[state=closed]:animate-scrim-out data-[state=open]:animate-scrim-in" />
+        <RadixDialog.Overlay className="no-drag fixed inset-0 z-40 bg-black/40 data-[state=closed]:animate-scrim-out data-[state=open]:animate-scrim-in" />
         <RadixDialog.Content
           onOpenAutoFocus={onOpenAutoFocus}
           onCloseAutoFocus={onCloseAutoFocus}
           className={cn(
             'no-drag fixed top-1/2 left-1/2 z-50 flex max-h-[min(88vh,760px)] w-[min(92vw,560px)] -translate-x-1/2 -translate-y-1/2 flex-col',
-            'rounded-2xl border-[0.5px] border-line-strong bg-main shadow-dialog outline-none',
+            'rounded-2xl border border-line bg-canvas shadow-dialog outline-none',
             'data-[state=closed]:animate-dialog-sink data-[state=open]:animate-dialog-rise',
             className
           )}

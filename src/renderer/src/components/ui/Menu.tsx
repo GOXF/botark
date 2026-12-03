@@ -5,7 +5,7 @@ import { useOverlayLock } from '@/lib/overlay'
 
 /**
  * Thin styling layer over Radix DropdownMenu: arrow keys, typeahead and Esc
- * come from Radix; menus pop in on the tap spring and fade out in .12s.
+ * come from Radix; menus scale in from .95 with a 2px blur (150ms) and fade out in .12s.
  */
 export function Menu({ onOpenChange, open: openProp, ...props }: ComponentProps<typeof DropdownMenu.Root>) {
   const [openState, setOpenState] = useState(false)
@@ -25,7 +25,7 @@ export function Menu({ onOpenChange, open: openProp, ...props }: ComponentProps<
 export const MenuTrigger = DropdownMenu.Trigger
 
 export const MENU_SURFACE =
-  'rounded-xl border-[0.5px] border-line-strong bg-main p-1.5 shadow-pop outline-none'
+  'rounded-2xl border border-line-strong bg-surface p-2 shadow-pop outline-none'
 
 export function MenuContent({ className, sideOffset = 6, ...props }: ComponentProps<typeof DropdownMenu.Content>) {
   return (
@@ -54,8 +54,8 @@ export function MenuItem({
   return (
     <DropdownMenu.Item
       className={cn(
-        'flex min-h-[30px] cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-[13px] leading-[18px] text-ink outline-none select-none',
-        'transition-colors duration-100 data-[disabled]:opacity-35 data-[highlighted]:bg-hover',
+        'flex min-h-8 cursor-default items-center gap-2 rounded-lg p-2 text-[13px] leading-[18px] text-ink outline-none select-none',
+        'transition-colors duration-150 data-[disabled]:text-ink-disabled data-[highlighted]:bg-surface-hover',
         '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-ink-secondary',
         danger && 'text-status-error [&_svg]:text-status-error',
         className
@@ -71,12 +71,12 @@ export function MenuItem({
 export function MenuLabel({ className, ...props }: ComponentProps<typeof DropdownMenu.Label>) {
   return (
     <DropdownMenu.Label
-      className={cn('px-2 pt-1 pb-1 text-[12px] text-ink-muted', className)}
+      className={cn('px-2 pt-1 pb-1 text-[12px] font-medium text-ink-muted', className)}
       {...props}
     />
   )
 }
 
 export function MenuSeparator({ className, ...props }: ComponentProps<typeof DropdownMenu.Separator>) {
-  return <DropdownMenu.Separator className={cn('mx-2 my-1 h-[0.5px] shrink-0 bg-line-strong', className)} {...props} />
+  return <DropdownMenu.Separator className={cn('-mx-2 my-1.5 h-px shrink-0 bg-line-strong', className)} {...props} />
 }

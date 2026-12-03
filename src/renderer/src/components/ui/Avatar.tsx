@@ -131,7 +131,7 @@ export function AccountAvatar({
       <span
         aria-hidden
         className={cn(
-          'grid place-items-center rounded-full bg-sunken font-semibold tracking-wide text-ink-secondary ring-1 ring-line select-none',
+          'grid place-items-center rounded-full bg-line-hover font-semibold tracking-wide text-ink-secondary select-none dark:bg-active',
           ACCOUNT_SIZES[size]
         )}
       >

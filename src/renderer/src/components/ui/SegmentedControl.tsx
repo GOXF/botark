@@ -49,7 +49,7 @@ export function SegmentedControl<T extends string = string>({
       role="tablist"
       aria-label={ariaLabel}
       className={cn(
-        'no-drag relative inline-flex items-center rounded-[11px] bg-hover p-0.5 select-none',
+        'no-drag relative inline-flex items-center rounded-xl bg-hover p-0.5 select-none',
         pill && 'rounded-full',
         fullWidth && 'flex w-full',
         className
@@ -72,7 +72,7 @@ export function SegmentedControl<T extends string = string>({
       {glide.thumb && (
         <span
           aria-hidden
-          className={cn('pointer-events-none absolute top-0.5 bottom-0.5 rounded-[9px] bg-surface shadow-float', pill && 'rounded-full')}
+          className={cn('pointer-events-none absolute top-0.5 bottom-0.5 rounded-lg bg-surface shadow-hairline', pill && 'rounded-full')}
           style={glide.thumb}
         />
       )}
@@ -89,12 +89,12 @@ export function SegmentedControl<T extends string = string>({
             tabIndex={active ? 0 : -1}
             onClick={() => onValueChange(opt.value)}
             className={cn(
-              'press relative inline-flex min-w-0 items-center justify-center rounded-[9px] font-medium tracking-tight whitespace-nowrap transition-colors outline-none',
-              'disabled:pointer-events-none disabled:opacity-35',
+              'press relative inline-flex min-w-0 items-center justify-center rounded-lg tracking-tight whitespace-nowrap transition-colors duration-200 outline-none',
+              'disabled:pointer-events-none disabled:text-ink-disabled',
               fullWidth && 'flex-1',
               pill && 'rounded-full',
               ITEM_SIZES[size],
-              active ? 'text-ink' : 'text-ink-secondary hover:text-ink'
+              active ? 'font-medium text-ink' : 'text-ink-muted hover:text-ink'
             )}
           >
             {opt.icon && <span className="flex shrink-0 items-center [&_svg]:size-3.5">{opt.icon}</span>}
