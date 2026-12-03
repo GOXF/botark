@@ -113,7 +113,7 @@ export function ExternalConfirmHost() {
   )
 }
 
-function ConfirmBody({ config, name }: { config: ExternalCliConfig; name: string }) {
+export function ConfirmBody({ config, name }: { config: ExternalCliConfig; name: string }) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-start gap-2.5">

@@ -46,8 +46,12 @@ function Row({ icon, name, hint, onClick }: { icon: ReactNode; name: string; hin
 }
 
 /** The 「外部成员」 group under the platform list (desktop only: it runs in main). */
-export function ExternalPlatformRows({ onPick }: { onPick: (kind: ExternalKind) => void }) {
-  if (!getBridge()?.external) return null
+export function ExternalPlatformRows({ onPick, available = Boolean(getBridge()?.external) }: {
+  onPick: (kind: ExternalKind) => void
+  /** Defaults to "the desktop bridge is there"; the screenshot mock forces it on. */
+  available?: boolean
+}) {
+  if (!available) return null
   return (
     <>
       <p className="mt-3 mb-1 px-2.5 text-[11px] font-medium text-ink-muted">外部成员</p>

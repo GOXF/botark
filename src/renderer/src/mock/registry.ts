@@ -16,6 +16,7 @@ import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-
 import { V30RoomRoutedMock } from './mocks/v30-room-routed'
 import { V31ProjectRowMock } from './mocks/v31-project-row'
 import { V33ExternalConfirmMock, V33ExternalFormsMock } from './mocks/v33-external-agents'
+import { V33bExternalRealMock } from './mocks/v33b-external-real'
 import { V32RoomContextMock } from './mocks/v32-room-context'
 import { V32bRoomContextLiveMock } from './mocks/v32b-room-context-live'
 import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
@@ -44,6 +45,7 @@ export const MOCKS: Record<string, ComponentType> = {
   'v30-room-routed': V30RoomRoutedMock,
   'v33-external-forms': V33ExternalFormsMock,
   'v33-external-confirm': V33ExternalConfirmMock,
+  'v33b-external-real': V33bExternalRealMock,
   'v32-room-context': V32RoomContextMock,
   'v32b-room-context-live': V32bRoomContextLiveMock,
   'v32-room-workflow': V32RoomWorkflowMock,
