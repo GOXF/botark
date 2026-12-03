@@ -34,6 +34,7 @@ import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
+import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, roomContextFingerprint, withRoomContext } from './roomContext'
 
 export interface RoomTurnProgress {
   turn: number
@@ -158,7 +159,11 @@ export const useRooms = create<RoomState>()(
                 finalId: typeof r.finalId === 'string' ? r.finalId : undefined,
                 createdAt: typeof r.createdAt === 'number' ? r.createdAt : undefined,
                 handoffChain: Array.isArray(r.handoffChain) ? r.handoffChain.filter((x): x is string => typeof x === 'string') : undefined,
-                handoffUnread: r.handoffUnread === true ? true : undefined
+                handoffUnread: r.handoffUnread === true ? true : undefined,
+                memberRoles: normalizeMemberRoles(r.memberRoles),
+                sharedSkills: normalizeSharedSkills(r.sharedSkills),
+                sharedContext: normalizeSharedContext(r.sharedContext),
+                topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined
               }))
           : []
         return { ...current, rooms: safeRooms }
@@ -458,6 +463,7 @@ export function clearRoomTranscript(id: string) {
     messages: [],
     finalId: undefined,
     brief: '',
+    topicStartId: undefined,
     members: r.members.map((m) => ({ ...m, ...freshRoomSession(m.platform) }))
   }))
 }
@@ -901,6 +907,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
       }))
     const contextMember = member.sessionId || hermesSessionKey ? member : { ...member, cursor: 0 }
     let prompt = turnPrompt(room, contextMember, trigger, seat)
+    // GOXF 群共享背景：只在指纹变了或会话新建/重置时整段注入（roomContext.ts）。
+    prompt = withRoomContext(prompt, room, contextMember, sessionId ?? hermesSessionKey, refusesRoomFrame(member.platform))
     // GOXF: the administrator (or the 总控 seat) sees what each teammate is doing, so it can summarise and reassign.
     if (member.botId === room.coordinatorId || seat) {
       const team = teamStatusBlock(snapshotMembers(room.members, member.botId))
@@ -972,6 +980,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     const finalBubble = member.platform === 'grok' && tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {
       text, finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
+      contextFingerprint: roomContextFingerprint(room, member.botId, resolvedSessionId ?? hermesSessionKey) || undefined,
       mediaSource: roomMediaSource([...incoming.values()], member, resolvedSessionId),
       tools: [...tools.values()], media, widgets: widgets.snapshot()
     }
@@ -1293,9 +1302,9 @@ export async function submitBrief(
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||
-        storedMember.hermesSessionKey !== reply.hermesSessionKey)
+        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.contextFingerprint !== reply.contextFingerprint)
         ? latest.members.map((m) => m === storedMember ? {
-          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey
+          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
         } : m)
         : latest.members
       useRooms.setState((s) => ({

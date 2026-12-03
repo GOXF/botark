@@ -3,6 +3,7 @@ import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
+import { topicStartIndex, type SharedSkill } from './roomContext'
 
 export interface RoomMember {
   botId: string
@@ -13,6 +14,8 @@ export interface RoomMember {
   sessionId?: string
   hermesSessionKey?: string
   cursor: number
+  /** GOXF 群共享背景：这位成员已收到的背景指纹（roomContext.ts）。 */
+  contextFingerprint?: string
 }
 
 export function freshRoomSession(platform: PlatformId) {
@@ -98,6 +101,13 @@ export interface CollabRoom {
   handoffChain?: string[]
   /** A handed-over requirement arrived and has not been opened yet. */
   handoffUnread?: boolean
+  /** GOXF 群共享背景（roomContext.ts）：botId → 视角文字，如「安全审查」。 */
+  memberRoles?: Record<string, string>
+  sharedSkills?: SharedSkill[]
+  /** 群背景文字，上限 8000 字。 */
+  sharedContext?: string
+  /** 「新话题」分界消息的 id；提示词只带它之后的消息。 */
+  topicStartId?: string
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
@@ -314,9 +324,10 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
       ? stripFinalPrefix(message.text) : message.text
     return `[${message.author}] ${messageWithReferences(message, text)}`
   }
-  const start = Math.max(member.cursor, room.messages.length - 20)
+  const topicStart = topicStartIndex(room)
+  const start = Math.max(member.cursor, room.messages.length - 20, topicStart)
   const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
-  const missedBrief = briefIndex >= member.cursor && briefIndex < start ? room.messages[briefIndex] : undefined
+  const missedBrief = briefIndex >= Math.max(member.cursor, topicStart) && briefIndex < start ? room.messages[briefIndex] : undefined
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
   const recent = room.messages.slice(start)
   const context = recent
@@ -360,9 +371,10 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
  * workspace part is added by the caller per platform).
  */
 function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
-  const start = Math.max(member.cursor, room.messages.length - 20)
+  const topicStart = topicStartIndex(room)
+  const start = Math.max(member.cursor, room.messages.length - 20, topicStart)
   const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
-  const brief = room.messages.findLast(isHumanRoomMessage)
+  const brief = room.messages.slice(topicStart).findLast(isHumanRoomMessage)
   const others = room.members.filter((m) => m.botId !== member.botId)
   const roster = others.map((m) => {
     const about = seat.profiles?.[m.botId]?.replace(/\s+/g, ' ').trim().slice(0, 60)
