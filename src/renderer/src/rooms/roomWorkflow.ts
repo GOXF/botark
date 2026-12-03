@@ -57,7 +57,7 @@ export function stageLabel(stage: WorkflowStage): string {
 
 // ── @全体 ─────────────────────────────────────────────
 
-const everyone = new RegExp(`${mentionStartPattern}(?:全体成员|全体|所有人|大家|all|everyone)(?![\\p{L}\\p{N}_])`, 'iu')
+const everyone = new RegExp(`${mentionStartPattern}(?:全体成员|全体|所有人|大家|all|everyone)(?![\\p{Script=Latin}\\p{N}_])`, 'iu')
 const codeOrQuote = /```[\s\S]*?(?:```|$)|`[^`\n]*`|^[\p{Zs}\t]*>[^\n]*/gmu
 
 /** 「@全体 / @所有人 / @all / @everyone」（代码和引用里的不算）。 */
@@ -174,6 +174,7 @@ export function reviewMaterial(text: string, stageNo: number, platform: Platform
   if (sendableAttachments(platform, [file]).length) {
     return { inline: `（前稿共 ${length} 字，全文见附件 ${attachmentLabel(file)}）\n\n开头：\n${clip(text, 300)}`, attachments: [file], truncated: false }
   }
+  if (length <= REVIEW_INLINE_MAX) return { inline: text, attachments: [], truncated: false }
   return { inline: `${clip(text, REVIEW_INLINE_MAX)}\n\n（前稿共 ${length} 字，已截断，只给出前 ${REVIEW_INLINE_MAX} 字）`, attachments: [], truncated: true }
 }
 
