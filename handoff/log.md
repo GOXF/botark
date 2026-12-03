@@ -490,3 +490,4 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 
 - 2026-12-01 17:35 北京 · Hark/GOXF · 合并 #49（93671a6，squash）：群聊「谁来答」总控、备用总控与原因行。门槛：typecheck 0；vitest 1259 过 3 跳过；design:check 0；build 0；fixture 9/9。未真机。下一步第 2 步简短回复、第 3 步界面先出效果图。
 - 2026-12-02 12:00 北京 · Hark/fulsome_smile.3b · 合并 #52（f18c639）更新卡透明浮层、#53（98fbb12）项目行悬停图标浮层；merge-check 全绿，未真机验证。
+- 2026-12-03 北京 · #54 合并（9d6c160）：Hark 额度面板每分钟及每次回复后刷新，失败显示「刷新失败」。未真机。
