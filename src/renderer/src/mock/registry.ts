@@ -22,6 +22,7 @@ import { V32bRoomContextLiveMock } from './mocks/v32b-room-context-live'
 import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
 import { V32RoomWorkflowRealMock } from './mocks/v32-room-workflow-real'
 import { V34ReskinAfterMock, V34ReskinBeforeMock } from './mocks/v34-reskin-room'
+import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -52,5 +53,7 @@ export const MOCKS: Record<string, ComponentType> = {
   'v32-room-workflow': V32RoomWorkflowMock,
   'v32-room-workflow-real': V32RoomWorkflowRealMock,
   'v34-reskin-before': V34ReskinBeforeMock,
-  'v34-reskin-after': V34ReskinAfterMock
+  'v34-reskin-after': V34ReskinAfterMock,
+  'v35-thinking-loader': V35ThinkingLoaderMock,
+  'v35-token-notify': V35TokenNotifyMock
 }
