@@ -3,6 +3,7 @@ import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
+import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
 
 export interface RoomMember {
   botId: string
@@ -67,6 +68,8 @@ export interface RoomMessage {
   }>
   /** GOXF: the user's emoji reactions, kept locally. */
   reactions?: string[]
+  /** GOXF 工作流：这条回复在并行 / 评审 / 接力里的阶段（roomWorkflow.ts）。 */
+  stage?: WorkflowStage
   /** GOXF: a member's reply posted from another of its projects (not this room's session). */
   sourceConversationId?: string
   /** That project's title when it was posted. */
@@ -98,6 +101,10 @@ export interface CollabRoom {
   handoffChain?: string[]
   /** A handed-over requirement arrived and has not been opened yet. */
   handoffUnread?: boolean
+  /** GOXF 协作工作流；缺省 = 'default'（现有调度不变）。 */
+  workflow?: RoomWorkflow
+  /** GOXF 接力模式最多几跳（1–3），缺省 2。 */
+  relayHops?: number
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
