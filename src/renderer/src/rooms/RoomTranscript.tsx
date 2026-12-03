@@ -43,6 +43,7 @@ import { RoomSourceLine } from './RoomSourceLine'
 import { useOpenRoomDocument } from './RoomReadingPane'
 import { RoomDayDivider } from './RoomScrollControls'
 import { dayBreaks } from './roomReading'
+import { isNewTopicMarker, NewTopicDivider } from './RoomContextUi'
 import { RoomStageNote, RoomStageTag } from './RoomStageTag'
 
 export { ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
@@ -106,6 +107,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
   const [copied, setCopied] = useState(false)
   const openDoc = useOpenRoomDocument(roomId, member, bot)
 
+  if (isNewTopicMarker(message)) return <NewTopicDivider />
   if (message.notice) {
     return <RoomNoticeRow roomId={roomId} message={message} />
   }
