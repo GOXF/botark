@@ -15,6 +15,7 @@ import { V29ProxyAssignOpenMock, V29ProxyAssignPageMock, V29ProxyRemoveConfirmMo
 import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-pool-steps'
 import { V30RoomRoutedMock } from './mocks/v30-room-routed'
 import { V31ProjectRowMock } from './mocks/v31-project-row'
+import { V33ExternalConfirmMock, V33ExternalFormsMock } from './mocks/v33-external-agents'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -36,5 +37,7 @@ export const MOCKS: Record<string, ComponentType> = {
   'v29-proxy-assign-page': V29ProxyAssignPageMock,
   'v29-proxy-assign-open': V29ProxyAssignOpenMock,
   'v29-proxy-remove-confirm': V29ProxyRemoveConfirmMock,
-  'v30-room-routed': V30RoomRoutedMock
+  'v30-room-routed': V30RoomRoutedMock,
+  'v33-external-forms': V33ExternalFormsMock,
+  'v33-external-confirm': V33ExternalConfirmMock
 }
