@@ -21,6 +21,7 @@ export type PlatformId =
   | 'cue'
   | 'ds-bot'
   | 'gemini'
+  | 'external'
 
 /** Connection state of a single platform account. */
 export type ConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'
@@ -91,6 +92,8 @@ export interface OutgoingMessage {
   replyTimeoutMs?: number
   /** Optional abort signal (e.g. Collaboration Room Stop) to cancel waiting for the turn. */
   signal?: AbortSignal
+  /** GOXF: room id, so a local-command member runs in that room's workspace directory. */
+  workspaceScope?: string
 }
 
 export interface SendReceipt {

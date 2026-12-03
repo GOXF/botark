@@ -20,7 +20,9 @@ const SUPPORT: Record<PlatformId, AttachmentSupport> = {
   gemini: 'gemini',
   hermes: 'images',
   'ds-bot': 'images',
-  antigravity: 'none'
+  antigravity: 'none',
+  // GOXF 外部成员: text only; files reach it by name in the prompt.
+  external: 'none'
 }
 
 export function attachmentSupport(platform: PlatformId): AttachmentSupport {

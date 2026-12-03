@@ -83,6 +83,14 @@ export const PLATFORMS: readonly PlatformDescriptor[] = [
     availability: 'available',
     monogram: 'DS',
     homeUrl: 'http://127.0.0.1:8797/mcp'
+  },
+  {
+    // GOXF 外部成员: main process + adapter are in; the add-bot form waits for the mock to be approved.
+    id: 'external',
+    name: '外部成员',
+    description: 'OpenAI 兼容 API 或本地命令行工具 · 作为 Bot 进群聊',
+    availability: 'coming-soon',
+    monogram: 'Ex'
   }
 ]
 

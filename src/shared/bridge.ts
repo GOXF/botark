@@ -313,6 +313,8 @@ export interface VaultBridge {
 
 export interface BotHubBridge {
   readonly gemini?: import('./gemini').GeminiBridge
+  /** GOXF 外部成员 (OpenAI-compatible API / local command). */
+  readonly external?: import('./externalAgents').ExternalBridge
   /** Node-style platform string, e.g. "darwin", "win32", "linux". */
   readonly platform: string
   readonly setDisplayLocale?: (locale: import('./displayLocale').DisplayLocale) => void
