@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { ipcMain, WebContentsView, type BrowserWindow, type IpcMainEvent } from 'electron'
+import { ipcMain, WebContentsView, type BrowserWindow, type IpcMainEvent, type WebContents } from 'electron'
 import { GOXF_NOTICE_CHANNELS, NOTICE_OVERLAY_PAD, NOTICE_OVERLAY_WIDTH } from '@shared/goxfNotice'
 
 /**
@@ -18,6 +18,16 @@ export function noticeBounds(content: { width: number; height: number }, stackHe
   // Never 0: a zero-size view may stop laying out and the stack could never report its height.
   const height = stackHeight > 0 ? Math.min(stackHeight + NOTICE_OVERLAY_PAD, content.height) : 1
   return { x: content.width - width, y: content.height - height, width, height }
+}
+
+/**
+ * The overlay views' own renderers. They are child views, not windows, so a broadcast that walks
+ * BrowserWindow.getAllWindows() misses them; anything the update cards listen to must go here too.
+ */
+export function noticeOverlayContents(): WebContents[] {
+  const out: WebContents[] = []
+  for (const { view } of overlays.values()) if (!view.webContents.isDestroyed()) out.push(view.webContents)
+  return out
 }
 
 function layout(win: BrowserWindow): void {
