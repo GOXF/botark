@@ -11,7 +11,7 @@ export interface HarkAskView {
   /** Set when the ask is a site sign-in BotArk can fill natively (POST /secrets, then tool-response {secretId}). */
   login?: { scope: string; label: string; fields: string[] }
   /** Set when the ask wants one key / token (saved to the Hark vault as an api_key, then its id handed to the tool). */
-  secret?: { scope: string; label: string; placeholder?: string }
+  secret?: { scope: string; label: string; placeholder?: string; type?: string; field?: string }
   /** Hark's own line under the title (where to find the value). */
   hint?: string
   /** secure_screen one-time code: saved to the vault like a login (type one_time_code), then its id handed over. */
@@ -84,10 +84,14 @@ export function secretSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['secret'] 
     if (/login|one_time_code|card|payment|cvv|cvc/i.test(screenType) || !/api[-_ ]?key|token|secret|key/i.test(screenType)) return undefined
     const input = screenComponents(a).find((c) => /input/i.test(str(c['type'])))
     const placeholder = input ? str(input['placeholder']) || str(input['label']) || undefined : undefined
+    // GOXF 2026-12-04: POST /secrets wants the form's own field id (Hark's api_key form uses "value"), not a guessed name.
+    const field = input ? str(input['id']) : ''
     return {
       scope: str(sc.secret['scope']) || sc.site || a.domain || '',
       label: str(sc.secret['label']) || str(sc.secret['name']) || a.prompt || 'API key',
-      ...(placeholder ? { placeholder } : {})
+      type: screenType,
+      ...(placeholder ? { placeholder } : {}),
+      ...(/^[\w.-]{1,40}$/.test(field) ? { field } : {})
     }
   }
   const req = ((a.raw?.['request'] ?? a.raw?.['userInputRequest'] ?? a.raw) || {}) as Record<string, unknown>
