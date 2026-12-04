@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FileArchive, FileCode, FileText, FolderOpen, Globe, Loader2, Maximize2, X } from 'lucide-react'
+import { Download, ExternalLink, FileArchive, FileCode, FileText, FolderOpen, Globe, Loader2, Maximize2, Package, Sheet, X } from 'lucide-react'
 import { downloadPercent, formatDownloadSize, type GoxfDownloadEvent } from '@shared/goxfDownload'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
@@ -7,15 +7,17 @@ import { cn } from '@/lib/cn'
 import type { FileKind, FileKindInfo } from './fileKind'
 
 const ICON: Record<FileKind, typeof FileText> = {
-  html: Globe, pdf: FileText, markdown: FileCode, text: FileCode, office: FileText, archive: FileArchive, other: FileText
+  html: Globe, pdf: FileText, markdown: FileCode, table: Sheet, text: FileCode, office: FileText, archive: FileArchive, program: Package, other: FileText
 }
 const TILE: Record<FileKind, string> = {
   html: 'bg-accent-50 text-accent-600',
   pdf: 'bg-status-error/10 text-status-error-ink',
   markdown: 'bg-status-online/10 text-status-online-ink',
+  table: 'bg-status-online/10 text-status-online-ink',
   text: 'bg-status-online/10 text-status-online-ink',
   office: 'bg-hover text-ink-muted',
   archive: 'bg-hover text-ink-muted',
+  program: 'bg-status-attention/10 text-status-attention-ink',
   other: 'bg-hover text-ink-muted'
 }
 
@@ -59,7 +61,7 @@ function Subtitle({ info, progress }: { info: FileKindInfo; progress?: GoxfDownl
 export function TypedFileCard(p: TypedFileCardProps) {
   const { info, progress } = p
   const Icon = ICON[info.kind]
-  const primary = info.previewable ? (info.fullscreen ? p.onFullscreen : p.onPreview) : p.onSystemOpen
+  const primary = info.previewable ? (info.fullscreen ? p.onFullscreen : p.onPreview) : info.systemOpen ? p.onSystemOpen : p.onDownload
   const systemLabel = info.kind === 'html' ? desktopCopy('在系统浏览器打开', 'Open in browser') : desktopCopy('用系统程序打开', 'Open with system app')
   return (
     <div className="flex w-full items-center gap-3 p-2.5">
@@ -78,7 +80,7 @@ export function TypedFileCard(p: TypedFileCardProps) {
         )}
         {info.previewable && !info.fullscreen && (
           <Button size="sm" variant="secondary" onClick={p.onPreview}>
-            <FileText /> {desktopCopy('侧栏阅读', 'Read in pane')}
+            {info.kind === 'table' ? <Sheet /> : <FileText />} {info.kind === 'table' ? desktopCopy('表格查看', 'View table') : desktopCopy('侧栏阅读', 'Read in pane')}
           </Button>
         )}
         {info.previewable ? (
@@ -87,7 +89,7 @@ export function TypedFileCard(p: TypedFileCardProps) {
               {p.opening ? <Loader2 className="animate-spin" /> : <ExternalLink />}
             </IconButton>
           )
-        ) : (
+        ) : info.systemOpen && (
           <Button size="sm" variant="secondary" disabled={p.opening} onClick={p.onSystemOpen}>
             {p.opening ? <Loader2 className="animate-spin" /> : <ExternalLink />} {desktopCopy('系统打开', 'Open')}
           </Button>

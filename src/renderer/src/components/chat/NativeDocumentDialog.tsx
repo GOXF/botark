@@ -5,6 +5,7 @@ import { Dialog } from '@/components/ui/Dialog'
 import { Button } from '@/components/ui/Button'
 import { MarkdownText } from './MarkdownText'
 import { DocumentFullscreen } from './DocumentFullscreen'
+import { CsvTable } from './CsvTable'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { t } from '@/lib/i18n'
@@ -37,6 +38,10 @@ function isTextMime(mime: string): boolean {
   return mime.startsWith('text/') ||
     mime === 'image/svg+xml' ||
     /^application\/(?:[^/]+\+)?(?:json|xml|markdown|javascript|x-javascript|x-sh|x-yaml|yaml)$/.test(mime)
+}
+
+function prettyJson(text: string): string {
+  try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text }
 }
 
 function base64Bytes(base64: string) {
@@ -431,6 +436,10 @@ export function DocumentCanvasPane({
     lowerName.endsWith('.html') ||
     lowerName.endsWith('.htm') ||
     Boolean(target.html)
+  // GOXF: CSV/TSV as a table, JSON pretty-printed.
+  const isCsv = mime === 'text/csv' || /\.csv(?:[?#].*)?$/i.test(lowerName)
+  const isTsv = mime === 'text/tab-separated-values' || /\.tsv(?:[?#].*)?$/i.test(lowerName)
+  const isJson = mime === 'application/json' || /\.json(?:[?#].*)?$/i.test(lowerName)
   const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif|bmp)(?:[?#].*)?$/i.test(lowerName)
   const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv|avi)(?:[?#].*)?$/i.test(lowerName)
   const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|flac)(?:[?#].*)?$/i.test(lowerName)
@@ -463,7 +472,7 @@ export function DocumentCanvasPane({
         </div>
 
         <div className="no-drag flex shrink-0 items-center gap-1">
-          {(isMarkdown || isHtml) && (
+          {(isMarkdown || isHtml || isCsv || isTsv) && (
             <div className="mr-1 flex rounded-lg bg-hover p-0.5 text-[11.5px]">
               <button
                 type="button"
@@ -556,6 +565,12 @@ export function DocumentCanvasPane({
             src={binaryBlobUrl}
             className="h-full min-h-[560px] w-full rounded-2xl border border-line bg-white shadow-soft"
           />
+        ) : mode === 'rendered' && (isCsv || isTsv) && content ? (
+          <CsvTable text={content} tsv={isTsv} />
+        ) : mode === 'rendered' && isJson && content ? (
+          <pre className="overflow-auto rounded-2xl border border-line bg-sunken p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
+            {prettyJson(content)}
+          </pre>
         ) : mode === 'rendered' && isMarkdown ? (
           <article className="mx-auto max-w-[640px] rounded-2xl border border-line bg-surface px-7 py-6 text-[14.5px] leading-[1.7] text-ink shadow-soft">
             <MarkdownText

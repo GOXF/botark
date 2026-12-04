@@ -8,7 +8,10 @@ const PARTS: ChatMediaPart[] = [
   { kind: 'file', path: 'https://example.com/a/report.pdf', name: '线路周报-2026-12-04.pdf' },
   { kind: 'file', path: 'https://example.com/a/notes.md', name: 'notes.md' },
   { kind: 'file', path: 'https://example.com/a/raw-logs.zip', name: 'raw-logs.zip' },
-  { kind: 'file', path: 'https://example.com/a/plan.docx', name: '方案.docx' }
+  { kind: 'file', path: 'https://example.com/a/plan.docx', name: '方案.docx' },
+  { kind: 'file', path: 'https://example.com/a/loss.csv', name: '丢包明细.csv' },
+  { kind: 'file', path: 'https://example.com/a/budget.xlsx', name: '预算.xlsx' },
+  { kind: 'file', path: 'https://example.com/a/tool.exe', name: 'probe-tool.exe' }
 ]
 const TOOLS = [{ id: 't1', name: 'send_file', status: 'done', summary: '发送 att-monitor.html 等 5 个文件' }] as unknown as ChatToolCall[]
 
