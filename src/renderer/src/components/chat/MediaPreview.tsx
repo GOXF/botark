@@ -1,8 +1,7 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { memo, useEffect, useMemo, useState } from 'react'
-import { Download, FileText, Film, FolderOpen, Image as ImageIcon, Maximize2, Music, X, ZoomIn } from 'lucide-react'
-import { downloadPercent, formatDownloadSize, type GoxfDownloadEvent } from '@shared/goxfDownload'
-import { Button } from '@/components/ui/Button'
+import { Download, FileText, Film, Image as ImageIcon, Music, ZoomIn } from 'lucide-react'
+import type { GoxfDownloadEvent } from '@shared/goxfDownload'
 import { ImageLightbox, ImageOverlayButton, LIGHTBOX_ATTR } from './ImageLightbox'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
@@ -11,6 +10,8 @@ import { t } from '@/lib/i18n'
 import { useBotStore } from '@/store/botStore'
 import type { ChatMediaPart, ChatMessage } from '@/types'
 import type { NativeDocumentTarget } from './NativeDocumentDialog'
+import { TypedFileCard } from './TypedFileCard'
+import { fileKind } from './fileKind'
 
 type MediaScope = Pick<NativeDocumentTarget, 'agentId' | 'sessionId'>
 
@@ -96,6 +97,14 @@ function needsAuthProxyHttpUrl(path: string): boolean {
     /^https?:\/\/(?:[^/]*\.)?chatgpt\.com\/backend-api\//i.test(trimmed) ||
     /^https?:\/\/(?:[^/]*\.)?(?:cue\.im|api\.manus\.im|api\.manus\.ai)\//i.test(trimmed)
   )
+}
+
+/** The system picks the app by extension, so make sure the temp file has one. */
+function withExtension(name: string, mimeType?: string): string {
+  if (/\.[a-z0-9]{1,8}$/i.test(name)) return name
+  const mime = (mimeType || '').toLowerCase()
+  const ext = mime.includes('html') ? 'html' : mime === 'application/pdf' ? 'pdf' : mime.includes('markdown') ? 'md' : mime.startsWith('text/') ? 'txt' : ''
+  return ext ? `${name}.${ext}` : name
 }
 
 function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
@@ -605,6 +614,7 @@ export const MediaPreview = memo(function MediaPreview({
 }) {
   useDesktopLocale()
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
+  const [openingKey, setOpeningKey] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   // GOXF: http(s) files stream to Downloads in main with progress + size, instead of base64 over IPC.
   const [progress, setProgress] = useState<Record<string, GoxfDownloadEvent>>({})
@@ -658,6 +668,29 @@ export const MediaPreview = memo(function MediaPreview({
     }
   }
 
+  // GOXF: HTML goes to the default browser, everything else to its registered app.
+  const handleSystemOpen = async (part: ChatMediaPart) => {
+    const key = part.path || part.name || ''
+    const opener = getBridge()?.goxfOpenFile
+    if (!opener) return
+    setOpeningKey(key)
+    setDownloadError(null)
+    try {
+      const rawPath = (part.path || '').trim()
+      const fetched = accountId ? await fetchPlatformMediaBytes(accountId, part, scope) : null
+      const res = fetched?.dataBase64
+        ? await opener.open({ name: withExtension(fetched.filename || part.name || rawPath.split('/').pop() || 'file', fetched.mimeType || part.mimeType), dataBase64: fetched.dataBase64 })
+        : isHttp(rawPath) && !needsAuthProxyHttpUrl(rawPath)
+          ? await opener.open({ url: rawPath })
+          : { ok: false, error: desktopCopy('这个文件没法交给系统打开，请先下载', 'This file cannot be opened directly; download it first') }
+      if (!res.ok) setDownloadError(res.error || 'Open failed')
+    } catch (error) {
+      setDownloadError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setOpeningKey(null)
+    }
+  }
+
   const allImages = parts.length >= 2 && parts.every((p) => looksLikeImage(p))
 
   return (
@@ -665,17 +698,14 @@ export const MediaPreview = memo(function MediaPreview({
       <ul
         className={cn(
           'mb-1.5 max-w-[78%] gap-1.5',
-          allImages ? cn('flex flex-wrap', mine && 'justify-end') : 'flex flex-col'
+          allImages ? cn('flex flex-wrap', mine && 'justify-end') : 'flex w-full max-w-[560px] flex-col'
         )}
         aria-label={t('Media')}
       >
       {parts.map((part) => {
         const isHttpUrl = isHttp(part.path)
-        const subtitle = isHttpUrl
-          ? part.mimeType || desktopCopy("可预览 / 下载文件", "Files you can preview or download")
-          : part.path
         const key = part.path || part.name || 'part'
-        const openPart = () => {
+        const openPart = (fullscreen: boolean) => {
           if (!accountId || !onOpenDoc) return
           onOpenDoc({
             accountId,
@@ -683,14 +713,16 @@ export const MediaPreview = memo(function MediaPreview({
             path: part.path,
             mimeType: part.mimeType,
             agentId: scope?.agentId,
-            sessionId: scope?.sessionId
+            sessionId: scope?.sessionId,
+            fullscreen
           })
         }
         return (
           <li
             key={key}
             className={cn(
-              'overflow-hidden rounded-xl border border-line bg-surface shadow-soft',
+              'overflow-hidden border border-line bg-surface shadow-soft',
+              looksLikeImage(part) || looksLikeAudio(part) || looksLikeVideo(part) ? 'rounded-xl' : 'rounded-2xl',
               // A lone image hugs its own width instead of stretching the card (blank strip on the right).
               !allImages && looksLikeImage(part) && 'w-fit max-w-full self-start'
             )}
@@ -702,74 +734,19 @@ export const MediaPreview = memo(function MediaPreview({
             ) : looksLikeVideo(part) ? (
               <WorkspaceAV part={part} accountId={accountId} scope={scope} kind="video" />
             ) : (
-              <div className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12px]">
-                <button
-                  type="button"
-                  onClick={openPart}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-85"
-                >
-                  <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-50 text-accent-600">
-                    <FileText className="size-4" aria-hidden />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block max-w-56 truncate font-medium text-ink">
-                      {part.name || part.path}
-                    </span>
-                    {(() => {
-                      const p = progress[key]
-                      if (!p) return (
-                        <span className="block truncate text-caption text-ink-muted" title={subtitle}>
-                          {subtitle}
-                        </span>
-                      )
-                      const pct = downloadPercent(p.received, p.total)
-                      const label = p.state === 'done' ? `已下载 · ${formatDownloadSize(p.total || p.received, 0)}`
-                        : p.state === 'error' ? `下载失败 · ${p.error ?? ''}`
-                        : p.state === 'cancelled' ? '已取消'
-                        : `${pct === null ? '' : pct + '% · '}${formatDownloadSize(p.received, p.total)}`
-                      return (
-                        <span className="block min-w-48">
-                          <span className="block truncate text-caption tabular-nums text-ink-muted" role="status">{label}</span>
-                          {p.state === 'progress' && (
-                            <span className="mt-1 block h-1 overflow-hidden rounded-full bg-sunken">
-                              <span className={cn('block h-full rounded-full bg-accent-500 transition-[width]', pct === null && 'w-1/3 animate-pulse')}
-                                style={pct === null ? undefined : { width: `${pct}%` }} />
-                            </span>
-                          )}
-                        </span>
-                      )
-                    })()}
-                  </span>
-                </button>
-                <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={openPart}
-                    className="text-accent-600"
-                  >
-                    <Maximize2 /> {desktopCopy("预览", "Preview")}
-                  </Button>
-                  {progress[key]?.state === 'progress' ? (
-                    <Button size="sm" variant="secondary" onClick={() => void downloads?.cancel(key)}>
-                      <X /> 取消
-                    </Button>
-                  ) : progress[key]?.state === 'done' && progress[key]?.path ? (
-                    <Button size="sm" variant="secondary" onClick={() => void downloads?.reveal(progress[key]!.path!)}>
-                      <FolderOpen /> 打开文件夹
-                    </Button>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={downloadingKey === key}
-                      onClick={() => void handleDirectDownload(part)}
-                    >
-                      <Download /> {downloadingKey === key ? desktopCopy("下载中…", "Downloading…") : desktopCopy("下载", "Download")}
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <TypedFileCard
+                name={part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || part.path}
+                info={fileKind(part.name || part.path, part.mimeType)}
+                progress={progress[key]}
+                downloading={downloadingKey === key}
+                opening={openingKey === key}
+                onPreview={() => openPart(false)}
+                onFullscreen={() => openPart(true)}
+                onSystemOpen={() => void handleSystemOpen(part)}
+                onDownload={() => void handleDirectDownload(part)}
+                onCancel={() => void downloads?.cancel(key)}
+                onReveal={(path) => void downloads?.reveal(path)}
+              />
             )}
           </li>
         )
