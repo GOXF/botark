@@ -9,6 +9,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { BotHubBridge } from '@shared/bridge'
 import { GOXF_UPDATE_CHANNELS, type GoxfUpdateEvent } from '@shared/goxfUpdate'
 import { GOXF_DOWNLOAD_CHANNELS, type GoxfDownloadEvent } from '@shared/goxfDownload'
+import { GOXF_OPEN_FILE_CHANNELS } from '@shared/goxfOpenFile'
 import { GOXF_POPOUT_CHANNELS, type PopoutPatch } from '@shared/goxfPopout'
 import { GOXF_NOTICE_CHANNELS } from '@shared/goxfNotice'
 import { GOXF_INAPP_CHANNELS } from '@shared/goxfInApp'
@@ -167,6 +168,9 @@ const bridge: BotHubBridge = {
       ipcRenderer.on(GOXF_DOWNLOAD_CHANNELS.event, handler)
       return () => ipcRenderer.removeListener(GOXF_DOWNLOAD_CHANNELS.event, handler)
     }
+  },
+  goxfOpenFile: {
+    open: (req) => ipcRenderer.invoke(GOXF_OPEN_FILE_CHANNELS.open, req)
   },
   goxfInApp: {
     open: (req) => ipcRenderer.invoke(GOXF_INAPP_CHANNELS.open, req)
