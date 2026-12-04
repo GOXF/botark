@@ -499,3 +499,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-03 14:29 北京 · 合并 #56（外部 API/本地 CLI 成员+界面）。测试版 dev.564d765（出包中，未真机验）。群聊五项升级全部合完。
 
 - 2026-12-03 16:56 北京 · 合并 #60（更新检查：代理池选节点 4s 超时、直连兜底、检查写 update.log）。测试版 dev.4db2f8f（CI success）。98fbb12 自身卡在检查，需手动解压补丁升级。
+
+- 2026-12-04 10:45 北京 · #63 合并（bf95e84）：Hark 钥匙卡片按表单字段名（value）存保险库，接口 GET /secrets/screen、POST /secrets。vitest 11 过、typecheck 0，未真机。下一步：测试版里保存一次 Server酱 SendKey 确认。
