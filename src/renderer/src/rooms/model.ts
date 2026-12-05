@@ -5,6 +5,7 @@ import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
 import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
+import { isTransientReply } from './transientReply'
 
 export interface RoomMember {
   botId: string
@@ -338,7 +339,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
   const recent = room.messages.slice(start)
   const context = recent
-    .filter((m) => !m.authorBotId || !isToolRequest(m.text))
+    .filter((m) => !m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text)))
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
@@ -380,7 +381,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
 function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
   const topicStart = topicStartIndex(room)
   const start = Math.max(member.cursor, room.messages.length - 20, topicStart)
-  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
+  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text)))
   const brief = room.messages.slice(topicStart).findLast(isHumanRoomMessage)
   const others = room.members.filter((m) => m.botId !== member.botId)
   const roster = others.map((m) => {

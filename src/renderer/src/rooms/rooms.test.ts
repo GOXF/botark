@@ -975,3 +975,32 @@ it('starts a fresh Hark project once when Hark answers forbidden for the old one
   expect(room.messages.some((m) => m.text === '收到')).toBe(true)
   expect(room.messages.some((m) => m.notice)).toBe(false)
 })
+
+it('GOXF #67: a reply that is only a placeholder is not posted, and is not resent', async () => {
+  const calls: OutgoingMessage[] = []
+  fixture('manual', async (msg) => {
+    calls.push(msg)
+    return '正在思考…'
+  })
+  await submitBrief('room', '@Muse 你好')
+  const room = useRooms.getState().rooms[0]!
+  expect(calls).toHaveLength(1)
+  expect(room.messages.some((m) => m.authorBotId && m.text.includes('正在思考'))).toBe(false)
+  const brief = room.messages.find((m) => m.text === '@Muse 你好')!
+  expect(brief.failures?.[0]).toMatchObject({ botId: 'Muse', delivered: true })
+  expect(brief.failures?.[0]?.error).toContain('没有写完')
+})
+
+it('GOXF #67: stored placeholder posts never reach another member\'s prompt', () => {
+  const room: CollabRoom = {
+    id: 'room', title: 'Review', brief: '', members, mode: 'manual', limit: 8,
+    messages: [
+      { id: 'a', author: 'User', text: '问题' },
+      { id: 'b', author: 'Muse', authorBotId: 'Muse', text: '努力思考中...' },
+      { id: 'c', author: 'Muse', authorBotId: 'Muse', text: '答案是 42' }
+    ]
+  }
+  const prompt = turnPrompt(room, members[1]!)
+  expect(prompt).toContain('答案是 42')
+  expect(prompt).not.toContain('努力思考中')
+})
