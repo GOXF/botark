@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { turnErrorText } from './unaskedStop'
+import { looksLikeAbort, turnErrorText } from './unaskedStop'
+import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
@@ -703,7 +704,8 @@ const LATE_REPLY_WINDOW_MS = 20 * 60_000
 
 /** GOXF: a turn that failed, and whether the member had already taken the message. */
 export class RoomTurnError extends Error {
-  constructor(message: string, readonly delivered: boolean) {
+  /** GOXF #66: failureKind.ts; app-made failures are 'app', never guessed from text. */
+  constructor(message: string, readonly delivered: boolean, readonly kind: FailureKind = 'app') {
     super(message)
     this.name = 'RoomTurnError'
   }
@@ -1006,7 +1008,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
     if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
+    const kind: FailureKind = signal.aborted || looksLikeAbort(error) ? 'app' : failureKindOf(error)
+    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered, kind)
   } finally {
     unsubscribe()
     clearRoomLive(room.id, member.botId)
@@ -1088,7 +1091,7 @@ function takeSeat(roomId: string, seat: RoomMember): RoomMember {
 /** Who takes over after `member` failed: 总控 for a member, 备用 / best member for a seat. */
 function seatTakeover(
   roomId: string, routing: SeatContext, item: RoomQueueItem, member: RoomMember, detail: string,
-  text: string, failed: ReadonlySet<string>, auto: boolean
+  text: string, failed: ReadonlySet<string>, auto: boolean, kind?: FailureKind
 ): { member: RoomMember; seat?: SeatTurn['seat']; step: RouteStep } | undefined {
   const { seats } = routing
   if (!item.seat) {
@@ -1101,7 +1104,7 @@ function seatTakeover(
   }
   const after = nextSeat({
     failedSeat: item.seat, failed: member, detail, seats, text,
-    profiles: routing.profiles, lastBotId: routing.lastBotId, tried: failed
+    profiles: routing.profiles, lastBotId: routing.lastBotId, tried: failed, kind
   })
   if (!after) return undefined
   const seat = after.step.seat === 'backup' ? takeSeat(roomId, after.member) : after.member
@@ -1172,10 +1175,11 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
       if (signal.aborted) return
       const detail = error instanceof Error ? error.message : String(error)
       const delivered = error instanceof RoomTurnError && error.delivered
+      const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
       const notice: RoomMessage = {
         id: createId('post'), author: 'BotArk', notice: true, text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
       }
-      const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id }
+      const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id, kind }
       update(id, (r) => ({
         ...r,
         messages: [...r.messages.map((m) => m.id === trigger.id
@@ -1341,13 +1345,15 @@ export async function submitBrief(
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)
         const delivered = error instanceof RoomTurnError && error.delivered
+        // GOXF #66: errors thrown before sending (busy, left the room) are the app's own.
+        const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
           text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
         }
         // GOXF: a human message shows who did not answer under itself, with 再发一次.
         if (isHumanRoomMessage(next.trigger)) {
-          const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id }
+          const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id, kind }
           update(id, (r) => ({
             ...r,
             messages: r.messages.map((m) => m.id === next.trigger.id
@@ -1355,7 +1361,9 @@ export async function submitBrief(
               : m)
           }))
         } else {
-          setError(id, `@${member.name}：${detail}`)
+          // GOXF #66: 平台原文只进日志，群里只用白名单文字；应用自己的报错照原文。
+          if (kind !== 'app') console.warn('[rooms] member turn failed', member.name, detail)
+          setError(id, `@${member.name}：${kind === 'app' ? detail : FAILURE_LABEL[kind]}`)
         }
         // A delivered turn was read: move the cursor so the next turn does not resend the same history.
         const read = (delivered || detail === NO_REPLY_ERROR) && member.sessionId
@@ -1367,10 +1375,12 @@ export async function submitBrief(
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
           // GOXF「谁来答」: a stalled member goes to the 总控; a failed seat to the next seat.
-          const takeover = seatTakeover(id, routing, next, member, detail, text, failed, room.mode === 'auto')
+          const takeover = seatTakeover(id, routing, next, member, detail, text, failed, room.mode === 'auto', kind)
           if (takeover && !isQueued(takeover.member.botId)) {
             addRoute(id, routeId, takeover.step)
             queue.unshift({ member: takeover.member, trigger: next.trigger, seat: takeover.seat, why: routeWhy(takeover.step) })
+          } else if (!takeover && next.seat && !queue.length) {
+            setError(id, `${next.seat === 'backup' ? '备用总控' : '总控'} @${member.name} ${FAILURE_LABEL[kind]}，没有匹配的成员接手，请 @ 一位成员`)
           }
         }
         continue

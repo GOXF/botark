@@ -58,9 +58,20 @@ describe('nextSeat', () => {
     expect(r?.member).toBe(coder)
     expect(routeLineText(r!.step)).toBe('备用总控 @备用 报错，改由打分最高的在线成员 @码农')
   })
-  it('总控 errors with no 备用 → best member', () => {
-    const r = nextSeat({ ...base, seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })
+  it('总控 errors with no 备用 → best member that matched', () => {
+    const r = nextSeat({ ...base, text: '帮我改 React bug', seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })
     expect(r?.step).toMatchObject({ seat: 'member', reason: 'error' })
+  })
+  it('GOXF #66: nobody matched → no 0-score pick', () => {
+    expect(nextSeat({ ...base, seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })).toBeUndefined()
+  })
+  it('GOXF #66: login expired / rate limited / app errors say so, not 额度不足', () => {
+    const auth = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '登录已过期，请重新登录' })
+    expect(routeLineText(auth!.step)).toBe('总控 @总控 登录过期，改由备用总控 @备用')
+    const rate = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '429 Too Many Requests' })
+    expect(routeLineText(rate!.step)).toContain('被限流')
+    const app = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '已达 8 轮上限', kind: 'app' })
+    expect(app!.step.reason).toBe('error')
   })
 })
 
@@ -75,6 +86,8 @@ describe('helpers', () => {
     expect(isQuotaError('今日额度已用完')).toBe(true)
     expect(isQuotaError('429 Too Many Requests')).toBe(true)
     expect(isQuotaError('network error')).toBe(false)
+    expect(isQuotaError('已达 8 轮上限，待回复：@Muse')).toBe(false)
+    expect(isQuotaError('消息长度超出上限')).toBe(false)
   })
   it('older messages keep their #48 line', () => {
     expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 @码农 回答 · 匹配：代码'])

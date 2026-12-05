@@ -6,6 +6,7 @@ import type { RouteStep } from './roomCoordinator'
 import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
 import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
+import type { FailureKind } from './failureKind'
 
 export interface RoomMember {
   botId: string
@@ -71,6 +72,8 @@ export interface RoomMessage {
     delivered?: boolean
     /** The 本轮… notice posted for this failure, removed with it. */
     noticeId?: string
+    /** GOXF #66: why it failed (failureKind.ts); older messages have none. */
+    kind?: FailureKind
   }>
   /** GOXF: the user's emoji reactions, kept locally. */
   reactions?: string[]
