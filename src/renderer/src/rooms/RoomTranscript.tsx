@@ -180,7 +180,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
               <ArkConsensusSealSvg className="size-4 text-status-online" />
               <span className="font-semibold text-status-online-ink">{desktopCopy("共识定稿", "Final answer")}</span>
               <span className="truncate text-ink-muted">· {message.author}</span>
-              <RoomStageTag stage={message.stage} />
+              <RoomStageTag stage={message.stage} text={message.text} />
             </div>
             <div className="flex items-center gap-0.5">
               <button
@@ -216,7 +216,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
           <div className="px-5 py-4 text-[14px] leading-[23px] text-ink">
             <MarkdownText text={cleanText} />
             <RoomMessageWidgets roomId={roomId} message={message} member={member} />
-            <RoomStageNote stage={message.stage} />
+            <RoomStageNote stage={message.stage} text={message.text} />
           </div>
         </div>
         <FinalActions roomId={roomId} message={message} copied={copied} onCopy={copyBody} />
@@ -241,7 +241,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
         <RoomSourceLine message={message} />
         <div className="mb-1 flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
-          <RoomStageTag stage={message.stage} />
+          <RoomStageTag stage={message.stage} text={message.text} />
           {message.createdAt && <span className="text-[11px] text-ink-muted tabular-nums">{formatClock(message.createdAt)}</span>}
           {Boolean(handoffs?.length) && (
             <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-muted">
@@ -253,7 +253,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
 
         {message.tools && message.tools.length > 0 && <ToolChips tools={message.tools} />}
         {cleanText && <RoomReplyBody text={cleanText} onOpenDoc={openDoc} />}
-        <RoomStageNote stage={message.stage} />
+        <RoomStageNote stage={message.stage} text={message.text} />
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
             <MediaParts parts={message.media} accountId={message.mediaSource?.accountId ?? member?.accountId} scope={message.mediaSource}
