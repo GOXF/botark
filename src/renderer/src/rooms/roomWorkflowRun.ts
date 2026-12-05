@@ -2,7 +2,7 @@ import type { AttachmentMeta } from '@adapters/types'
 import { isFinal, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import {
   RELAY_HOPS_DEFAULT, briefText, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
-  relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
+  charCount, relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
   type PromptBase, type RelayReply, type WorkflowStage
 } from './roomWorkflow'
 
@@ -112,7 +112,7 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
   if (!room) return
   const maxHops = clampRelayHops(room.relayHops) ?? RELAY_HOPS_DEFAULT
   const visited = new Set<string>()
-  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string; note?: string } }> =
+  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string; total?: number; note?: string } }> =
     relayStart(deps.trigger.text, room.members, deps.isOnline).map((member) => ({ member }))
   for (let hop = 0; wave.length; hop++) {
     for (const { member } of wave) visited.add(member.botId)
@@ -128,7 +128,7 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
     if (settled.length < wave.length || settled.some(({ reply }) => reply && isFinal(reply.text))) return
     const roster = deps.room()?.members ?? room.members
     wave = relayNext(replies, roster, visited, hop, maxHops)
-      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt, note: relayNote(t.from.name, t.from.text) } }))
+      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt, total: charCount(t.from.text), note: relayNote(t.from.name, t.from.text) } }))
   }
 }
 

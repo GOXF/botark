@@ -255,7 +255,7 @@ export interface RelayPromptInput extends PromptBase {
   hop: number
   maxHops: number
   /** 谁点了你、他回复的前 600 字；起点（hop 0）没有。 */
-  from?: { name: string; excerpt: string }
+  from?: { name: string; excerpt: string; total?: number }
   /** 已经发过言的人（不要再点）。 */
   visitedNames: string[]
 }
@@ -264,7 +264,9 @@ export function relayPrompt(p: RelayPromptInput): string {
   const canPass = p.hop < p.maxHops
   return [
     head(p, p.hop ? `接到第 ${p.hop} 棒接力` : '接力的第一棒'),
-    p.from && `@${p.from.name} 把任务接力给你，他的回复（前 ${RELAY_EXCERPT} 字）：\n${p.from.excerpt}`,
+    p.from && (p.from.total && p.from.total > RELAY_EXCERPT
+      ? `@${p.from.name} 把任务接力给你，他的回复（已截断：原文 ${p.from.total} 字，这里只有前 ${RELAY_EXCERPT} 字；缺的部分需要时请他补充）：\n${p.from.excerpt}`
+      : `@${p.from.name} 把任务接力给你，他的回复：\n${p.from.excerpt}`),
     canPass
       ? `完成你这部分后，如需别人接着做，在回复里写「@成员名 + 要他做的事」，最多点 ${RELAY_PER_HOP} 人；` +
         `已发过言的人不要再点${p.visitedNames.length ? `（${p.visitedNames.map((n) => '@' + n).join('、')}）` : ''}。不需要再接力时第一行写 [FINAL]。`

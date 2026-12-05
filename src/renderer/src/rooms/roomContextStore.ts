@@ -16,6 +16,7 @@ import {
   type SharedSkill
 } from './roomContext'
 import { stopRoom, useRooms } from './roomStore'
+import { withDecision, withMemoryState, withoutDecision } from './roomMemory'
 
 function updateRoom(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
@@ -69,4 +70,23 @@ export function startNewTopic(roomId: string, now = Date.now()) {
   stopRoom(roomId)
   const marker: RoomMessage = { id: createId('post'), author: 'BotArk', notice: true, localOnly: true, text: NEW_TOPIC_TEXT, createdAt: now }
   updateRoom(roomId, (r) => startNewTopicRoom(r, freshRoomSession, marker))
+}
+
+// ---------- GOXF 群记忆（roomMemory.ts）：状态卡、决定记录 ----------
+
+/** 覆盖写状态卡；空文字 = 清掉。 */
+export function setRoomMemoryState(roomId: string, text: string, now = Date.now()) {
+  updateRoom(roomId, (r) => ({ ...r, memory: withMemoryState(r.memory, text, now) }))
+}
+
+/** 追加一条决定（只增）；返回新决定的 id，文字为空时不记。 */
+export function addRoomDecision(roomId: string, text: string, sourceId?: string, now = Date.now()): string | undefined {
+  if (!text.trim()) return undefined
+  const id = createId('decision')
+  updateRoom(roomId, (r) => ({ ...r, memory: withDecision(r.memory, { id, text, at: now, ...(sourceId ? { sourceId } : {}) }) }))
+  return id
+}
+
+export function removeRoomDecision(roomId: string, decisionId: string) {
+  updateRoom(roomId, (r) => ({ ...r, memory: withoutDecision(r.memory, decisionId) }))
 }
