@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { turnPrompt, type CollabRoom } from './model'
 import type { RoomMember } from './model'
 import { decideRoute, isQuotaError, messageRouteSteps, nextSeat, quotedMember, resolveSeatIds, routeLineText } from './roomCoordinator'
 
@@ -78,5 +79,30 @@ describe('helpers', () => {
   })
   it('older messages keep their #48 line', () => {
     expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 @码农 回答 · 匹配：代码'])
+  })
+})
+
+describe('GOXF #70: who answers', () => {
+  it('weak many-words do not hide a clear pick', () => {
+    expect(route('你们谁能改 React 前端的 bug')).toMatchObject({ kind: 'members', members: [coder] })
+  })
+  it('strong many-words still go to the 总控', () => {
+    expect(route('大家分别说一下 React 前端的 bug')).toEqual({ kind: 'coordinator', reason: 'multi' })
+  })
+  it('weak many-words with no pick mean many', () => {
+    expect(route('你们一起看看这个')).toEqual({ kind: 'coordinator', reason: 'multi' })
+  })
+  it('简单派人: @ and quotes as before, anything else to the 总控 without scoring', () => {
+    expect(route('帮我改 React 前端 bug', { simple: true })).toEqual({ kind: 'coordinator', reason: 'unnamed' })
+    expect(route('@文案 写个标题', { simple: true })).toMatchObject({ kind: 'members', members: [writer] })
+    expect(route('看看这条', { simple: true, references: [{ fromBotId: 'b', label: '引用 文案：…' } as never] })).toMatchObject({ kind: 'members', members: [writer] })
+    expect(route('帮我改 bug', { simple: true, seats: {} })).toEqual({ kind: 'none' })
+  })
+  it('several members @-ed in one message each answer only their part', () => {
+    const room = { id: 'r', title: 't', brief: '', members: [coder, writer], mode: 'auto', limit: 8, messages: [] } as unknown as CollabRoom
+    const both = { id: 'q', author: 'User', text: '@码农 改 bug，@文案 写标题', createdAt: 0 }
+    expect(turnPrompt({ ...room, messages: [both] }, coder, both)).toContain('Answer only the part that is for you')
+    const one = { ...both, id: 'q2', text: '@码农 改 bug' }
+    expect(turnPrompt({ ...room, messages: [one] }, coder, one)).not.toContain('Answer only the part that is for you')
   })
 })

@@ -173,6 +173,7 @@ export const useRooms = create<RoomState>()(
                 sharedSkills: normalizeSharedSkills(r.sharedSkills),
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
+                routeMode: r.routeMode === 'simple' || r.routeMode === 'score' ? (r.routeMode as 'simple' | 'score') : undefined,
                 workflow: storedWorkflow(r.workflow),
                 relayHops: clampRelayHops(r.relayHops)
               }))
@@ -446,10 +447,11 @@ export function togglePinRoom(id: string) {
 
 export function updateRoomConfig(
   id: string,
-  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops'>>
+  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode'>>
 ) {
   update(id, (r) => ({
     ...r,
+    ...(patch.routeMode === 'simple' || patch.routeMode === 'score' ? { routeMode: patch.routeMode } : {}),
     ...('workflow' in patch ? { workflow: storedWorkflow(patch.workflow) } : {}),
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
@@ -1255,7 +1257,7 @@ export async function submitBrief(
     if (routing) {
       const decision = decideRoute({
         text, references, members: room.members, profiles: routing.profiles, lastBotId: routing.lastBotId,
-        auto: room.mode === 'auto', seats: routing.seats
+        auto: room.mode === 'auto', seats: routing.seats, simple: room.routeMode === 'simple'
       })
       if (decision.kind === 'members') {
         initial.push(...decision.members)

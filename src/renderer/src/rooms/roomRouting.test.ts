@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RoomMember } from './model'
-import { joinHits, lastAnswerer, pickResponder, routeWords } from './roomRouting'
+import { joinHits, lastAnswerer, pickResponder, rankResponders, routeWords } from './roomRouting'
 
 const member = (botId: string, name: string): RoomMember => ({ botId, name, accountId: botId, platform: 'meta-muse', cursor: 0 })
 const coder = { member: member('a', 'Code Helper'), text: 'Code Helper 写代码、改 bug、TypeScript 和 React 前端' }
@@ -53,5 +53,11 @@ describe('room routing', () => {
     expect(lastAnswerer(messages, 2)).toBe('b')
     expect(lastAnswerer(messages, 3)).toBe('b')
     expect(lastAnswerer([{ id: '1', author: '甲', authorBotId: 'a', text: 'x' }], 1)).toBeUndefined()
+  })
+})
+
+describe('GOXF #70: a member named without @', () => {
+  it('needs no lead when only it was named', () => {
+    expect(rankResponders('让码农写篇文章', [{ member: { botId: 'a', name: '码农', accountId: 'x', platform: 'dot', cursor: 0 }, text: '码农' }, { member: { botId: 'b', name: '文案', accountId: 'y', platform: 'dot', cursor: 0 }, text: '文案 写篇文章' }]).pick?.member.botId).toBe('a')
   })
 })
