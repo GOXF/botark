@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { turnErrorText } from './unaskedStop'
+import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
@@ -60,6 +61,8 @@ interface RoomState {
   /** GOXF: tool calls of the reply being written right now, per room. */
   liveTools: Record<string, MuseToolCall[] | undefined>
   errors: Record<string, string | undefined>
+  /** GOXF #75: when the room's run was paused (not saved; a restart drops the run anyway). */
+  paused?: Record<string, number | undefined>
 }
 
 function legacyRoomStorage(): Storage | undefined {
@@ -388,6 +391,8 @@ type RoomRun = {
   /** The running turn queue and who is answering now, so a follow-up can join this round. */
   queue?: RoomQueueItem[]
   speaker?: RoomMember
+  /** GOXF #75: set while paused; the run waits on it before sending the next turn. */
+  pause?: { promise: Promise<void>; release: () => void; at: number; posts: RoomMessage[] }
 }
 /** GOXF: seat = this turn answers as the 总控 / 备用总控 (roomCoordinator.ts); why = its reason. */
 type RoomQueueItem = { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string }
@@ -418,9 +423,54 @@ function recordHandoff(roomId: string, post: RoomMessage, botId: string) {
   ) }))
 }
 
+/**
+ * GOXF #75: pause the running round. The reply already being written is still taken in; nobody
+ * new is sent anything until resumeRoom. Where the round stood (queue, workflow stage) stays as is.
+ */
+export function pauseRoom(id: string): boolean {
+  const run = runs.get(id)
+  if (!run || run.pause) return false
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => { release = resolve })
+  run.pause = { promise, release, at: Date.now(), posts: [] }
+  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: run.pause!.at } }))
+  return true
+}
+
+/** GOXF #75: carry on from where the round was paused; what was finished is not redone. */
+export function resumeRoom(id: string): boolean {
+  const run = runs.get(id)
+  const pause = run?.pause
+  if (!run || !pause) return false
+  run.pause = undefined
+  if (pause.posts.length) resumeNotes.set(id, resumeNote(pause.posts))
+  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: undefined } }))
+  pause.release()
+  return true
+}
+
+export const isRoomPaused = (id: string) => Boolean(runs.get(id)?.pause)
+
+/** Told once to the next member asked after a resume. */
+const resumeNotes = new Map<string, string>()
+
+function resumeNote(posts: RoomMessage[]): string {
+  return `群聊刚从暂停恢复。暂停期间用户发了这些消息：\n${posts.map((m) => `[${m.author}] ${m.text}`).join('\n')}`
+}
+
+async function waitIfPaused(id: string, signal: AbortSignal) {
+  for (let pause = runs.get(id)?.pause; pause; pause = runs.get(id)?.pause) {
+    await Promise.race([pause.promise, new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))])
+    signal.throwIfAborted()
+  }
+}
+
 export function stopRoom(id: string) {
   const run = runs.get(id)
   runs.delete(id)
+  resumeNotes.delete(id)
+  run?.pause?.release()
+  if (run?.pause) useRooms.setState((s) => ({ paused: { ...s.paused, [id]: undefined } }))
   run?.controller.abort()
   run?.finish()
   useRooms.setState((s) => ({
@@ -923,6 +973,12 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     let prompt = stage ? stage.prompt : turnPrompt(room, contextMember, trigger, seat)
     // GOXF 群共享背景：只在指纹变了或会话新建/重置时整段注入（roomContext.ts）。
     prompt = withRoomContext(prompt, room, contextMember, sessionId ?? hermesSessionKey, refusesRoomFrame(member.platform))
+    // GOXF #75: the first member asked after a resume hears what the person said meanwhile.
+    const resumed = resumeNotes.get(room.id)
+    if (resumed) {
+      resumeNotes.delete(room.id)
+      prompt = `${resumed}\n\n${prompt}`
+    }
     // GOXF: the administrator (or the 总控 seat) sees what each teammate is doing, so it can summarise and reassign.
     if (!stage && (member.botId === room.coordinatorId || seat)) {
       const team = teamStatusBlock(snapshotMembers(room.members, member.botId))
@@ -1111,6 +1167,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
   let turns = 0
   return {
     signal, trigger,
+    waitIfPaused: () => (runs.get(id)?.pause ? waitIfPaused(id, signal) : undefined),
     room: () => roomById(id),
     isOnline: (m) => isConnectedStatus(useBotStore.getState().accounts?.[m.accountId]?.status),
     lockKey: turnLockKey,
@@ -1217,6 +1274,23 @@ export async function submitBrief(
     update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     return
   }
+  // GOXF #75: 「暂停」「继续」typed as the whole message control the round and reach no member.
+  const running = runs.get(id)
+  const control = author === 'User' && !attachments.length && !references.length && !continueFrom ? parseChatControl(text) : undefined
+  if (control === 'pause' || (control === 'resume' && running?.pause)) {
+    const done = control === 'pause' ? pauseRoom(id) : resumeRoom(id)
+    const note = control === 'pause'
+      ? done ? '已暂停，进度已保留。发「继续」接着做。' : running?.pause ? '已经是暂停状态。发「继续」接着做。' : '现在没有进行中的任务，不用暂停。'
+      : '已继续。'
+    update(id, (r) => ({ ...r, messages: [...r.messages, message, { id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] }))
+    return
+  }
+  // GOXF #75: while paused, what the person types waits for the resume instead of stopping the round.
+  if (running?.pause && !continueFrom) {
+    running.pause.posts.push(message)
+    update(id, (r) => ({ ...r, messages: [...r.messages, message] }))
+    return
+  }
   const live = followUp ? runs.get(id) : undefined
   // An @ in the follow-up still starts a new round for the named members.
   const target = live?.queue && (room.members.find((m) => m.botId === room.coordinatorId) ??
@@ -1294,6 +1368,9 @@ export async function submitBrief(
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
     const freshRetried = new Set<string>()
     for (let turn = 0; queue.length; turn++) {
+      // Only await while paused: an extra await here would let a Stop slip in before the first send.
+      if (runs.get(id)?.pause) await waitIfPaused(id, signal)
+      if (!queue.length) break
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
       if (previous) await previous.catch(() => {})
@@ -1479,7 +1556,9 @@ export async function submitBrief(
   } finally {
     if (runs.get(id) === run) {
       runs.delete(id)
+      resumeNotes.delete(id)
       useRooms.setState((s) => ({
+        paused: { ...s.paused, [id]: undefined },
         speakers: { ...s.speakers, [id]: undefined },
         turnProgress: { ...s.turnProgress, [id]: undefined },
         liveTools: { ...s.liveTools, [id]: undefined }

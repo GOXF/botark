@@ -18,7 +18,8 @@ import {
   togglePinRoom,
   updateRoomConfig,
   useRooms,
-  recallRoomMessage
+  recallRoomMessage,
+  isRoomPaused
 } from './roomStore'
 
 const members = ['Muse', 'Dot'].map((name) => ({ name, botId: name, platform: 'dot' as const, accountId: name, cursor: 0 }))
@@ -974,4 +975,75 @@ it('starts a fresh Hark project once when Hark answers forbidden for the old one
   expect(room.members[0]!.sessionId).toBe('new-project')
   expect(room.messages.some((m) => m.text === '收到')).toBe(true)
   expect(room.messages.some((m) => m.notice)).toBe(false)
+})
+
+
+it('GOXF #75: 「暂停」 holds the next member; 「继续」 carries on and tells them what was said meanwhile', async () => {
+  const prompts: Record<string, string[]> = { Muse: [], Dot: [] }
+  fixture('auto', async (msg) => {
+    prompts[msg.accountId!]!.push(msg.text)
+    if (msg.accountId === 'Muse') {
+      void submitBrief('room', '暂停')
+      return '@Dot check the date'
+    }
+    return '[FINAL]\nchecked'
+  })
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(useRooms.getState().rooms[0]!.messages.some((m) => m.author === 'Muse')).toBe(true))
+  await new Promise((r) => setTimeout(r, 10))
+  expect(isRoomPaused('room')).toBe(true)
+  expect(prompts.Dot).toHaveLength(0)
+  await submitBrief('room', '补充：日期按北京时间')
+  expect(prompts.Dot).toHaveLength(0)
+  await submitBrief('room', '继续')
+  await round
+  expect(prompts.Muse).toHaveLength(1)
+  expect(prompts.Dot).toHaveLength(1)
+  expect(prompts.Dot[0]).toContain('群聊刚从暂停恢复')
+  expect(prompts.Dot[0]).toContain('补充：日期按北京时间')
+  const notices = useRooms.getState().rooms[0]!.messages.filter((m) => m.notice).map((m) => m.text)
+  expect(notices).toEqual(['已暂停，进度已保留。发「继续」接着做。', '已继续。'])
+  expect(isRoomPaused('room')).toBe(false)
+})
+
+it('GOXF #75: 「继续」 with nothing paused is an ordinary message; a question about pausing is too', async () => {
+  const send = vi.fn(async () => 'ok')
+  fixture('manual', send)
+  await submitBrief('room', '继续')
+  expect(send).not.toHaveBeenCalled() // manual room, no @: nobody, but not a control either
+  expect(useRooms.getState().rooms[0]!.messages.some((m) => m.notice)).toBe(false)
+  await submitBrief('room', '@Muse 怎么暂停？')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('GOXF #75: stop while paused ends the round', async () => {
+  const send = vi.fn(async (msg: OutgoingMessage) => {
+    if (msg.accountId === 'Muse') { void submitBrief('room', '暂停'); return '@Dot go' }
+    return 'never'
+  })
+  fixture('auto', send)
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(isRoomPaused('room')).toBe(true))
+  stopRoom('room')
+  await round
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(isRoomPaused('room')).toBe(false)
+})
+
+it('GOXF #75: a paused review resumes at the next stage without redoing earlier ones', async () => {
+  const roster = [...members, { ...members[1]!, name: 'Helper', botId: 'helper', accountId: 'helper' }]
+  const calls: string[] = []
+  fixture('auto', async (msg) => {
+    calls.push(msg.accountId!)
+    if (calls.length === 1) void submitBrief('room', '先停一下')
+    return `draft by ${msg.accountId}`
+  }, 8, roster)
+  updateRoomConfig('room', { workflow: 'review' })
+  const round = submitBrief('room', '写一段介绍')
+  await vi.waitFor(() => expect(isRoomPaused('room')).toBe(true))
+  await new Promise((r) => setTimeout(r, 10))
+  expect(calls).toEqual(['Muse'])
+  await submitBrief('room', '继续')
+  await round
+  expect(calls).toEqual(['Muse', 'Dot', 'helper'])
 })
