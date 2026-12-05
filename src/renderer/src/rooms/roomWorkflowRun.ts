@@ -1,7 +1,7 @@
 import type { AttachmentMeta } from '@adapters/types'
 import { isFinal, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import {
-  RELAY_HOPS_DEFAULT, briefText, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
+  RELAY_HOPS_DEFAULT, REVIEW_REPAIR_MAX, briefText, recheckPrompt, repairPrompt, reviewVerdict, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
   relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
   type PromptBase, type RelayReply, type WorkflowStage
 } from './roomWorkflow'
@@ -31,6 +31,8 @@ export interface WorkflowDeps {
   post: (member: RoomMember, reply: WorkflowReply, stage: WorkflowStage, final: boolean) => void
   fail: (member: RoomMember, error: unknown) => void
   setError: (text: string) => void
+  /** GOXF #76：群里加一行 BotArk 提示（不发给成员）。 */
+  notice?: (text: string) => void
 }
 
 type Settled = { member: RoomMember; reply?: WorkflowReply }
@@ -43,11 +45,15 @@ function promptBase(room: CollabRoom, member: RoomMember, trigger: RoomMessage):
  * 一批成员同时发言（Promise.allSettled）。同账号（lockKey 相同）的人分到不同批次串行，
  * 保持 turnLockKey 互斥。各自失败记 fail，不挡别人。超过 limit 的人不发，并报错。
  */
-async function runBatch(deps: WorkflowDeps, members: RoomMember[], turnFor: (m: RoomMember) => WorkflowTurn): Promise<Settled[]> {
+async function runBatch(
+  deps: WorkflowDeps, members: RoomMember[], turnFor: (m: RoomMember) => WorkflowTurn,
+  /** GOXF #76：返工 / 复验不占轮数上限，由 REVIEW_REPAIR_MAX 限住。 */
+  free = false
+): Promise<Settled[]> {
   const settled: Settled[] = []
   for (const batch of lockBatches(members, deps.lockKey)) {
     deps.signal.throwIfAborted()
-    if (!deps.claimTurn(batch)) return settled
+    if (!free && !deps.claimTurn(batch)) return settled
     const results = await Promise.allSettled(batch.map(async (member) => {
       const turn = turnFor(member)
       const reply = await deps.ask(member, turn)
@@ -85,6 +91,9 @@ export async function runReview(deps: WorkflowDeps): Promise<void> {
   const order = reviewOrder(room.members, deps.isOnline)
   const sections: string[] = []
   let position = 0
+  // GOXF #76：最新一版稿的作者和正文（初稿，或返工后的新稿）。
+  let author: RoomMember | undefined
+  let current = ''
   for (const [i, member] of order.entries()) {
     // 初稿没出来时，下一位顶上出初稿；之后按剩余人数排阶段，最后一位定稿。
     const remaining = order.length - i
@@ -104,7 +113,62 @@ export async function runReview(deps: WorkflowDeps): Promise<void> {
     }
     sections.push(`【${stageLabel(stage)} · @${member.name}】\n${result.reply.text}`)
     position++
+    if (stage.kind === 'draft') {
+      author = member
+      current = result.reply.text
+    } else if (stage.kind === 'review') {
+      const revised = await repairLoop(deps, room, stage, member, result.reply.text, author, current, sections)
+      if (revised === null) return
+      current = revised
+    }
   }
+}
+
+/**
+ * GOXF #76：审阅不通过 → 作者按意见改 → 同一位审阅者复验，每段最多 REVIEW_REPAIR_MAX 次。
+ * 返回最新一版稿；null = 被中止（同 runBatch 返回空）。
+ */
+async function repairLoop(
+  deps: WorkflowDeps, room: CollabRoom, stage: WorkflowStage, reviewer: RoomMember, review: string,
+  author: RoomMember | undefined, draft: string, sections: string[]
+): Promise<string | null> {
+  const label = stageLabel(stage)
+  let verdict = reviewVerdict(review)
+  if (!verdict) deps.notice?.(`@${reviewer.name} 的${label} 没有写结论，按通过处理。`)
+  let comments = review
+  for (let attempt = 1; verdict === 'fail'; attempt++) {
+    if (!author || author.botId === reviewer.botId) {
+      deps.notice?.(`${label} 不通过，但没有另一位成员能改稿，已带意见继续。`)
+      break
+    }
+    if (attempt > REVIEW_REPAIR_MAX) {
+      deps.notice?.(`${label} 返工 ${REVIEW_REPAIR_MAX} 次仍未通过，已带意见继续。`)
+      break
+    }
+    const fixer = author
+    const [fixed] = await runBatch(deps, [fixer], () => ({
+      prompt: repairPrompt({ ...promptBase(room, fixer, deps.trigger), reviewer: reviewer.name, attempt, draft, comments }),
+      stage: { kind: 'repair', index: stage.index, attempt }
+    }), true)
+    if (!fixed) return null
+    if (!fixed.reply) {
+      deps.notice?.(`@${fixer.name} 没有交回修改稿，已带意见继续。`)
+      break
+    }
+    draft = fixed.reply.text
+    sections.push(`【${stageLabel({ kind: 'repair', index: stage.index, attempt })} · @${fixer.name}】\n${draft}`)
+    const [checked] = await runBatch(deps, [reviewer], () => ({
+      prompt: recheckPrompt({ ...promptBase(room, reviewer, deps.trigger), author: fixer.name, attempt, comments, revised: draft }),
+      stage: { kind: 'recheck', index: stage.index, attempt }
+    }), true)
+    if (!checked) return null
+    if (!checked.reply) break
+    comments = checked.reply.text
+    sections.push(`【${stageLabel({ kind: 'recheck', index: stage.index, attempt })} · @${reviewer.name}】\n${comments}`)
+    verdict = reviewVerdict(comments)
+    if (!verdict) deps.notice?.(`@${reviewer.name} 的复验没有写结论，按通过处理。`)
+  }
+  return draft
 }
 
 export async function runRelay(deps: WorkflowDeps): Promise<void> {

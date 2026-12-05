@@ -135,3 +135,15 @@ describe('接力：目标与防绕圈', () => {
     expect(relayPrompt({ ...base, hop: 2, maxHops: 2, visitedNames: [] })).toContain('最后一棒')
   })
 })
+
+describe('GOXF #76 reviewVerdict', () => {
+  it('reads the last lines only', async () => {
+    const { reviewVerdict } = await import('./roomWorkflow')
+    expect(reviewVerdict('1. 改标题\n结论：不通过')).toBe('fail')
+    expect(reviewVerdict('没问题\n\n**结论：** 通过')).toBe('pass')
+    expect(reviewVerdict('结论: 未通过\n')).toBe('fail')
+    expect(reviewVerdict('Verdict: PASS')).toBe('pass')
+    expect(reviewVerdict('结论：不通过\na\nb\nc')).toBeUndefined()
+    expect(reviewVerdict('看起来可以通过')).toBeUndefined()
+  })
+})

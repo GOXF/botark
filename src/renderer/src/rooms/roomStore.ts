@@ -1181,7 +1181,10 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
           : m), notice]
       }))
     },
-    setError: (text) => setError(id, text)
+    setError: (text) => setError(id, text),
+    notice: (text) => update(id, (r) => ({
+      ...r, messages: [...r.messages, { id: createId('post'), author: 'BotArk', notice: true, text, createdAt: Date.now() }]
+    }))
   }
 }
 

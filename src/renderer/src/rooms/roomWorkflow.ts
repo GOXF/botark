@@ -18,9 +18,11 @@ export const WORKFLOW_LABELS: Record<RoomWorkflow, string> = {
 
 /** 阶段标签，存在成员回复上（RoomMessage.stage），消息流显示「初稿 / 审阅 / 定稿 / 接力 #1 / 并行」。 */
 export interface WorkflowStage {
-  kind: 'parallel' | 'draft' | 'review' | 'final' | 'relay'
-  /** review：第几阶段（从 1 起）；relay：第几跳（0 = 用户点名的第一棒）。 */
+  kind: 'parallel' | 'draft' | 'review' | 'final' | 'relay' | 'repair' | 'recheck'
+  /** review：第几阶段（从 1 起）；relay：第几跳（0 = 用户点名的第一棒）；repair / recheck：所属审阅阶段。 */
   index: number
+  /** GOXF #76 repair / recheck：这一段的第几次返工（从 1 起）。 */
+  attempt?: number
   /** 气泡下一行的说明：前稿走附件 / 被截断、接力只收到前 600 字。 */
   note?: string
 }
@@ -53,6 +55,8 @@ export function stageLabel(stage: WorkflowStage): string {
     case 'review': return `审阅 #${Math.max(1, stage.index - 1)}`
     case 'final': return '定稿'
     case 'relay': return stage.index ? `接力 #${stage.index}` : '接力起点'
+    case 'repair': return `返工 #${Math.max(1, stage.index - 1)}·第 ${stage.attempt ?? 1} 次`
+    case 'recheck': return `复验 #${Math.max(1, stage.index - 1)}·第 ${stage.attempt ?? 1} 次`
     default: return '并行'
   }
 }
@@ -241,6 +245,7 @@ export function reviewPrompt(p: ReviewPromptInput): string {
     case 'review':
       return [head(p, '负责审阅'), flow,
         '请逐条指出前稿的漏洞、错误和遗漏，每条给出具体的修改建议；不要重写全文，不要写 [FINAL]，也不要 @ 别人。',
+        VERDICT_RULE,
         `用户的需求：\n${p.brief}`, `前稿与已有意见：\n${p.previous ?? ''}`].join('\n\n')
     default:
       return p.total <= 1
@@ -249,6 +254,56 @@ export function reviewPrompt(p: ReviewPromptInput): string {
           '请综合初稿和各条审阅意见，给出最终完整版本（采纳合理意见，不采纳的简述理由）。第一行单独写 [FINAL]。',
           `用户的需求：\n${p.brief}`, `初稿与审阅意见：\n${p.previous ?? ''}`].join('\n\n')
   }
+}
+
+// ── GOXF #76 评审返工与复验（思路参考 w01fb0ss/pibot 的复核步骤，Apache-2.0；代码自写）──
+
+/** 每个审阅阶段最多返工几次；到上限仍不通过就带着意见进入下一段。 */
+export const REVIEW_REPAIR_MAX = 2
+
+const VERDICT_RULE = '最后一行单独写「结论：通过」或「结论：不通过」。不通过时，上面要列出必须改的点；只是建议、不改也行的，写通过。'
+
+export type ReviewVerdict = 'pass' | 'fail'
+
+/** 审阅 / 复验回复里的结论行（只看最后 3 行非空行）；找不到返回 undefined。 */
+export function reviewVerdict(text: string): ReviewVerdict | undefined {
+  const lines = text.split(/\r?\n/u).map((l) => l.trim()).filter(Boolean).slice(-3).reverse()
+  for (const line of lines) {
+    const m = /^[*_#>\s【\[]*(?:结论|审阅结论|复验结论|verdict)[*_\s】\]]*[:：]\s*[*_]*\s*(不通过|未通过|通过|fail|pass)/iu.exec(line)
+    if (m) return /^(?:不通过|未通过|fail)$/iu.test(m[1]!) ? 'fail' : 'pass'
+  }
+  return undefined
+}
+
+export interface RepairPromptInput extends PromptBase {
+  reviewer: string
+  attempt: number
+  /** 当前这一版稿（内联部分）。 */
+  draft: string
+  /** 审阅者的意见。 */
+  comments: string
+}
+
+export function repairPrompt(p: RepairPromptInput): string {
+  return [head(p, '负责按审阅意见返工'),
+    `审阅者 @${p.reviewer} 认为这一版不通过（第 ${p.attempt} 次返工，最多 ${REVIEW_REPAIR_MAX} 次）。请逐条按意见修改，给出完整的新版本；意见不合理的可以不改，但要说明理由。不要写 [FINAL]，也不要 @ 别人。`,
+    `用户的需求：\n${p.brief}`, `当前这一版：\n${p.draft}`, `@${p.reviewer} 的意见：\n${p.comments}`].join('\n\n')
+}
+
+export interface RecheckPromptInput extends PromptBase {
+  author: string
+  attempt: number
+  /** 你上一次的意见。 */
+  comments: string
+  /** 作者改后的新版本（内联部分）。 */
+  revised: string
+}
+
+export function recheckPrompt(p: RecheckPromptInput): string {
+  return [head(p, '负责复验'),
+    `你上次的审阅意见已交给 @${p.author} 修改（第 ${p.attempt} 次）。请只核对你提的问题是否都改好了，不要提新的小问题；没改好的逐条指出。不要写 [FINAL]，也不要 @ 别人。`,
+    VERDICT_RULE,
+    `用户的需求：\n${p.brief}`, `你上次的意见：\n${p.comments}`, `修改后的版本：\n${p.revised}`].join('\n\n')
 }
 
 export interface RelayPromptInput extends PromptBase {
