@@ -5,6 +5,7 @@ import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
 import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
+import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
 
 export interface RoomMember {
   botId: string
@@ -46,6 +47,8 @@ export interface RoomMessage {
   final?: boolean
   handoffBotIds?: string[]
   localOnly?: boolean
+  /** GOXF 群记忆（roomMemory.ts）：只给这位成员看的查询结果，不进其他成员的提示词。 */
+  privateTo?: string
   createdAt?: number
   /** Requirement handed over from another group's [FINAL]; points back to it. */
   handoff?: { roomId: string; messageId: string }
@@ -115,6 +118,8 @@ export interface CollabRoom {
   workflow?: RoomWorkflow
   /** GOXF 接力模式最多几跳（1–3），缺省 2。 */
   relayHops?: number
+  /** GOXF 群记忆（roomMemory.ts）：状态卡、决定记录；成员按需用 room_memory.* 查。 */
+  memory?: RoomMemory
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
@@ -332,11 +337,12 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     return `[${message.author}] ${messageWithReferences(message, text)}`
   }
   const topicStart = topicStartIndex(room)
-  const start = Math.max(member.cursor, room.messages.length - 20, topicStart)
+  const from = Math.max(member.cursor, topicStart)
+  const start = budgetStart(room.messages, from, member.botId)
   const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
   const missedBrief = briefIndex >= Math.max(member.cursor, topicStart) && briefIndex < start ? room.messages[briefIndex] : undefined
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
-  const recent = room.messages.slice(start)
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId))
   const context = recent
     .filter((m) => !m.authorBotId || !isToolRequest(m.text))
     .map(formatPost)
@@ -352,6 +358,9 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
   }
 
   const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
+  const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
+    freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
+  })
   return [
     `Collaboration room: ${room.title}. You are @${member.name}.`,
     `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
@@ -369,6 +378,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
+    memory,
     context
   ].filter(Boolean).join('\n\n')
 }
@@ -379,8 +389,13 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
  */
 function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
   const topicStart = topicStartIndex(room)
-  const start = Math.max(member.cursor, room.messages.length - 20, topicStart)
-  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
+  const from = Math.max(member.cursor, topicStart)
+  const start = budgetStart(room.messages, from, member.botId)
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || !isToolRequest(m.text)))
+  // Hark 等不认 [TOOL] 协议的平台不给查询说明（它们走工作区门户）。
+  const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
+    freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
+  })
   const brief = room.messages.slice(topicStart).findLast(isHumanRoomMessage)
   const others = room.members.filter((m) => m.botId !== member.botId)
   const roster = others.map((m) => {
@@ -396,6 +411,7 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
     '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
     `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
     triggerLine,
+    memory,
     recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n')
 }

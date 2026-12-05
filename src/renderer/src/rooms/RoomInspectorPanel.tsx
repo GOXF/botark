@@ -46,6 +46,7 @@ import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
 import { RoomContextSections } from './RoomContextSections'
+import { RoomMemorySection } from './RoomMemoryUi'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -404,6 +405,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                 </ul>
               </Section>
 
+              {/* GOXF #71 群记忆 */}
+              {!isGlobalAdmin(room) && <RoomMemorySection room={room} />}
               {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>

@@ -45,6 +45,8 @@ import { RoomDayDivider } from './RoomScrollControls'
 import { dayBreaks } from './roomReading'
 import { isNewTopicMarker, NewTopicDivider } from './RoomContextUi'
 import { RoomStageNote, RoomStageTag } from './RoomStageTag'
+import { RoomMemoryQueryLine } from './RoomMemoryUi'
+import { isMemoryQueryMessage } from './roomMemoryView'
 
 export { ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
 
@@ -111,6 +113,8 @@ const RoomMessageRow = memo(function RoomMessageRow({
   if (message.notice) {
     return <RoomNoticeRow roomId={roomId} message={message} />
   }
+  // GOXF #71：成员查群记忆的结果只留一行灰字，点开看内容。
+  if (isMemoryQueryMessage(message)) return <RoomMemoryQueryLine message={message} />
   if (!message.authorBotId && message.author === 'Tool') {
     return <ToolExecutionCard message={message} />
   }

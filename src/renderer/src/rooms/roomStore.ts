@@ -29,6 +29,7 @@ import {
   type RoomReference
 } from './model'
 import { requestedTool } from './toolRequests'
+import { MEMORY_CALLS_PER_TURN, isRoomMemoryTool, memoryCallLabel, normalizeRoomMemory, runRoomMemoryQuery } from './roomMemory'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
@@ -174,7 +175,8 @@ export const useRooms = create<RoomState>()(
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
                 workflow: storedWorkflow(r.workflow),
-                relayHops: clampRelayHops(r.relayHops)
+                relayHops: clampRelayHops(r.relayHops),
+                memory: normalizeRoomMemory(r.memory)
               }))
           : []
         return { ...current, rooms: safeRooms }
@@ -1293,6 +1295,9 @@ export async function submitBrief(
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
     const freshRetried = new Set<string>()
+    // GOXF 群记忆：room_memory 查询不占轮数（freeTurns），每位成员每轮最多 MEMORY_CALLS_PER_TURN 次。
+    let freeTurns = 0
+    const memoryCalls = new Map<string, number>()
     for (let turn = 0; queue.length; turn++) {
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
@@ -1300,7 +1305,7 @@ export async function submitBrief(
       signal.throwIfAborted()
       const current = roomById(id)
       if (!current) break
-      if (turn >= current.limit) {
+      if (turn - freeTurns >= current.limit) {
         setError(id, `已达 ${current.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
         break
       }
@@ -1312,7 +1317,7 @@ export async function submitBrief(
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit: current.limit } }
+        turnProgress: { ...s.turnProgress, [id]: { turn: turn - freeTurns + 1, limit: current.limit } }
       }))
       const postId = createId('post')
       const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
@@ -1418,6 +1423,35 @@ export async function submitBrief(
       }))
       // A follow-up typed during this turn still gets its answer.
       if (done && !queue.some(({ trigger }) => isHumanRoomMessage(trigger))) break
+      // GOXF 群记忆：room_memory.* 在本地查，不弹批准、不占轮数，结果只回给这位成员。
+      const memoryTool = toolRequest ? (() => { try { return requestedTool(post.text) } catch { return undefined } })() : undefined
+      if (memoryTool && isRoomMemoryTool(memoryTool.name)) {
+        freeTurns++
+        const used = (memoryCalls.get(member.botId) ?? 0) + 1
+        memoryCalls.set(member.botId, used)
+        let resultText: string
+        let hitCount: number | undefined
+        try {
+          if (used > MEMORY_CALLS_PER_TURN) {
+            resultText = `本轮查询次数已用完（每轮最多 ${MEMORY_CALLS_PER_TURN} 次），请用已有信息继续。`
+          } else {
+            const found = runRoomMemoryQuery(latest, memoryTool.name, memoryTool.args)
+            resultText = found.text
+            hitCount = found.count
+          }
+        } catch (error) {
+          resultText = `群记忆查询失败：${error instanceof Error ? error.message : String(error)}`
+        }
+        signal.throwIfAborted()
+        const result: RoomMessage = {
+          id: createId('post'), author: 'Tool', text: resultText, createdAt: Date.now(),
+          localOnly: true, privateTo: member.botId,
+          references: [{ label: 'Requested tool', text: memoryCallLabel(member, memoryTool.name, memoryTool.args, hitCount) }]
+        }
+        update(id, (r) => ({ ...r, messages: [...r.messages, result] }))
+        queue.unshift({ member, trigger: result })
+        continue
+      }
       if (toolRequest) {
         let resultText: string
         let toolFailed = false

@@ -738,7 +738,7 @@ it('includes the exact brief, references and assigning post for Hark after a lon
   const room: CollabRoom = {
     id: 'room', title: 'Review', members: issueRoster, mode: 'auto', limit: 24, brief,
     messages: [request, assignment, ...Array.from({ length: 21 }, (_, index) => ({
-      id: `update-${index}`, author: worker!.name, authorBotId: worker!.botId, text: `Update ${index}.`
+      id: `update-${index}`, author: worker!.name, authorBotId: worker!.botId, text: `Update ${index}. ${'detail '.repeat(60)}`
     }))]
   }
 
@@ -794,7 +794,8 @@ it('delivers the exact assigning post and brief after a long queue', async () =>
       const targets = roster.slice(1).map(({ botId }) => botId)
       return `[HANDOFF] ${JSON.stringify(targets)}\n${assignment}`
     }
-    return turn === 22 ? '[FINAL]\nComplete' : 'Progress'
+    // GOXF #71: the prompt window is a character budget, so make the queue long in characters too.
+    return turn === 22 ? '[FINAL]\nComplete' : `Progress ${'detail '.repeat(60)}`
   }, 24, roster)
   await submitBrief('room', brief, { references: [{ label: 'source', text: excerpt }] })
   expect(calls).toHaveLength(23)
@@ -974,4 +975,25 @@ it('starts a fresh Hark project once when Hark answers forbidden for the old one
   expect(room.members[0]!.sessionId).toBe('new-project')
   expect(room.messages.some((m) => m.text === '收到')).toBe(true)
   expect(room.messages.some((m) => m.notice)).toBe(false)
+})
+
+it('GOXF #71: room_memory runs locally, answers only the asker, and does not use a turn', async () => {
+  const run = vi.fn().mockResolvedValue('should not run')
+  vi.stubGlobal('window', { electron: { workspace: { manage: async () => ({ tools: [] }), run } } })
+  const prompts: Array<{ to: string; text: string }> = []
+  const answers = ['@Dot review the SQLite plan', '[TOOL] {"name":"room_memory.search","args":{"query":"SQLite"}}', '[FINAL] Reviewed']
+  fixture('auto', async (msg) => {
+    prompts.push({ to: msg.accountId, text: msg.text })
+    return answers.shift()!
+  }, 2)
+  await submitBrief('room', 'Use SQLite for storage?')
+  const room = useRooms.getState().rooms[0]!
+  expect(run).not.toHaveBeenCalled()
+  expect(useRooms.getState().errors.room).toBeFalsy()
+  const result = room.messages.find((m) => m.author === 'Tool')!
+  expect(result.privateTo).toBe('Dot')
+  expect(result.text).toContain('SQLite')
+  expect(prompts.at(-1)?.to).toBe('Dot')
+  expect(prompts.at(-1)?.text).toContain(result.text)
+  expect(roomMarkdown(room)).toContain('Reviewed')
 })
