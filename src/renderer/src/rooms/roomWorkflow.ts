@@ -275,6 +275,12 @@ export function reviewVerdict(text: string): ReviewVerdict | undefined {
   return undefined
 }
 
+/** GOXF #76 气泡上的结论胶囊：只给审阅 / 复验回复；none = 没写结论（按通过处理）。 */
+export function stageVerdict(stage: WorkflowStage | undefined, text: string): ReviewVerdict | 'none' | undefined {
+  if (stage?.kind !== 'review' && stage?.kind !== 'recheck') return undefined
+  return reviewVerdict(text) ?? 'none'
+}
+
 export interface RepairPromptInput extends PromptBase {
   reviewer: string
   attempt: number

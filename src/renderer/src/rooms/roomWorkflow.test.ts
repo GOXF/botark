@@ -147,3 +147,19 @@ describe('GOXF #76 reviewVerdict', () => {
     expect(reviewVerdict('看起来可以通过')).toBeUndefined()
   })
 })
+
+describe('GOXF #76 stageVerdict（气泡结论胶囊）', () => {
+  it('only review / recheck get a verdict; missing line = none', async () => {
+    const { stageVerdict } = await import('./roomWorkflow')
+    expect(stageVerdict({ kind: 'review', index: 2 }, '1. 时间\n结论：不通过')).toBe('fail')
+    expect(stageVerdict({ kind: 'recheck', index: 2, attempt: 1 }, '改好了\n结论：通过')).toBe('pass')
+    expect(stageVerdict({ kind: 'review', index: 3 }, '看起来可以。')).toBe('none')
+    expect(stageVerdict({ kind: 'repair', index: 2, attempt: 1 }, '结论：不通过')).toBeUndefined()
+    expect(stageVerdict({ kind: 'draft', index: 0 }, '结论：通过')).toBeUndefined()
+    expect(stageVerdict(undefined, '结论：通过')).toBeUndefined()
+  })
+  it('labels repair / recheck with attempt', () => {
+    expect(stageLabel({ kind: 'repair', index: 2, attempt: 1 })).toBe('返工 #1·第 1 次')
+    expect(stageLabel({ kind: 'recheck', index: 2, attempt: 2 })).toBe('复验 #1·第 2 次')
+  })
+})

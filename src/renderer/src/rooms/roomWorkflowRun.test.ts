@@ -165,10 +165,10 @@ describe('GOXF #76 评审返工与复验', () => {
       ['A:draft', 'B:review', 'A:repair', 'B:recheck', 'A:repair', 'B:recheck', 'C:final'])
     expect(log.errors).toEqual(['提示：审阅 #1 返工 2 次仍未通过，已带意见继续。'])
   })
-  it('没有结论行：按通过处理并提示', async () => {
+  it('没有结论行：按通过处理（提示在气泡上，群里不加行）', async () => {
     const { run, log } = harness({ workflow: 'review', members }, '写介绍', (member) => `${member.name} 的意见`)
     await run()
     expect(log.sent.map((s) => s.turn.stage.kind)).toEqual(['draft', 'review', 'final'])
-    expect(log.errors).toEqual(['提示：@B 的审阅 #1 没有写结论，按通过处理。'])
+    expect(log.errors).toEqual([])
   })
 })

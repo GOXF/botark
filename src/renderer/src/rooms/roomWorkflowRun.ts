@@ -134,7 +134,7 @@ async function repairLoop(
 ): Promise<string | null> {
   const label = stageLabel(stage)
   let verdict = reviewVerdict(review)
-  if (!verdict) deps.notice?.(`@${reviewer.name} 的${label} 没有写结论，按通过处理。`)
+  // 没写结论按通过处理；气泡上已标「未给结论」（RoomStageTag），群里不再重复提示。
   let comments = review
   for (let attempt = 1; verdict === 'fail'; attempt++) {
     if (!author || author.botId === reviewer.botId) {
@@ -166,7 +166,6 @@ async function repairLoop(
     comments = checked.reply.text
     sections.push(`【${stageLabel({ kind: 'recheck', index: stage.index, attempt })} · @${reviewer.name}】\n${comments}`)
     verdict = reviewVerdict(comments)
-    if (!verdict) deps.notice?.(`@${reviewer.name} 的复验没有写结论，按通过处理。`)
   }
   return draft
 }
