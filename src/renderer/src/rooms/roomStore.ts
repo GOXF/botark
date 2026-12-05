@@ -1356,7 +1356,9 @@ export async function submitBrief(
               : m)
           }))
         } else {
-          setError(id, `@${member.name}：${detail}`)
+          // GOXF #66: 平台原文只进日志，群里只用白名单文字；应用自己的报错照原文。
+          if (kind !== 'app') console.warn('[rooms] member turn failed', member.name, detail)
+          setError(id, `@${member.name}：${kind === 'app' ? detail : FAILURE_LABEL[kind]}`)
         }
         // A delivered turn was read: move the cursor so the next turn does not resend the same history.
         const read = (delivered || detail === NO_REPLY_ERROR) && member.sessionId

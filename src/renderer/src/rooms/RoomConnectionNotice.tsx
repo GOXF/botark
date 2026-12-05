@@ -9,7 +9,8 @@ import type { RoomMember } from './model'
 import { loginKind, offlineMembers } from './roomConnection'
 
 
-function signIn(member: RoomMember, status: ConnectionStatus | undefined) {
+/** GOXF: the same sign-in entry as one-to-one chats; also used by the member card (#66). */
+export function signIn(member: RoomMember, status: ConnectionStatus | undefined) {
   const store = useBotStore.getState()
   const id = member.accountId
   const kind = loginKind(member.platform)
