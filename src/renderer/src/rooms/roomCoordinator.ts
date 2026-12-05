@@ -14,6 +14,7 @@
 import type { RoomMember, RoomMessage, RoomReference } from './model'
 import { mentions, normalizeMentionName } from './model'
 import { rankResponders, type RouteProfile } from './roomRouting'
+import { FAILURE_LABEL, classifyFailure, type FailureKind } from './failureKind'
 
 export type RouteReason =
   /** The person @-named this member. */
@@ -34,6 +35,10 @@ export type RouteReason =
   | 'quota'
   /** The 总控 (or 备用) errored; the next seat takes over. */
   | 'error'
+  /** GOXF #66: the 总控 (or 备用) was rate limited / logged out / restricted; the next seat takes over. */
+  | 'rate-limit'
+  | 'auth'
+  | 'restricted'
 
 export type RouteSeat = 'member' | 'coordinator' | 'backup'
 
@@ -144,9 +149,15 @@ function memberStep(member: RoomMember, reason: RouteReason): RouteStep {
   return { botId: member.botId, name: member.name, seat: 'member', reason }
 }
 
-/** A platform's error that means the account is out of quota / credits / rate limit. */
+/** A platform's error that means the account is out of quota or rate limited (failureKind.ts). */
 export function isQuotaError(detail: string): boolean {
-  return /额度|配额|用量|次数(?:已)?用完|上限|限额|余额不足|quota|rate.?limit|usage limit|too many requests|\b429\b|credits?|out of (?:messages|tokens)|limit (?:reached|exceeded)/iu.test(detail)
+  const kind = classifyFailure(detail)
+  return kind === 'quota' || kind === 'rate-limit'
+}
+
+/** The route reason for a failed seat. */
+export function failureReason(kind: FailureKind): RouteReason {
+  return kind === 'quota' || kind === 'rate-limit' || kind === 'auth' || kind === 'restricted' ? kind : 'error'
 }
 
 /**
@@ -162,8 +173,10 @@ export function nextSeat(input: {
   profiles: RouteProfile[]
   lastBotId?: string
   tried: ReadonlySet<string>
+  /** GOXF #66: the failure kind when the caller knows it (app errors are never guessed from text). */
+  kind?: FailureKind
 }): { member: RoomMember; step: RouteStep } | undefined {
-  const reason: RouteReason = isQuotaError(input.detail) ? 'quota' : 'error'
+  const reason = failureReason(input.kind ?? classifyFailure(input.detail))
   const base = { reason, from: input.failed.name, fromSeat: input.failedSeat }
   const backup = input.seats.backup
   if (input.failedSeat === 'coordinator' && backup && !input.tried.has(backup.botId)) {
@@ -172,8 +185,13 @@ export function nextSeat(input: {
   const seatIds = new Set([input.seats.coordinator?.botId, backup?.botId])
   const left = input.profiles.filter((p) => !seatIds.has(p.member.botId) && !input.tried.has(p.member.botId))
   const best = rankResponders(input.text, left, input.lastBotId).ranked[0]
-  if (!best) return undefined
+  // GOXF #66: only a member whose name / description matched the message; a 0-score pick is a coin toss.
+  if (!best || !best.words.length) return undefined
   return { member: best.member, step: { botId: best.member.botId, name: best.member.name, seat: 'member', ...base, words: best.words } }
+}
+
+function reasonLabel(reason: RouteReason): string {
+  return reason === 'quota' || reason === 'rate-limit' || reason === 'auth' || reason === 'restricted' ? FAILURE_LABEL[reason] : FAILURE_LABEL.unknown
 }
 
 const SEAT_NAME: Record<RouteSeat, string> = { member: '', coordinator: '总控', backup: '备用总控' }
@@ -190,8 +208,11 @@ export function routeLineText(step: RouteStep): string {
     case 'asked': return `交给总控 ${who} · 你 @ 了总控`
     case 'member-failed': return `交给总控 ${who} · @${step.from} 没有答上`
     case 'quota':
+    case 'rate-limit':
+    case 'auth':
+    case 'restricted':
     case 'error': {
-      const why = step.reason === 'quota' ? '额度不足' : '报错'
+      const why = reasonLabel(step.reason)
       const failed = `${SEAT_NAME[step.fromSeat ?? 'coordinator'] || '成员'} @${step.from} ${why}`
       return step.seat === 'backup' ? `${failed}，改由备用总控 ${who}` : `${failed}，改由打分最高的在线成员 ${who}`
     }
@@ -205,8 +226,11 @@ export function routeWhy(step: RouteStep): string {
     case 'multi': return '这件事需要多位成员'
     case 'asked': return '用户点名找总控'
     case 'member-failed': return `@${step.from} 没有答上，需要你接手`
-    case 'quota': return `@${step.from} 额度不足，由你接手`
-    case 'error': return `@${step.from} 报错，由你接手`
+    case 'quota':
+    case 'rate-limit':
+    case 'auth':
+    case 'restricted':
+    case 'error': return `@${step.from} ${reasonLabel(step.reason)}，由你接手`
     default: return '由你来答'
   }
 }
