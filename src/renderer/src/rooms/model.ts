@@ -7,6 +7,7 @@ import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
 import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
 import type { FailureKind } from './failureKind'
+import { isTransientReply } from './transientReply'
 
 export interface RoomMember {
   botId: string
@@ -347,7 +348,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
   const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId))
   const context = recent
-    .filter((m) => !m.authorBotId || !isToolRequest(m.text))
+    .filter((m) => !m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text)))
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
@@ -394,7 +395,7 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
   const topicStart = topicStartIndex(room)
   const from = Math.max(member.cursor, topicStart)
   const start = budgetStart(room.messages, from, member.botId)
-  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || !isToolRequest(m.text)))
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text))))
   // Hark 等不认 [TOOL] 协议的平台不给查询说明（它们走工作区门户）。
   const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
     freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length

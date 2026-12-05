@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
+import { isTransientReply } from './transientReply'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
@@ -694,6 +695,8 @@ export function moveMemberToRoom(
 }
 
 export const NO_REPLY_ERROR = '已送达，但没有收到回复'
+/** GOXF #67: the platform stopped on a placeholder (正在思考…); the reply never finished. */
+export const UNFINISHED_REPLY_ERROR = '已送达，但回复没有写完（只收到「正在思考」之类的占位话）'
 
 /** GOXF: how long a group turn waits in silence for a reply once the member took the message. */
 export const ROOM_REPLY_TIMEOUT_MS = 10 * 60_000
@@ -740,7 +743,7 @@ function watchLateReply(
     stop()
     const room = roomById(roomId)
     if (!room) return
-    const joined = joinReplyParts([...texts.values()], postedBodies(room.messages, member.botId))
+    const joined = joinReplyParts([...texts.values()].filter((t) => !isTransientReply(t)), postedBodies(room.messages, member.botId))
     const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
     const text = classified?.text.trim()
     const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
@@ -988,10 +991,14 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
         )
     })
     signal.throwIfAborted()
-    const text = joinReplyParts([...replies.values()], postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    // GOXF #67: placeholder bubbles (正在思考… / Thinking…) are not the reply; a reply that is only placeholders is unfinished.
+    const parts = [...replies.values()]
+    const settled = parts.filter((part) => !isTransientReply(part))
+    const text = joinReplyParts(settled, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
     if (!text && !media.length && widgets.empty) {
       watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-      throw new RoomTurnError(NO_REPLY_ERROR, true)
+      // Delivered either way: never resend, the platform may still be writing.
+      throw new RoomTurnError(settled.length < parts.length ? UNFINISHED_REPLY_ERROR : NO_REPLY_ERROR, true)
     }
     const resolvedSessionId = receipt.sessionId || sessionId
     // Upstream #89: a Grok [FINAL] in its own last bubble still ends the round, keeping the bubbles before it.
@@ -1366,7 +1373,7 @@ export async function submitBrief(
           setError(id, `@${member.name}：${kind === 'app' ? detail : FAILURE_LABEL[kind]}`)
         }
         // A delivered turn was read: move the cursor so the next turn does not resend the same history.
-        const read = (delivered || detail === NO_REPLY_ERROR) && member.sessionId
+        const read = (delivered || detail === NO_REPLY_ERROR || detail === UNFINISHED_REPLY_ERROR) && member.sessionId
         update(id, (r) => ({
           ...r,
           messages: [...r.messages, notice],
