@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react'
+import { V39RoomCapMock, V39RoomFailureMock, V39RoomMemoryMock, V39RoomPauseMock, V39RoomReviewMock, V39RoomRoutingMock } from './mocks/v39-rooms-batch'
 import { V17TrayMock } from './mocks/v17-tray'
 import { V19StatusDotMock } from './mocks/v19-status-dot'
 import { V20ProxySubMock } from './mocks/v20-proxy-sub'
@@ -31,6 +32,12 @@ import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-part
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
+  'v39-room-pause': V39RoomPauseMock,
+  'v39-room-cap': V39RoomCapMock,
+  'v39-room-review': V39RoomReviewMock,
+  'v39-room-failure': V39RoomFailureMock,
+  'v39-room-memory': V39RoomMemoryMock,
+  'v39-room-routing': V39RoomRoutingMock,
   'v31-project-row': V31ProjectRowMock,
   'v17-tray': V17TrayMock,
   'v19-status-dot': V19StatusDotMock,
