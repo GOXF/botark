@@ -91,7 +91,11 @@ export function rankResponders(text: string, candidates: RouteProfile[], lastBot
     return { member, score, words: (named ? [member.name.trim(), ...joinHits(text, hits)] : joinHits(text, hits)).slice(0, 4) }
   }).sort((a, b) => b.score - a.score)
   const [best, next] = ranked
-  const clear = candidates.length >= 2 && best && best.score >= MIN_SCORE && best.score - (next?.score ?? 0) >= MIN_LEAD && best.words.length > 0
+  // GOXF #70: a member named in the message (without @) needs no lead, unless the runner-up was named too.
+  const named = (r?: RoutePick) => Boolean(r && r.words[0] === r.member.name.trim() && r.member.name.trim())
+  const lead = best ? best.score - (next?.score ?? 0) : 0
+  const clear = candidates.length >= 2 && best && best.score >= MIN_SCORE && best.words.length > 0 &&
+    (lead >= MIN_LEAD || (lead > 0 && named(best) && !named(next)))
   const contested = !clear && ranked.filter((r) => r.score >= MIN_SCORE && r.words.length > 0).length >= 2
   return { ranked, ...(clear ? { pick: best } : {}), contested }
 }

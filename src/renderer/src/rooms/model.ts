@@ -91,6 +91,8 @@ export const DEFAULT_ROOM_LIMIT = 20
 export const MAX_ROOM_LIMIT = 30
 
 export interface CollabRoom {
+  /** GOXF #70: 'simple' = 简单派人 (@ / quote / else 总控); missing = score by expertise (old rooms). */
+  routeMode?: 'simple' | 'score'
   id: string
   title: string
   pinned?: boolean
@@ -335,6 +337,17 @@ export interface SeatTurn {
   profiles?: Record<string, string>
 }
 
+/**
+ * GOXF #70: the person @-ed several members in one message; each answers only its own part
+ * (after w01fb0ss/pibot's mentionedRouting, Apache-2.0; own code).
+ */
+function sharedAsk(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): string | undefined {
+  if (!trigger || trigger.authorBotId || trigger.notice) return undefined
+  const named = mentions(trigger.text, room.members)
+  if (named.length < 2 || !named.some((m) => m.botId === member.botId)) return undefined
+  return 'This message names several members at once. Answer only the part that is for you; do not hand it on to anyone else, and do not post a bare acknowledgement such as "got it".'
+}
+
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
@@ -385,6 +398,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     (!room.coordinatorId || isCoordinator) &&
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
+    sharedAsk(room, member, trigger),
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
     memory,
     context

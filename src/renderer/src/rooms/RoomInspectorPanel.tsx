@@ -20,6 +20,8 @@ import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { RoomWorkflowSetting } from './RoomWorkflowSetting'
+import { MemberBriefHint, RoomRouteModeSetting } from './RoomRouteModeSetting'
+import { needsBrief } from './roomRouteMode'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -183,6 +185,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       </>
                     )}
                     {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
+                    <RoomRouteModeSetting room={room} />
                     <RoomWorkflowSetting room={room} />
                   </>}
 
@@ -355,6 +358,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                             </button>
                           </div>
                         </div>
+
+                        {bot && !isGlobalAdmin(room) && needsBrief(room, bot.description) && <MemberBriefHint member={m} />}
 
                         {isMoving && (
                           <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-2 text-[11.5px]">
