@@ -37,7 +37,8 @@ import {
   roomSlackDestination,
   setGroupAdministrator,
   updateRoomConfig,
-  useRooms
+  useRooms,
+  MAX_ROOM_LIMIT
 } from './roomStore'
 import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
@@ -191,7 +192,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       value={room.limit}
                       onChange={(limit) => updateRoomConfig(room.id, { limit })}
                       min={1}
-                      max={24}
+                      max={MAX_ROOM_LIMIT}
                       suffix={desktopCopy("轮", " rounds")}
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />

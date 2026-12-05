@@ -17,6 +17,8 @@ import {
   freshRoomSession,
   isGlobalAdmin,
   isHumanRoomMessage,
+  DEFAULT_ROOM_LIMIT,
+  MAX_ROOM_LIMIT,
   isFinal,
   mentions,
   normalizeMentionName,
@@ -41,6 +43,7 @@ import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, ro
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
 import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
+import { roundCapLive, type RoomRoundCap } from './roundCap'
 
 export interface RoomTurnProgress {
   turn: number
@@ -63,6 +66,8 @@ interface RoomState {
   /** GOXF: tool calls of the reply being written right now, per room. */
   liveTools: Record<string, MuseToolCall[] | undefined>
   errors: Record<string, string | undefined>
+  /** GOXF #69: the 「继续 / 调高并继续」 card of the round that stopped at the auto chat limit, per room (memory only). */
+  roundCaps: Record<string, RoomRoundCap | undefined>
 }
 
 function legacyRoomStorage(): Storage | undefined {
@@ -133,6 +138,7 @@ export const useRooms = create<RoomState>()(
       turnProgress: {},
       liveTools: {},
       errors: {},
+      roundCaps: {},
       slackDestinations: {},
       externalAudiences: {}
     }),
@@ -160,7 +166,7 @@ export const useRooms = create<RoomState>()(
                   sanitizeStoredWidgets(r.finalId && m?.id === r.finalId ? { ...m, final: true } : m)
                 ) : [],
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
-                limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
+                limit: typeof r.limit === 'number' && r.limit > 0 ? Math.min(MAX_ROOM_LIMIT, Math.round(r.limit)) : DEFAULT_ROOM_LIMIT,
                 brief: typeof r.brief === 'string' ? r.brief : '',
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
@@ -189,6 +195,51 @@ export const useRooms = create<RoomState>()(
 
 const isConnectedStatus = (status?: ConnectionStatus) =>
   status === 'online' || status === 'attention' || status === 'busy'
+
+export { DEFAULT_ROOM_LIMIT, MAX_ROOM_LIMIT }
+/** A hard stop for one run whatever counts, so nothing loops forever. */
+const RUN_SAFETY_TURNS = 200
+const WORKFLOW_SAFETY_STEPS = 200
+
+/** Does this queued turn count against the room's limit? Only replies to another bot's message do. */
+export function isAutoTurn(item: { trigger: RoomMessage }): boolean {
+  const t = item.trigger
+  if (t.author === 'Tool') return false
+  return Boolean(t.authorBotId || t.notice)
+}
+
+/** GOXF #69: stop at the limit with a card (who is waiting, 继续 / 调高并继续) and keep the queue for it. */
+function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slackDestination?: SlackDestination) {
+  const capId = createId('cap')
+  const waiting = [...new Set(queue.map(({ member }) => member.name))]
+  const afterId = roomById(id)?.messages.at(-1)?.id
+  capQueues.set(id, { capId, queue: [...queue], slackDestination })
+  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { id: capId, limit: room.limit, waiting, afterId } } }))
+}
+
+/**
+ * GOXF #69: the limit card's buttons. Resumes the stopped round from the members still waiting, counting
+ * from zero; with `raiseTo`, first sets the room's limit (群设置) to it. Only the card of the round that just
+ * stopped works (pibot checks `roundLimitId`); an old card folds away and returns false.
+ */
+export async function continueRoundCap(id: string, capId: string, raiseTo?: number): Promise<boolean> {
+  const state = useRooms.getState()
+  const cap = state.roundCaps?.[id]
+  const room = roomById(id)
+  const pending = capQueues.get(id)
+  const running = runs.has(id) || Boolean(state.speakers[id])
+  if (!room || !cap || cap.id !== capId || pending?.capId !== capId || !pending.queue.length ||
+      !roundCapLive(cap, room.messages, running) || (raiseTo !== undefined && raiseTo <= cap.limit)) {
+    if (cap?.id === capId) expireRoundCap(id)
+    return false
+  }
+  if (raiseTo !== undefined) updateRoomConfig(id, { limit: raiseTo })
+  const anchor = room.messages.at(-1)!
+  await submitBrief(id, anchor.text || '…', {
+    author: anchor.author, messageId: anchor.id, resumeQueue: pending.queue, slackDestination: pending.slackDestination
+  })
+  return true
+}
 
 function turnLockKey(member: Pick<RoomMember, 'accountId' | 'agentId'>): string {
   return member.agentId ? `${member.accountId}::${member.agentId}` : member.accountId
@@ -330,7 +381,7 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   const room: CollabRoom = {
     id: createId('room'), title: owner.name + ' · 管理员调度', coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
-    messages: [], brief: '', mode: 'auto', limit: 8, createdAt: Date.now()
+    messages: [], brief: '', mode: 'auto', limit: DEFAULT_ROOM_LIMIT, createdAt: Date.now()
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room.id
@@ -396,6 +447,8 @@ type RoomRun = {
 /** GOXF: seat = this turn answers as the 总控 / 备用总控 (roomCoordinator.ts); why = its reason. */
 type RoomQueueItem = { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string }
 const runs = new Map<string, RoomRun>()
+/** GOXF #69: who was still waiting when a round stopped at the limit, keyed by room; only the card with this id may resume it. */
+const capQueues = new Map<string, { capId: string; queue: RoomQueueItem[]; slackDestination?: SlackDestination }>()
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
@@ -422,7 +475,15 @@ function recordHandoff(roomId: string, post: RoomMessage, botId: string) {
   ) }))
 }
 
+/** GOXF #69: the room moved on, so its limit card folds its buttons away. */
+function expireRoundCap(id: string) {
+  capQueues.delete(id)
+  const cap = useRooms.getState().roundCaps?.[id]
+  if (cap && !cap.expired) useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { ...cap, expired: true } } }))
+}
+
 export function stopRoom(id: string) {
+  expireRoundCap(id)
   const run = runs.get(id)
   runs.delete(id)
   run?.controller.abort()
@@ -458,7 +519,7 @@ export function updateRoomConfig(
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
     ...(patch.limit !== undefined
-      ? { limit: Math.max(1, Math.min(24, Math.round(patch.limit))) }
+      ? { limit: Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(patch.limit))) }
       : {})
   }))
 }
@@ -475,6 +536,7 @@ export function setGroupAdministrator(id: string, botId: string) {
 export function clearRoomTranscript(id: string) {
   stopRoom(id)
   setError(id, undefined)
+  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: undefined } }))
   update(id, (r) => ({
     ...r,
     messages: [],
@@ -548,7 +610,7 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     }
   })
   if (members.length < 2) throw new Error('请至少选择 2 位成员')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw new Error('轮数应为 1–24')
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ROOM_LIMIT) throw new Error(`自动来回上限应为 1–${MAX_ROOM_LIMIT}`)
   const room: CollabRoom = {
     id: createId('room'),
     title: title.trim() || members.map((m) => m.name).join(' · '),
@@ -1126,16 +1188,17 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
     room: () => roomById(id),
     isOnline: (m) => isConnectedStatus(useBotStore.getState().accounts?.[m.accountId]?.status),
     lockKey: turnLockKey,
+    // GOXF #69: planned workflow steps (parallel / review / relay hops) are not bot-to-bot auto chat,
+    // so they never count against the room's limit; WORKFLOW_SAFETY_STEPS only stops a runaway.
     claimTurn: (batch) => {
-      const limit = roomById(id)?.limit ?? 0
-      if (turns + batch.length > limit) {
-        setError(id, `已达 ${limit} 轮上限，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
+      if (turns + batch.length > WORKFLOW_SAFETY_STEPS) {
+        setError(id, `工作流已跑了 ${turns} 步，已停下，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
         return false
       }
       turns += batch.length
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: batch.map((m) => m.name).join('、') },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turns, limit } }
+        turnProgress: { ...s.turnProgress, [id]: undefined }
       }))
       return true
     },
@@ -1201,7 +1264,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
@@ -1214,6 +1277,8 @@ export async function submitBrief(
     followUp?: boolean
     /** GOXF: the post is already in the room (a late reply); start a round with these members on it. */
     continueFrom?: RoomMember[]
+    /** GOXF #69: resume exactly these queued turns (the members waiting when the limit card was shown); counting starts over. */
+    resumeQueue?: RoomQueueItem[]
   } = {}
 ) {
   reconcileRooms(id)
@@ -1227,6 +1292,7 @@ export async function submitBrief(
     ...(handoff ? { handoff } : {})
   }
   if (!start) {
+    expireRoundCap(id)
     update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     return
   }
@@ -1250,7 +1316,7 @@ export async function submitBrief(
   const signal = controller.signal
   runs.set(id, run)
   try {
-    const existing = continueFrom && room.messages.find((m) => m.id === messageId)
+    const existing = (continueFrom || resumeQueue?.length) && room.messages.find((m) => m.id === messageId)
     if (existing) update(id, (r) => ({ ...r, finalId: undefined }))
     else update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
@@ -1263,7 +1329,7 @@ export async function submitBrief(
     // GOXF「谁来答」: only for rooms without the older per-room / global administrator.
     const routing: SeatContext | undefined = existing || coordinator || isGlobalAdmin(room) ? undefined : seatContext(room)
     const routeId = message.id
-    const initial: RoomMember[] = existing ? [...continueFrom] : coordinator ? [coordinator] : []
+    const initial: RoomMember[] = existing ? [...(continueFrom ?? [])] : coordinator ? [coordinator] : []
     let initialSeat: Pick<RoomQueueItem, 'seat' | 'why'> = {}
     if (routing) {
       const decision = decideRoute({
@@ -1288,7 +1354,7 @@ export async function submitBrief(
         ?? room.members[0]
       if (first) initial.push(first)
     }
-    const queue: RoomQueueItem[] =
+    const queue: RoomQueueItem[] = existing && resumeQueue?.length ? [...resumeQueue] :
       initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}), ...initialSeat }))
     run.queue = queue
     if (room.members.length === 0) {
@@ -1306,9 +1372,10 @@ export async function submitBrief(
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
     const freshRetried = new Set<string>()
-    // GOXF 群记忆：room_memory 查询不占轮数（freeTurns），每位成员每轮最多 MEMORY_CALLS_PER_TURN 次。
-    let freeTurns = 0
     const memoryCalls = new Map<string, number>()
+    // GOXF #69: only bot-to-bot auto chat counts (a member @-ing / handing off to another, the 总控's follow-ups
+    // after a failure). The person's message and a member continuing after its own tool result are free.
+    let auto = 0
     for (let turn = 0; queue.length; turn++) {
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
@@ -1316,10 +1383,17 @@ export async function submitBrief(
       signal.throwIfAborted()
       const current = roomById(id)
       if (!current) break
-      if (turn - freeTurns >= current.limit) {
-        setError(id, `已达 ${current.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
+      const counts = isAutoTurn(queue[0]!)
+      if (turn >= RUN_SAFETY_TURNS) {
+        setError(id, `本次已跑了 ${turn} 步，已停下，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
         break
       }
+      if (counts && auto >= current.limit) {
+        // GOXF #69: a card with 「继续 / 调高并继续」 instead of an error line.
+        showRoundCap(id, current, queue, destination)
+        break
+      }
+      if (counts) auto++
       const next = queue.shift()!
       const member = current.members.find((m) => m.botId === next.member.botId)
       if (!member) continue
@@ -1328,7 +1402,7 @@ export async function submitBrief(
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turn - freeTurns + 1, limit: current.limit } }
+        turnProgress: { ...s.turnProgress, [id]: { turn: auto, limit: current.limit } }
       }))
       const postId = createId('post')
       const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
@@ -1346,6 +1420,7 @@ export async function submitBrief(
           update(id, (r) => ({ ...r, members: r.members.map((m) => m.botId === member.botId ? { ...m, ...freshRoomSession(m.platform) } : m) }))
           queue.unshift({ ...next, member: { ...member, ...freshRoomSession(member.platform) } })
           turn--
+          if (isAutoTurn(next)) auto--
           continue
         }
         if (isCoordinator) throw error
@@ -1443,7 +1518,6 @@ export async function submitBrief(
       // GOXF 群记忆：room_memory.* 在本地查，不弹批准、不占轮数，结果只回给这位成员。
       const memoryTool = toolRequest ? (() => { try { return requestedTool(post.text) } catch { return undefined } })() : undefined
       if (memoryTool && isRoomMemoryTool(memoryTool.name)) {
-        freeTurns++
         const used = (memoryCalls.get(member.botId) ?? 0) + 1
         memoryCalls.set(member.botId, used)
         let resultText: string
@@ -1478,8 +1552,8 @@ export async function submitBrief(
           const tool = requestedTool(post.text)
           if (!tool) throw new Error('无效的工具请求')
           requestedToolName = tool.name
-          if (turn + 1 >= latest.limit) {
-            setError(id, `已达 ${latest.limit} 轮上限，工具 ${tool.name} 尚未执行。`)
+          if (turn + 1 >= RUN_SAFETY_TURNS) {
+            setError(id, `本次已跑了 ${turn + 1} 步，工具 ${tool.name} 尚未执行。`)
             break
           }
           const bridge = getBridge()?.workspace
@@ -1507,7 +1581,7 @@ export async function submitBrief(
           queue.unshift({ member, trigger: result })
         } else if (coordinator && !isCoordinator) {
           if (!isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: result })
-        } else if (!queue.length && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
+        } else if (!queue.length && turn + 1 < RUN_SAFETY_TURNS && !toolRecovery.has(member.botId)) {
           toolRecovery.add(member.botId)
           queue.push({ member, trigger: result })
         }
