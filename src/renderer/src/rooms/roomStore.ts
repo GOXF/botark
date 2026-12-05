@@ -15,6 +15,8 @@ import {
   freshRoomSession,
   isGlobalAdmin,
   isHumanRoomMessage,
+  DEFAULT_ROOM_LIMIT,
+  MAX_ROOM_LIMIT,
   isFinal,
   mentions,
   normalizeMentionName,
@@ -157,7 +159,7 @@ export const useRooms = create<RoomState>()(
                   sanitizeStoredWidgets(r.finalId && m?.id === r.finalId ? { ...m, final: true } : m)
                 ) : [],
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
-                limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
+                limit: typeof r.limit === 'number' && r.limit > 0 ? Math.min(MAX_ROOM_LIMIT, Math.round(r.limit)) : DEFAULT_ROOM_LIMIT,
                 brief: typeof r.brief === 'string' ? r.brief : '',
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
@@ -185,6 +187,22 @@ export const useRooms = create<RoomState>()(
 
 const isConnectedStatus = (status?: ConnectionStatus) =>
   status === 'online' || status === 'attention' || status === 'busy'
+
+export { DEFAULT_ROOM_LIMIT, MAX_ROOM_LIMIT }
+/** A hard stop for one run whatever counts, so nothing loops forever. */
+const RUN_SAFETY_TURNS = 200
+const WORKFLOW_SAFETY_STEPS = 200
+
+/** Does this queued turn count against the room's limit? Only replies to another bot's message do. */
+export function isAutoTurn(item: { trigger: RoomMessage }): boolean {
+  const t = item.trigger
+  if (t.author === 'Tool') return false
+  return Boolean(t.authorBotId || t.notice)
+}
+
+export function roundLimitText(limit: number, waiting: string[]): string {
+  return `成员之间已自动来回 ${limit} 次（上限），已停下${waiting.length ? `，待回复：${waiting.map((n) => '@' + n).join('、')}` : ''}。可在群设置里调高上限后再发一次。`
+}
 
 function turnLockKey(member: Pick<RoomMember, 'accountId' | 'agentId'>): string {
   return member.agentId ? `${member.accountId}::${member.agentId}` : member.accountId
@@ -326,7 +344,7 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   const room: CollabRoom = {
     id: createId('room'), title: owner.name + ' · 管理员调度', coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
-    messages: [], brief: '', mode: 'auto', limit: 8, createdAt: Date.now()
+    messages: [], brief: '', mode: 'auto', limit: DEFAULT_ROOM_LIMIT, createdAt: Date.now()
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room.id
@@ -454,7 +472,7 @@ export function updateRoomConfig(
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
     ...(patch.limit !== undefined
-      ? { limit: Math.max(1, Math.min(24, Math.round(patch.limit))) }
+      ? { limit: Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(patch.limit))) }
       : {})
   }))
 }
@@ -544,7 +562,7 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     }
   })
   if (members.length < 2) throw new Error('请至少选择 2 位成员')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw new Error('轮数应为 1–24')
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ROOM_LIMIT) throw new Error(`自动来回上限应为 1–${MAX_ROOM_LIMIT}`)
   const room: CollabRoom = {
     id: createId('room'),
     title: title.trim() || members.map((m) => m.name).join(' · '),
@@ -1114,16 +1132,17 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
     room: () => roomById(id),
     isOnline: (m) => isConnectedStatus(useBotStore.getState().accounts?.[m.accountId]?.status),
     lockKey: turnLockKey,
+    // GOXF #69: planned workflow steps (parallel / review / relay hops) are not bot-to-bot auto chat,
+    // so they never count against the room's limit; WORKFLOW_SAFETY_STEPS only stops a runaway.
     claimTurn: (batch) => {
-      const limit = roomById(id)?.limit ?? 0
-      if (turns + batch.length > limit) {
-        setError(id, `已达 ${limit} 轮上限，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
+      if (turns + batch.length > WORKFLOW_SAFETY_STEPS) {
+        setError(id, `工作流已跑了 ${turns} 步，已停下，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
         return false
       }
       turns += batch.length
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: batch.map((m) => m.name).join('、') },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turns, limit } }
+        turnProgress: { ...s.turnProgress, [id]: undefined }
       }))
       return true
     },
@@ -1293,6 +1312,9 @@ export async function submitBrief(
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
     const freshRetried = new Set<string>()
+    // GOXF #69: only bot-to-bot auto chat counts (a member @-ing / handing off to another, the 总控's follow-ups
+    // after a failure). The person's message and a member continuing after its own tool result are free.
+    let auto = 0
     for (let turn = 0; queue.length; turn++) {
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
@@ -1300,10 +1322,12 @@ export async function submitBrief(
       signal.throwIfAborted()
       const current = roomById(id)
       if (!current) break
-      if (turn >= current.limit) {
-        setError(id, `已达 ${current.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
+      const counts = isAutoTurn(queue[0]!)
+      if ((counts && auto >= current.limit) || turn >= RUN_SAFETY_TURNS) {
+        setError(id, roundLimitText(current.limit, queue.map(({ member }) => member.name)))
         break
       }
+      if (counts) auto++
       const next = queue.shift()!
       const member = current.members.find((m) => m.botId === next.member.botId)
       if (!member) continue
@@ -1312,7 +1336,7 @@ export async function submitBrief(
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit: current.limit } }
+        turnProgress: { ...s.turnProgress, [id]: { turn: auto, limit: current.limit } }
       }))
       const postId = createId('post')
       const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
@@ -1330,6 +1354,7 @@ export async function submitBrief(
           update(id, (r) => ({ ...r, members: r.members.map((m) => m.botId === member.botId ? { ...m, ...freshRoomSession(m.platform) } : m) }))
           queue.unshift({ ...next, member: { ...member, ...freshRoomSession(member.platform) } })
           turn--
+          if (isAutoTurn(next)) auto--
           continue
         }
         if (isCoordinator) throw error
@@ -1427,8 +1452,8 @@ export async function submitBrief(
           const tool = requestedTool(post.text)
           if (!tool) throw new Error('无效的工具请求')
           requestedToolName = tool.name
-          if (turn + 1 >= latest.limit) {
-            setError(id, `已达 ${latest.limit} 轮上限，工具 ${tool.name} 尚未执行。`)
+          if (turn + 1 >= RUN_SAFETY_TURNS) {
+            setError(id, `本次已跑了 ${turn + 1} 步，工具 ${tool.name} 尚未执行。`)
             break
           }
           const bridge = getBridge()?.workspace
@@ -1456,7 +1481,7 @@ export async function submitBrief(
           queue.unshift({ member, trigger: result })
         } else if (coordinator && !isCoordinator) {
           if (!isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: result })
-        } else if (!queue.length && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
+        } else if (!queue.length && turn + 1 < RUN_SAFETY_TURNS && !toolRecovery.has(member.botId)) {
           toolRecovery.add(member.botId)
           queue.push({ member, trigger: result })
         }

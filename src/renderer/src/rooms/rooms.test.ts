@@ -334,7 +334,7 @@ it('renames, updates config, clears transcripts, and removes forked Slack thread
   expect(useRooms.getState().rooms[0]).toMatchObject({
     title: 'Architecture Review',
     mode: 'manual',
-    limit: 24
+    limit: 30
   })
 
   clearRoomTranscript(parent.id)
@@ -367,14 +367,17 @@ it('stops the old identity before accepting its late reply and resets the new se
   expect(room.messages.map((m) => m.author)).toEqual(['User'])
 })
 
-it('honors a lowered turn cap before routing another reply', async () => {
-  fixture('auto', async () => {
+it('GOXF #69: honors a lowered cap on bot-to-bot auto chat before routing another reply', async () => {
+  fixture('auto', async (msg) => {
     updateRoomConfig('room', { limit: 1 })
-    return '@Dot check this'
+    return msg.accountId === 'Muse' ? '@Dot check this' : '@Muse check back'
   })
   await submitBrief('room', '@Muse start')
-  expect(useRooms.getState().rooms[0]!.messages.map((m) => m.author)).toEqual(['User', 'Muse'])
-  expect(useRooms.getState().rooms[0]!.messages[1]?.handoffBotIds).toBeUndefined()
+  const room = useRooms.getState().rooms[0]!
+  // The person's message is free; Muse → Dot is the one auto exchange; Dot → Muse is stopped.
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
+  expect(useRooms.getState().errors.room).toContain('自动来回 1 次')
+  expect(useRooms.getState().errors.room).toContain('@Muse')
 })
 
 it('records only handoffs that start before a queued peer ends the round', async () => {
@@ -627,18 +630,22 @@ it('returns a delegated failure to the administrator and records only its accept
   expect(roomMarkdown(room)).toContain('partial result')
 })
 
-it('reports an unprocessed handoff or tool at the cap and stays quiet for a completed turn', async () => {
-  const run = vi.fn()
-  vi.stubGlobal('window', { electron: { workspace: { run, manage: async () => ({tools: []}) } } })
-  const replies = ['@Dot review', '[TOOL] {"name":"read","args":{"path":"notes.txt"}}', 'Complete']
+it('GOXF #69: reports an unprocessed handoff at the cap and stays quiet for a completed turn', async () => {
+  const replies = ['@Dot review', '@Muse again', 'Complete']
   fixture('auto', async () => replies.shift()!, 1)
   await submitBrief('room', '@Muse start')
-  expect(useRooms.getState().errors.room).toContain('@Dot')
-  await submitBrief('room', '@Muse read')
-  expect(useRooms.getState().errors.room).toContain('read')
-  expect(run).not.toHaveBeenCalled()
+  expect(useRooms.getState().errors.room).toContain('@Muse')
   await submitBrief('room', '@Muse finish')
   expect(useRooms.getState().errors.room).toBeUndefined()
+})
+
+it('GOXF #69: the person\'s message to many members never hits the cap', async () => {
+  const roster = Array.from({ length: 9 }, (_, i): RoomMember => ({ platform: 'dot', botId: `b${i}`, accountId: `a${i}`, name: `Bot${i}`, cursor: 0 }))
+  const send = vi.fn(async () => 'done')
+  fixture('manual', send, 1, roster)
+  await submitBrief('room', roster.map((m) => '@' + m.name).join(' ') + ' 各说一句')
+  expect(send).toHaveBeenCalledTimes(9)
+  expect(useRooms.getState().errors.room).toBeFalsy()
 })
 
 it('keeps the key of an existing Hermes room until its transcript is cleared', async () => {

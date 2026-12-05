@@ -79,6 +79,10 @@ export interface RoomMessage {
   sourceTitle?: string
 }
 
+/** GOXF #69: default and max of the bot-to-bot auto chat limit (new rooms and rooms saved without one). */
+export const DEFAULT_ROOM_LIMIT = 20
+export const MAX_ROOM_LIMIT = 30
+
 export interface CollabRoom {
   id: string
   title: string
