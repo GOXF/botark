@@ -78,7 +78,7 @@ describe('helpers', () => {
     expect(isQuotaError('network error')).toBe(false)
   })
   it('older messages keep their #48 line', () => {
-    expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 @码农 回答 · 匹配：代码'])
+    expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 码农 回答 · 匹配「代码」'])
   })
 })
 

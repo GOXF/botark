@@ -555,7 +555,9 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     mode,
     limit,
     brief: '',
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    // GOXF #70: new rooms start on 简单派人; older rooms (no field) keep the score.
+    routeMode: 'simple'
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room

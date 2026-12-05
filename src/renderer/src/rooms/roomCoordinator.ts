@@ -190,16 +190,18 @@ const SEAT_NAME: Record<RouteSeat, string> = { member: '', coordinator: '总控'
 
 /** The line shown under the person's message for one step (Chinese; the UI keeps it short). */
 export function routeLineText(step: RouteStep): string {
+  // GOXF #70 (v39 效果图): 「由 X 回答 · 原因」「交给总控 X · 原因」, the name without @.
+  const name = step.name
   const who = `@${step.name}`
   switch (step.reason) {
-    case 'mention': return `由 ${who} 回答 · 你 @ 了 TA`
-    case 'quote': return `由 ${who} 回答 · 你引用了 TA 的消息`
-    case 'score': return step.words?.length ? `由 ${who} 回答 · 匹配：${step.words.join('、')}` : `由 ${who} 回答`
-    case 'no-pick': return `交给总控 ${who} · 没人匹配`
-    case 'unnamed': return `交给总控 ${who} · 没有指定成员`
-    case 'multi': return `交给总控 ${who} · 需要多人协作`
-    case 'asked': return `交给总控 ${who} · 你 @ 了总控`
-    case 'member-failed': return `交给总控 ${who} · @${step.from} 没有答上`
+    case 'mention': return `由 ${name} 回答 · 你 @ 了 TA`
+    case 'quote': return `由 ${name} 回答 · 你引用了 TA 的消息`
+    case 'score': return step.words?.length ? `由 ${name} 回答 · 匹配「${step.words.join('、')}」` : `由 ${name} 回答 · 按专长自动选`
+    case 'no-pick': return `交给总控 ${name} · 没人匹配`
+    case 'unnamed': return `交给总控 ${name} · 没有指定成员`
+    case 'multi': return `交给总控 ${name} · 需要多人协作`
+    case 'asked': return `交给总控 ${name} · 你 @ 了总控`
+    case 'member-failed': return `交给总控 ${name} · @${step.from} 没有答上`
     case 'quota':
     case 'error': {
       const why = step.reason === 'quota' ? '额度不足' : '报错'
