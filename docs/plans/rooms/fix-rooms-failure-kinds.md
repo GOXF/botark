@@ -34,3 +34,13 @@
 
 ## 不做
 - 不做多账号按额度轮换、限流自动切号（叠号）。
+
+## 补充：Pi Bot 参考（2026-12-05）
+来源 w01fb0ss/pibot（Apache-2.0）。只借思路；如逐行搬代码，文件头保留其版权与 Apache-2.0 声明。
+1. **平台报错和应用报错分开**：pibot `external-agents/src/brain/run/agent-run.ts` 的 `classifyRemoteError` 只拿外部平台返回的文字去匹配；应用自己产生的失败一律带固定代码（`agent_cancelled`、`agent_rate_limited` 等），不靠文字猜。BotArk 照做：`classifyFailure` 的 `source: 'app'` 由调用方传，不走正则。
+2. **记住成员账号状态**：pibot 把 auth / quota 写回账号状态（`login_required` / `quota`），界面直接显示「需要重新登录」并给出处理入口。BotArk：成员卡片上显示最近一次失败类型和时间，下次发送前若是 `auth` 先提示，不盲发。
+3. **可重试的判定**（与 #61 共用）：pibot `agent/src/core/errors.ts` 的 `transientRequestError` 只把「网络错误 / 5xx / 429」算可重试，且**只有对方还没产出任何内容时**才自动重试；已有输出就不重发。BotArk 写进 `failureKind.ts`：`retryable(kind, hadOutput)`，`transient`、`rate-limit` 且 `hadOutput === false` 才返回 true。
+4. 对外显示的错误文字用固定白名单（pibot `acp/src/errors.ts` 的做法），平台原文只进日志，避免把带账号信息的报错原文贴进群里。
+
+### 补充测试
+- `retryable('transient', true) === false`；`retryable('rate-limit', false) === true`；`retryable('auth', false) === false`。
