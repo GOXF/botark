@@ -495,6 +495,8 @@ function expireRoundCap(id: string) {
   capQueues.delete(id)
   const cap = useRooms.getState().roundCaps?.[id]
   if (cap && !cap.expired) useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { ...cap, expired: true } } }))
+}
+
 /**
  * GOXF #75: pause the running round. The reply already being written is still taken in; nobody
  * new is sent anything until resumeRoom. Where the round stood (queue, workflow stage) stays as is.
