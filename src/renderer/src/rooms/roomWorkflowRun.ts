@@ -23,6 +23,8 @@ export interface WorkflowReply { text: string }
 export interface WorkflowDeps {
   signal: AbortSignal
   trigger: RoomMessage
+  /** GOXF #75: resolves at once unless the room is paused; then when it is resumed. */
+  waitIfPaused?: (next: RoomMember[]) => Promise<void> | undefined
   room: () => CollabRoom | undefined
   isOnline: (member: RoomMember) => boolean
   lockKey: (member: RoomMember) => string
@@ -47,6 +49,11 @@ async function runBatch(deps: WorkflowDeps, members: RoomMember[], turnFor: (m: 
   const settled: Settled[] = []
   for (const batch of lockBatches(members, deps.lockKey)) {
     deps.signal.throwIfAborted()
+    const paused = deps.waitIfPaused?.(batch)
+    if (paused) {
+      await paused
+      deps.signal.throwIfAborted()
+    }
     if (!deps.claimTurn(batch)) return settled
     const results = await Promise.allSettled(batch.map(async (member) => {
       const turn = turnFor(member)

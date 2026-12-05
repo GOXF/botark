@@ -46,6 +46,7 @@ import { HandoffBreadcrumb } from './HandoffViews'
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
 import { RoomTranscript } from './RoomTranscript'
 import { RoomComposer } from './RoomComposer'
+import { RoomRunButtons } from './RoomRunControls'
 import { RoomShareDialog } from './RoomShareDialog'
 import { isGlobalAdmin, type RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
@@ -151,6 +152,8 @@ function RoomConversation({ id }: { id: string }) {
 
         {/* Quiet Icon-Only Right Actions */}
         <div className="no-drag flex min-w-0 flex-1 items-center justify-end gap-1">
+          {/* GOXF #75: 「停止」拆成「暂停 / 继续」和「停止」 */}
+          <RoomRunButtons roomId={room.id} />
           {!isGlobalAdmin(room) && <NewTopicButton roomId={room.id} disabled={room.messages.length === 0} />}
           <TranscriptSearchButton />
           {room.messages.length > 0 && (
