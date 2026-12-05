@@ -15,6 +15,7 @@ import { WorkspaceTools } from './WorkspaceTools'
 import { ReferenceList, saveImage, type ImagePreview } from './RoomTranscript'
 import { mentionCandidatesFor, RoomMentionMenu, withMention } from './RoomMentionMenu'
 import { RoomConnectionNotice } from './RoomConnectionNotice'
+import { RoomRoundStrip } from './RoomRoundCap'
 import { attachmentWarnings } from './roomAttachments'
 import {
   onRoomEvent,
@@ -155,6 +156,8 @@ export function RoomComposer({ room, speaker, audience }: {
     <div className="shrink-0 px-6 pt-2 pb-5">
       <div className="relative mx-auto max-w-[820px] px-2">
         <RoomConnectionNotice members={room.members} />
+        {/* GOXF #69 */}
+        <RoomRoundStrip roomId={id} speaker={speaker} />
         {prompts.menu}
         <RoomMentionMenu candidates={mentionCandidates} cursor={mentionCursor} onHover={setMentionCursor} onPick={insertMention} />
         {preview && (

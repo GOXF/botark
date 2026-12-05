@@ -45,6 +45,7 @@ import { RoomDayDivider } from './RoomScrollControls'
 import { dayBreaks } from './roomReading'
 import { isNewTopicMarker, NewTopicDivider } from './RoomContextUi'
 import { RoomStageNote, RoomStageTag } from './RoomStageTag'
+import { RoomRoundCapCard } from './RoomRoundCap'
 
 export { ReferenceList, saveImage, type ImagePreview } from './RoomMessageParts'
 
@@ -316,6 +317,8 @@ export const RoomTranscript = memo(function RoomTranscript({
         onExport={onExport}
       />
     </RoomMessageShell>
+    {/* GOXF #69: the auto chat limit card sits under the message where the round stopped. */}
+    <RoomRoundCapCard roomId={roomId} afterId={message.id} />
     </Fragment>
   ))
 })

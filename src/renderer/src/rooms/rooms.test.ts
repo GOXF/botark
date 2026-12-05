@@ -29,7 +29,7 @@ function fixture(
   roster: RoomMember[] = members
 ) {
   const room: CollabRoom = { id: 'room', title: 'Review', brief: '', members: roster, mode, limit, messages: [] }
-  useRooms.setState({ rooms: [room], speakers: {}, errors: {}, slackDestinations: {} })
+  useRooms.setState({ rooms: [room], speakers: {}, errors: {}, roundCaps: {}, slackDestinations: {} })
   useBotStore.setState({ bots: roster.map((m) => ({
     id: m.botId, name: m.name, platformId: m.platform,
     accountIds: [m.accountId], activeAccountId: m.accountId, selectedAgentId: m.agentId
@@ -376,8 +376,9 @@ it('GOXF #69: honors a lowered cap on bot-to-bot auto chat before routing anothe
   const room = useRooms.getState().rooms[0]!
   // The person's message is free; Muse → Dot is the one auto exchange; Dot → Muse is stopped.
   expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
-  expect(useRooms.getState().errors.room).toContain('自动来回 1 次')
-  expect(useRooms.getState().errors.room).toContain('@Muse')
+  // GOXF #69: a card instead of an error line.
+  expect(useRooms.getState().errors.room).toBeUndefined()
+  expect(useRooms.getState().roundCaps.room).toMatchObject({ limit: 1, waiting: ['Muse'], afterId: room.messages.at(-1)!.id })
 })
 
 it('records only handoffs that start before a queued peer ends the round', async () => {
@@ -634,9 +635,10 @@ it('GOXF #69: reports an unprocessed handoff at the cap and stays quiet for a co
   const replies = ['@Dot review', '@Muse again', 'Complete']
   fixture('auto', async () => replies.shift()!, 1)
   await submitBrief('room', '@Muse start')
-  expect(useRooms.getState().errors.room).toContain('@Muse')
+  expect(useRooms.getState().roundCaps.room?.waiting).toEqual(['Muse'])
   await submitBrief('room', '@Muse finish')
   expect(useRooms.getState().errors.room).toBeUndefined()
+  expect(useRooms.getState().roundCaps.room?.expired).toBe(true)
 })
 
 it('GOXF #69: the person\'s message to many members never hits the cap', async () => {
