@@ -29,7 +29,7 @@ import {
   type RoomReference
 } from './model'
 import { requestedTool } from './toolRequests'
-import { MEMORY_CALLS_PER_TURN, isRoomMemoryTool, memoryCallLabel, normalizeRoomMemory, runRoomMemoryTool } from './roomMemory'
+import { MEMORY_CALLS_PER_TURN, isRoomMemoryTool, memoryCallLabel, normalizeRoomMemory, runRoomMemoryQuery } from './roomMemory'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
@@ -1430,10 +1430,15 @@ export async function submitBrief(
         const used = (memoryCalls.get(member.botId) ?? 0) + 1
         memoryCalls.set(member.botId, used)
         let resultText: string
+        let hitCount: number | undefined
         try {
-          resultText = used > MEMORY_CALLS_PER_TURN
-            ? `本轮查询次数已用完（每轮最多 ${MEMORY_CALLS_PER_TURN} 次），请用已有信息继续。`
-            : runRoomMemoryTool(latest, memoryTool.name, memoryTool.args)
+          if (used > MEMORY_CALLS_PER_TURN) {
+            resultText = `本轮查询次数已用完（每轮最多 ${MEMORY_CALLS_PER_TURN} 次），请用已有信息继续。`
+          } else {
+            const found = runRoomMemoryQuery(latest, memoryTool.name, memoryTool.args)
+            resultText = found.text
+            hitCount = found.count
+          }
         } catch (error) {
           resultText = `群记忆查询失败：${error instanceof Error ? error.message : String(error)}`
         }
@@ -1441,7 +1446,7 @@ export async function submitBrief(
         const result: RoomMessage = {
           id: createId('post'), author: 'Tool', text: resultText, createdAt: Date.now(),
           localOnly: true, privateTo: member.botId,
-          references: [{ label: 'Requested tool', text: memoryCallLabel(member, memoryTool.name, memoryTool.args) }]
+          references: [{ label: 'Requested tool', text: memoryCallLabel(member, memoryTool.name, memoryTool.args, hitCount) }]
         }
         update(id, (r) => ({ ...r, messages: [...r.messages, result] }))
         queue.unshift({ member, trigger: result })

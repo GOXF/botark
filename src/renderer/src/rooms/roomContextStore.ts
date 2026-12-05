@@ -17,6 +17,7 @@ import {
 } from './roomContext'
 import { stopRoom, useRooms } from './roomStore'
 import { withDecision, withMemoryState, withoutDecision } from './roomMemory'
+import { decisionAuthor, decisionSummary } from './roomMemoryView'
 
 function updateRoom(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
@@ -80,11 +81,32 @@ export function setRoomMemoryState(roomId: string, text: string, now = Date.now(
 }
 
 /** 追加一条决定（只增）；返回新决定的 id，文字为空时不记。 */
-export function addRoomDecision(roomId: string, text: string, sourceId?: string, now = Date.now()): string | undefined {
+export function addRoomDecision(roomId: string, text: string, sourceId?: string, now = Date.now(), by?: string): string | undefined {
   if (!text.trim()) return undefined
   const id = createId('decision')
-  updateRoom(roomId, (r) => ({ ...r, memory: withDecision(r.memory, { id, text, at: now, ...(sourceId ? { sourceId } : {}) }) }))
+  updateRoom(roomId, (r) => ({ ...r, memory: withDecision(r.memory, { id, text, at: now, ...(sourceId ? { sourceId } : {}), ...(by ? { by } : {}) }) }))
   return id
+}
+
+/** 消息菜单「记为决定」：把这条消息的摘要追加到决定记录；同一条消息只记一次。返回 'added' | 'exists' | 'empty'。 */
+export function recordDecisionFromMessage(roomId: string, messageId: string, now = Date.now()): 'added' | 'exists' | 'empty' {
+  const room = roomOf(roomId)
+  const message = room?.messages.find((m) => m.id === messageId)
+  if (!room || !message || message.notice) return 'empty'
+  if (room.memory?.decisions?.some((d) => d.sourceId === messageId)) return 'exists'
+  const text = decisionSummary(message.text)
+  if (!text) return 'empty'
+  return addRoomDecision(roomId, text, messageId, now, decisionAuthor(message)) ? 'added' : 'empty'
+}
+
+/** 「编辑」弹窗保存：覆盖状态卡，并删掉弹窗里移除的决定。 */
+export function saveRoomMemoryEdit(roomId: string, stateText: string, removedDecisionIds: ReadonlyArray<string> = [], now = Date.now()) {
+  updateRoom(roomId, (r) => {
+    let memory = r.memory
+    if (stateText.trim() !== (memory?.state?.text ?? '')) memory = withMemoryState(memory, stateText, now)
+    for (const id of removedDecisionIds) memory = withoutDecision(memory, id)
+    return { ...r, memory }
+  })
 }
 
 export function removeRoomDecision(roomId: string, decisionId: string) {

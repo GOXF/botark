@@ -24,6 +24,8 @@ export interface RoomDecision {
   at: number
   /** 来源消息 id（可选）。 */
   sourceId?: string
+  /** GOXF 界面：来源消息的作者名（「记为决定」时记下），右栏显示「（@谁）」。 */
+  by?: string
 }
 
 export interface RoomMemory {
@@ -76,7 +78,8 @@ export function normalizeRoomMemory(raw: unknown): RoomMemory | undefined {
       seen.add(id)
       decisions.push({
         id, text: clip(text, MEMORY_DECISION_LIMIT), at: typeof d.at === 'number' ? d.at : 0,
-        ...(typeof d.sourceId === 'string' ? { sourceId: d.sourceId } : {})
+        ...(typeof d.sourceId === 'string' ? { sourceId: d.sourceId } : {}),
+        ...(typeof d.by === 'string' && d.by.trim() ? { by: clip(oneLine(d.by), 40) } : {})
       })
     }
     if (decisions.length) memory.decisions = decisions.slice(-MEMORY_MAX_DECISIONS)
@@ -223,18 +226,26 @@ function fit(lines: string[], limit: number): string {
 
 /** 执行一次 room_memory 查询；只读当前群。参数不对时抛错，由调用方作为失败结果回给成员。 */
 export function runRoomMemoryTool(room: Pick<CollabRoom, 'messages' | 'memory'>, name: string, args: Record<string, unknown>): string {
+  return runRoomMemoryQuery(room, name, args).text
+}
+
+/** 同 runRoomMemoryTool，另给出查到几条（群里灰字「· N 条」用）。 */
+export function runRoomMemoryQuery(
+  room: Pick<CollabRoom, 'messages' | 'memory'>, name: string, args: Record<string, unknown>
+): { text: string; count: number } {
   const msgs = room.messages
   switch (name) {
     case 'room_memory.state': {
       const state = room.memory?.state
-      return state ? `群状态卡：\n${state.text}` : '本群还没有状态卡。'
+      return state ? { text: `群状态卡：\n${state.text}`, count: 1 } : { text: '本群还没有状态卡。', count: 0 }
     }
     case 'room_memory.decisions': {
       const all = room.memory?.decisions ?? []
-      if (!all.length) return '本群还没有记录决定。'
+      if (!all.length) return { text: '本群还没有记录决定。', count: 0 }
       const limit = Math.min(Math.max(intArg(args.limit) ?? 10, 1), 50)
       const lines = all.slice(-limit).map((d) => `- ${d.text}`)
-      return fit([`最近 ${Math.min(limit, all.length)} 条决定（共 ${all.length} 条）：`, ...lines], MEMORY_RESULT_LIMIT)
+      const count = Math.min(limit, all.length)
+      return { text: fit([`最近 ${count} 条决定（共 ${all.length} 条）：`, ...lines], MEMORY_RESULT_LIMIT), count }
     }
     case 'room_memory.search': {
       const query = typeof args.query === 'string' ? args.query.trim() : ''
@@ -251,9 +262,9 @@ export function runRoomMemoryTool(room: Pick<CollabRoom, 'messages' | 'memory'>,
         const s = score(m.text, terms)
         if (s > 0) hits.push({ s, line: `#${i + 1} [${m.author}] ${clip(oneLine(m.text), 80)}`, order: i })
       })
-      if (!hits.length) return `没有找到和「${clip(query, 40)}」相关的内容。`
+      if (!hits.length) return { text: `没有找到和「${clip(query, 40)}」相关的内容。`, count: 0 }
       const top = hits.sort((a, b) => b.s - a.s || b.order - a.order).slice(0, MEMORY_SEARCH_HITS)
-      return fit([`「${clip(query, 40)}」的前 ${top.length} 条结果（要原文用 room_memory.messages 按编号取）：`, ...top.map((h) => h.line)], MEMORY_RESULT_LIMIT)
+      return { count: top.length, text: fit([`「${clip(query, 40)}」的前 ${top.length} 条结果（要原文用 room_memory.messages 按编号取）：`, ...top.map((h) => h.line)], MEMORY_RESULT_LIMIT) }
     }
     case 'room_memory.messages': {
       const from = intArg(args.from)
@@ -268,17 +279,27 @@ export function runRoomMemoryTool(room: Pick<CollabRoom, 'messages' | 'memory'>,
         if (!searchable(m)) continue
         lines.push(`#${i} [${m.author}] ${m.text}`)
       }
-      if (!lines.length) return `#${a}–#${b} 没有可读的消息。`
-      return fit(lines, MEMORY_MESSAGES_LIMIT)
+      if (!lines.length) return { text: `#${a}–#${b} 没有可读的消息。`, count: 0 }
+      return { text: fit(lines, MEMORY_MESSAGES_LIMIT), count: lines.length }
     }
     default:
       throw new Error(`没有这个群记忆工具：${name}（可用：${MEMORY_TOOLS.join('、')}）`)
   }
 }
 
-/** 一次查询给群里看的灰字说明。 */
-export function memoryCallLabel(member: Pick<RoomMember, 'name'>, name: string, args: Record<string, unknown>): string {
-  const what = name.slice(MEMORY_TOOL_PREFIX.length)
-  const detail = typeof args.query === 'string' ? `：${clip(args.query, 30)}` : intArg(args.from) !== undefined ? `：#${intArg(args.from)}–#${intArg(args.to) ?? intArg(args.from)}` : ''
-  return `@${member.name} 查了群记忆 ${what}${detail}`
+const MEMORY_TOOL_LABELS: Record<string, string> = {
+  'room_memory.state': '状态卡', 'room_memory.decisions': '最近决定', 'room_memory.search': '搜索', 'room_memory.messages': '原文'
+}
+
+/**
+ * 一次查询给群里看的灰字说明（效果图 v39-room-memory）：「@审稿 查了群记忆：「发布时间」· 2 条」。
+ * count 缺省 = 查询失败或次数用完，不写条数。
+ */
+export function memoryCallLabel(member: Pick<RoomMember, 'name'>, name: string, args: Record<string, unknown>, count?: number): string {
+  const from = intArg(args.from)
+  const to = intArg(args.to) ?? from
+  const what = typeof args.query === 'string' && args.query.trim() ? `「${clip(oneLine(args.query), 30)}」`
+    : from !== undefined ? `原文 #${from}${to !== undefined && to !== from ? `–#${to}` : ''}`
+    : MEMORY_TOOL_LABELS[name] ?? name.slice(MEMORY_TOOL_PREFIX.length)
+  return `@${member.name} 查了群记忆：${what}${count === undefined ? '' : `${what.endsWith('」') ? '' : ' '}· ${count} 条`}`
 }
