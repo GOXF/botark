@@ -40,6 +40,15 @@ import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
 import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
 
+/** GOXF #75: what the paused-run strip shows: who is up next and how many messages wait for the resume. */
+export interface RoomPause {
+  at: number
+  /** Messages the person sent while paused, told to the next member on resume. */
+  queued: number
+  /** Who is asked next once resumed, when known. */
+  next?: string[]
+}
+
 export interface RoomTurnProgress {
   turn: number
   limit: number
@@ -61,8 +70,8 @@ interface RoomState {
   /** GOXF: tool calls of the reply being written right now, per room. */
   liveTools: Record<string, MuseToolCall[] | undefined>
   errors: Record<string, string | undefined>
-  /** GOXF #75: when the room's run was paused (not saved; a restart drops the run anyway). */
-  paused?: Record<string, number | undefined>
+  /** GOXF #75: the room's paused run, for the status strip (not saved; a restart drops the run anyway). */
+  paused?: Record<string, RoomPause | undefined>
 }
 
 function legacyRoomStorage(): Storage | undefined {
@@ -433,7 +442,27 @@ export function pauseRoom(id: string): boolean {
   let release!: () => void
   const promise = new Promise<void>((resolve) => { release = resolve })
   run.pause = { promise, release, at: Date.now(), posts: [] }
-  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: run.pause!.at } }))
+  const next = run.queue?.[0]?.member.name
+  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: { at: run.pause!.at, queued: 0, ...(next ? { next: [next] } : {}) } } }))
+  return true
+}
+
+const PAUSED_NOTE = '已暂停，进度已保留。发「继续」接着做。'
+
+function postNotice(id: string, text: string) {
+  update(id, (r) => ({ ...r, messages: [...r.messages, { id: createId('post'), author: 'BotArk', notice: true, text, createdAt: Date.now() }] }))
+}
+
+/** GOXF #75: the 暂停 / 继续 buttons; leave the same gray line in the room as typing 「暂停」「继续」 does. */
+export function pauseRoomByButton(id: string): boolean {
+  if (!pauseRoom(id)) return false
+  postNotice(id, PAUSED_NOTE)
+  return true
+}
+
+export function resumeRoomByButton(id: string): boolean {
+  if (!resumeRoom(id)) return false
+  postNotice(id, '已继续。')
   return true
 }
 
@@ -458,7 +487,20 @@ function resumeNote(posts: RoomMessage[]): string {
   return `群聊刚从暂停恢复。暂停期间用户发了这些消息：\n${posts.map((m) => `[${m.author}] ${m.text}`).join('\n')}`
 }
 
-async function waitIfPaused(id: string, signal: AbortSignal) {
+/**
+ * While held here the finished reply is in and nobody is writing: drop the speaker so the room no
+ * longer reads as 「正在写」, and record who goes next for the strip.
+ */
+async function waitIfPaused(id: string, signal: AbortSignal, next?: string[]) {
+  if (runs.get(id)?.pause) {
+    useRooms.setState((s) => {
+      const held = s.paused?.[id]
+      return {
+        speakers: { ...s.speakers, [id]: undefined },
+        ...(held ? { paused: { ...s.paused, [id]: { ...held, ...(next?.length ? { next } : {}) } } } : {})
+      }
+    })
+  }
   for (let pause = runs.get(id)?.pause; pause; pause = runs.get(id)?.pause) {
     await Promise.race([pause.promise, new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))])
     signal.throwIfAborted()
@@ -1167,7 +1209,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
   let turns = 0
   return {
     signal, trigger,
-    waitIfPaused: () => (runs.get(id)?.pause ? waitIfPaused(id, signal) : undefined),
+    waitIfPaused: (next) => (runs.get(id)?.pause ? waitIfPaused(id, signal, next.map((m) => m.name)) : undefined),
     room: () => roomById(id),
     isOnline: (m) => isConnectedStatus(useBotStore.getState().accounts?.[m.accountId]?.status),
     lockKey: turnLockKey,
@@ -1280,7 +1322,7 @@ export async function submitBrief(
   if (control === 'pause' || (control === 'resume' && running?.pause)) {
     const done = control === 'pause' ? pauseRoom(id) : resumeRoom(id)
     const note = control === 'pause'
-      ? done ? '已暂停，进度已保留。发「继续」接着做。' : running?.pause ? '已经是暂停状态。发「继续」接着做。' : '现在没有进行中的任务，不用暂停。'
+      ? done ? PAUSED_NOTE : running?.pause ? '已经是暂停状态。发「继续」接着做。' : '现在没有进行中的任务，不用暂停。'
       : '已继续。'
     update(id, (r) => ({ ...r, messages: [...r.messages, message, { id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] }))
     return
@@ -1288,6 +1330,11 @@ export async function submitBrief(
   // GOXF #75: while paused, what the person types waits for the resume instead of stopping the round.
   if (running?.pause && !continueFrom) {
     running.pause.posts.push(message)
+    const queued = running.pause.posts.length
+    useRooms.setState((s) => {
+      const held = s.paused?.[id]
+      return held ? { paused: { ...s.paused, [id]: { ...held, queued } } } : {}
+    })
     update(id, (r) => ({ ...r, messages: [...r.messages, message] }))
     return
   }
@@ -1369,7 +1416,7 @@ export async function submitBrief(
     const freshRetried = new Set<string>()
     for (let turn = 0; queue.length; turn++) {
       // Only await while paused: an extra await here would let a Stop slip in before the first send.
-      if (runs.get(id)?.pause) await waitIfPaused(id, signal)
+      if (runs.get(id)?.pause) await waitIfPaused(id, signal, queue[0] ? [queue[0].member.name] : undefined)
       if (!queue.length) break
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)

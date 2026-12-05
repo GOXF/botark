@@ -19,7 +19,9 @@ import {
   updateRoomConfig,
   useRooms,
   recallRoomMessage,
-  isRoomPaused
+  isRoomPaused,
+  pauseRoomByButton,
+  resumeRoomByButton
 } from './roomStore'
 
 const members = ['Muse', 'Dot'].map((name) => ({ name, botId: name, platform: 'dot' as const, accountId: name, cursor: 0 }))
@@ -1046,4 +1048,33 @@ it('GOXF #75: a paused review resumes at the next stage without redoing earlier 
   await submitBrief('room', '继续')
   await round
   expect(calls).toEqual(['Muse', 'Dot', 'helper'])
+})
+
+it('GOXF #75: the 暂停 / 继续 buttons leave the gray line; the strip state knows who is next and what waits', async () => {
+  const prompts: Record<string, string[]> = { Muse: [], Dot: [] }
+  fixture('auto', async (msg) => {
+    prompts[msg.accountId!]!.push(msg.text)
+    if (msg.accountId === 'Muse') {
+      pauseRoomByButton('room')
+      return '@Dot check the date'
+    }
+    return '[FINAL]\nchecked'
+  })
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(useRooms.getState().paused?.room?.next).toEqual(['Dot']))
+  // Muse's reply is in and nobody is writing while held.
+  expect(useRooms.getState().speakers.room).toBeUndefined()
+  expect(useRooms.getState().paused?.room?.queued).toBe(0)
+  await submitBrief('room', '补充一句')
+  await submitBrief('room', '再补一句')
+  expect(useRooms.getState().paused?.room?.queued).toBe(2)
+  expect(prompts.Dot).toHaveLength(0)
+  expect(resumeRoomByButton('room')).toBe(true)
+  expect(useRooms.getState().paused?.room).toBeUndefined()
+  await round
+  expect(prompts.Dot[0]).toContain('再补一句')
+  const notices = useRooms.getState().rooms[0]!.messages.filter((m) => m.notice).map((m) => m.text)
+  expect(notices).toEqual(['已暂停，进度已保留。发「继续」接着做。', '已继续。'])
+  expect(resumeRoomByButton('room')).toBe(false)
+  expect(pauseRoomByButton('room')).toBe(false)
 })
