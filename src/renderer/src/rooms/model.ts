@@ -366,12 +366,12 @@ export function userAddressed(trigger: RoomMessage | undefined, member: Pick<Roo
 
 /**
  * GOXF 静默：默认调度里这一轮能不能给「只回 [[NO_REPLY]]」这句。
- * 只在用户 @全体 / @所有人 广播、又没单独点这位时给（PR #81 收窄：被单独派活、被选中作唯一回答者的都必须回）。
- * 总控、Hark、工具结果、成员之间转来的都不给。
+ * 默认调度一律不给（2026-12-06 假平台 quiet-default 发现）：默认调度里 @所有人 并不分发给全体，
+ * 只叫起一位成员；他若静默，整轮没人回答。真正分发给全体的是并行工作流，静默只在那里给
+ * （roomWorkflowRun.ts 的 quietFor）。保留这个函数是为了调用处不变、将来默认调度支持广播时再放开。
  */
-export function quietAllowed(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): boolean {
-  if (!trigger || trigger.notice || member.botId === room.coordinatorId || refusesRoomFrame(member.platform)) return false
-  return isHumanRoomMessage(trigger) && mentionsEveryone(trigger.text) && !userAddressed(trigger, member, room.members)
+export function quietAllowed(_room: CollabRoom, _member: RoomMember, _trigger?: RoomMessage): boolean {
+  return false
 }
 
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {

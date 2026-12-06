@@ -2,6 +2,7 @@ export function checkRoom(
   expect: {
     order?: string[]; includes?: string[]; excludes?: string[]; final?: boolean; sentTo?: Record<string, number>; routedTo?: string | null
     routeReasons?: string[]; sentIncludes?: Record<string, string[]>; members?: string[]
+    sentExcludes?: Record<string, string[]>; sentLastIncludes?: Record<string, string[]>; sentLastExcludes?: Record<string, string[]>
   },
   room: {
     finalId?: string
