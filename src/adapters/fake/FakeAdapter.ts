@@ -99,7 +99,7 @@ export class FakeAdapter implements PlatformAdapter {
     const step: FakeStep = this.queues.get(accountId)?.shift() ?? { text: OUT_OF_SCRIPT }
     if (step.kind === 'error') {
       await wait(step.delayMs ?? 0, signal)
-      throw new AdapterError('not-connected', step.text)
+      throw new AdapterError('network', step.text)
     }
     if (step.kind === 'lost') {
       await wait(step.delayMs ?? 500, signal)
