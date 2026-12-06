@@ -416,6 +416,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
         ? 'Coordinate the human brief and assign work as needed. Teammates’ replies come back to you.'
         : 'Answer the administrator’s request. Your reply returns to the administrator for review.'
       : canDelegate ? 'Review, revise and choose a writer as needed.' : 'Reply to the human brief.',
+    SHORT_REPLY_RULE + CREDIT_RULE,
     canDelegate && (
       'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
       'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
@@ -431,6 +432,14 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     context
   ].filter(Boolean).join('\n\n')
 }
+
+/**
+ * GOXF 简短回复（从 #51 移来，写法 B：2026-12-01 在 Hark、Muse 上试过，都没拒绝、都先给结论）。
+ * 每位普通成员每一轮都带；总控座位的提示词里已有同样意思的两句。
+ */
+export const SHORT_REPLY_RULE =
+  '请像在群里聊天一样简短回复：第一句直接给结论，全文不超过 5 句；如果需要长内容（报告、代码、表格），只写结论，并注明「详见附件」。'
+export const CREDIT_RULE = '别人做的事要点名是谁做的，不要说成是你做的。'
 
 /**
  * The 总控 seat's frame: plain Chinese, the same on every platform (no tool protocol here; the

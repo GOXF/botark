@@ -5,7 +5,7 @@ import type { GrokMainEvent } from '@shared/ipc'
 import type { Bot } from '@/types'
 import { buildRoomJson } from '@/lib/conversationExport'
 import { useBotStore } from '@/store/botStore'
-import { mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
+import { CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
 import { useRoomLive } from './roomLive'
 import {
   clearRoomTranscript,
@@ -789,6 +789,20 @@ it.each([0, 1])('keeps coordinator dispatch and non-Hark participant prompts (co
   expect(prompt).toContain('Human brief: Review the schedule')
   expect(prompt).toContain(`[${worker.name}] [FINAL] Dates verified.`)
   expect(turnPrompt(room, worker)).toContain('Answer the administrator’s request.')
+})
+
+it('gives every framed member the short-reply and credit rules, but not plain assistants (GOXF #51)', () => {
+  const coordinator = issueRoster[0]!
+  const worker = issueRoster[2]!
+  const room: CollabRoom = {
+    id: 'room', title: 'Review', members: issueRoster, mode: 'auto', limit: 8, brief: 'Review the schedule',
+    coordinatorId: coordinator.botId, messages: [{ id: 'b', author: 'User', text: 'Review the schedule' }]
+  }
+  for (const member of [coordinator, worker]) {
+    expect(turnPrompt(room, member)).toContain(SHORT_REPLY_RULE + CREDIT_RULE)
+  }
+  const hark: RoomMember = { name: 'HarkBot', botId: 'hark-bot', platform: 'hark', accountId: 'acc-hark', cursor: 0 }
+  expect(turnPrompt({ ...room, coordinatorId: undefined, members: [hark] }, hark)).not.toContain(SHORT_REPLY_RULE)
 })
 
 it('delivers the exact assigning post and brief after a long queue', async () => {
