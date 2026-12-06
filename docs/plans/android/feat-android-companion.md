@@ -1,4 +1,4 @@
-> 基线：goxf/portable `ce363a3`（2026-12-06）。这是方案稿，代码还没写。
+> 基线：goxf/portable `ce363a3`（2026-12-06）；进度按 `f22dc26`（2026-12-06）更新。
 > 接手的 AI 照仓库 AGENTS.md 做：桌面端改动跑 `npm run typecheck`、`npx vitest run`、`npx electron-vite build`；安卓端跑 `cd android/BotArk && ./gradlew :app:testDebugUnitTest :app:assembleDebug`；界面改动先出效果图（skills/ui-mock），用户说「开工」才写。
 > 负责人：待认领（用户 2026-12-06 指定由其他 AI 开发）。认领时把 PR 正文「负责」一行改成自己的 `<工具>/<账号> · 预计 <北京时间>`。
 
@@ -17,9 +17,18 @@
   - 同步是整份快照 + 增量事件，没有序号，断线重连靠重新拉整份快照。
 - iOS（`ios/BotArk/`）用同一协议，改协议必须保持 iOS 旧版能连。
 
+## 进度（2026-12-06 按 `f22dc26` 核对）
+| 阶段 | 状态 | 在哪 |
+|---|---|---|
+| P0 能装能连 | **已合并** | #87：CI 出 APK（`ci.yml` debug APK、`goxf-portable.yml` 的 `android-apk` / `android-publish`）、包名 `com.goxf.botark`、App 内检查更新（`GoxfUpdateChecker.kt`）。PR 里 4 项勾了 2 项，真机配对验收未记录 |
+| P1 跟上桌面单聊 | 进行中 | #88（9/13，效果图阶段） |
+| P1 之后的单聊补齐 | 方案 / 草稿 | #92 第一批（叠在 #88 上）、#93 第二批、#94 第三批 |
+| P2 群聊同步 | 未开始 | — |
+| P3 中转服务器 | 方案 | #95 Tailscale + 服务器中转（原列为「以后再说」） |
+
 ## 分阶段
 
-### P0 能装能连（先做，拆成一个 PR）
+### P0 能装能连（已由 #87 合并，以下保留作记录）
 1. **CI 出 APK**：在 `goxf-portable.yml` 发测试版时一并构建 APK，作为同一个 Release 的附件（`BotArk-<版本>-android.apk`）。签名：先用 debug 签名能装就行；正式签名的 keystore 放 GitHub Secrets，**不进仓库**，要用户同意后再加。
 2. **包名**：改成 `com.goxf.botark`（或用 `applicationIdSuffix`），可以和上游版共存，避免覆盖。
 3. **App 内检查更新**：读 GOXF/botark 的 Release，有新 APK 就提示下载安装（Android 需「允许安装未知来源」，第一次要引导）。
@@ -49,7 +58,7 @@
 ## 拆 PR 建议
 | PR | 内容 | 门槛 |
 |---|---|---|
-| goxf/feat-android-apk-ci | P0：CI 出 APK、改包名、检查更新 | gradle 测试 + 构建；CI 跑通 |
+| ~~goxf/feat-android-apk-ci~~ | P0（已合并 #87） | — |
 | goxf/feat-android-desktop-parity | P1 | gradle；桌面若动协议加桌面门槛 |
 | goxf/feat-mobile-sync-rooms | P2 桌面端协议 | 桌面三项门槛 + mobileSyncServer 单测 |
 | goxf/feat-android-rooms | P2 安卓界面（效果图后） | gradle |
@@ -57,7 +66,8 @@
 ## 要问用户的
 1. 手机型号和安卓版本（决定最低 API 和测试机）。
 2. 手机和开发机平时在不在同一个 Wi-Fi，有没有装 Tailscale。
-3. 包名是否同意改成 `com.goxf.botark`。
+3. ~~包名是否同意改成 `com.goxf.botark`~~（#87 已改）。
+4. P0 真机验收（手机扫码连测试副本、收发一条）是否已做过。
 
 ## 红线（摘自 AGENTS.md）
 - 测试用桌面测试副本 + 自己的 `--user-data-dir`，不碰用户自己的 BotArk 和 BotArkData。
