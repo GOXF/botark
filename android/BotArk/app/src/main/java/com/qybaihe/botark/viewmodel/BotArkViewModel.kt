@@ -20,6 +20,9 @@ import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedGroup
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
+import com.qybaihe.botark.model.ReplyDraft
+import com.qybaihe.botark.model.answeredAsk
+import com.qybaihe.botark.model.quotedOutboundText
 import com.qybaihe.botark.model.WorkspaceSnapshot
 import com.qybaihe.botark.service.DesktopBridgeClient
 import com.qybaihe.botark.service.DesktopBridgeException
@@ -388,7 +391,8 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     fun sendMessage(
         bot: SyncedBot,
         text: String,
-        attachments: List<MobileOutboundAttachment> = emptyList()
+        attachments: List<MobileOutboundAttachment> = emptyList(),
+        reply: ReplyDraft? = null
     ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return
@@ -415,7 +419,9 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             text = trimmed,
             createdAt = System.currentTimeMillis().toDouble(),
             delivery = "sending",
-            media = optimisticMedia
+            media = optimisticMedia,
+            replyToId = reply?.messageId,
+            replyQuote = reply?.quote
         )
         val state = _uiState.value
         val desktop = state.pairedDesktop
@@ -423,7 +429,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
             appendOrUpdateMessage(bot.id, userMsg.copy(isLocalRelayMessage = true))
             viewModelScope.launch {
                 try {
-                    val messageId = bridge.sendMessage(desktop, bot.id, trimmed, clientMsgId, attachments)
+                    val messageId = bridge.sendMessage(desktop, bot.id, trimmed, clientMsgId, attachments, reply)
                     if (messageId != clientMsgId) updateLocalRelayMessage(bot.id, clientMsgId) { null }
                 } catch (e: CancellationException) {
                     throw e
@@ -453,7 +459,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                         credential = cred,
                         botId = bot.id,
                         sessionId = bot.activeSessionId,
-                        text = trimmed,
+                        text = reply?.let { quotedOutboundText(it.quote, trimmed) } ?: trimmed,
                         onDelta = { msgId, partial, tools, sid ->
                             updateBotSession(bot.id, sid)
                             appendOrUpdateMessage(
@@ -526,6 +532,39 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         val desktop = _uiState.value.pairedDesktop ?: return
         if (!canRetry(message)) return
         launchDesktopCommand("重发失败") { bridge.retryMessage(desktop, bot.id, message.id) }
+    }
+
+    /** #92 再发一次: the desktop knows the message (any state), or a direct Hermes chat can send the text again. */
+    fun canResend(message: SyncedMessage): Boolean {
+        val st = _uiState.value
+        val ask = if (message.isUser) message else answeredAsk(st.snapshot.messages[message.botId].orEmpty(), message.id)
+        if (ask == null || ask.isLocalRelayMessage) return false
+        return st.connectionState.isBridgeConnected || (ask.text.isNotBlank() && ask.media.isNullOrEmpty())
+    }
+
+    fun resendMessage(bot: SyncedBot, message: SyncedMessage) {
+        if (!canResend(message)) return
+        val st = _uiState.value
+        val ask = if (message.isUser) message else answeredAsk(st.snapshot.messages[bot.id].orEmpty(), message.id) ?: return
+        val desktop = st.pairedDesktop
+        if (desktop != null && st.connectionState.isBridgeConnected) {
+            launchDesktopCommand("重发失败") { bridge.retryMessage(desktop, bot.id, ask.id) }
+        } else {
+            sendMessage(bot, ask.text, reply = ask.replyQuote?.let { ReplyDraft(ask.replyToId.orEmpty(), "", it) })
+        }
+    }
+
+    /** #92 撤回: only your own messages, only through the desktop (it stops the turn and notes the next send). */
+    fun canRecall(message: SyncedMessage): Boolean =
+        message.isUser && !message.isLocalRelayMessage && !message.recalled && _uiState.value.connectionState.isBridgeConnected
+
+    fun recallMessage(bot: SyncedBot, message: SyncedMessage) {
+        val desktop = _uiState.value.pairedDesktop ?: return
+        if (!canRecall(message)) return
+        launchDesktopCommand("撤回失败") {
+            bridge.recallMessage(desktop, bot.id, message.id)
+            appendOrUpdateMessage(bot.id, message.copy(recalled = true))
+        }
     }
 
     fun startNewSession(bot: SyncedBot) {

@@ -89,13 +89,13 @@ fun SyncedMediaPart.displayName(): String = name?.takeIf { it.isNotBlank() } ?: 
 private fun SyncedMediaPart.byteSize(): Long? =
     if (isOnPhone()) path.length.minus(path.indexOf(',') + 1).times(3L).div(4) else null
 
-private fun humanSize(bytes: Long): String = when {
+internal fun humanSize(bytes: Long): String = when {
     bytes >= 1024L * 1024L -> String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0)
     bytes >= 1024L -> "${bytes / 1024} KB"
     else -> "$bytes B"
 }
 
-private fun ChatFileKind.icon(): ImageVector = when (this) {
+internal fun ChatFileKind.icon(): ImageVector = when (this) {
     ChatFileKind.HTML -> Icons.Rounded.Language
     ChatFileKind.PDF -> Icons.Rounded.PictureAsPdf
     ChatFileKind.ARCHIVE -> Icons.Rounded.FolderZip
@@ -105,7 +105,7 @@ private fun ChatFileKind.icon(): ImageVector = when (this) {
     ChatFileKind.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile
 }
 
-private fun ChatFileKind.tint(p: ArkPalette): Color = when (this) {
+internal fun ChatFileKind.tint(p: ArkPalette): Color = when (this) {
     ChatFileKind.HTML -> p.prismBlue
     ChatFileKind.PDF -> p.rose
     ChatFileKind.ARCHIVE -> p.amber

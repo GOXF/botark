@@ -76,6 +76,10 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import com.qybaihe.botark.ui.components.DeliveryLine
+import com.qybaihe.botark.ui.components.ReplyQuoteBlock
+import com.qybaihe.botark.ui.markdown.MarkdownBody
+import com.qybaihe.botark.ui.markdown.inlineAnnotated
+import androidx.compose.foundation.combinedClickable
 import com.qybaihe.botark.ui.components.FileCard
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -107,6 +111,7 @@ import com.qybaihe.botark.ui.theme.dotColor
 
 // Moved out of ChatScreen.kt (was 1016 lines) when P1 touched message rendering.
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun MessageBubbleRow(
     message: SyncedMessage,
@@ -114,7 +119,12 @@ internal fun MessageBubbleRow(
     onOpenVideo: (SyncedMediaPart) -> Unit,
     onOpenFile: (SyncedMediaPart) -> Unit = {},
     onOpenLink: (String) -> Unit = {},
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    /** #92: long press opens the message menu. */
+    onLongPress: (() -> Unit)? = null,
+    /** #92: who the quote block names (「你」 or the bot); null hides it. */
+    quoteWho: String? = null,
+    onCopyCode: (String) -> Unit = {}
 ) {
     val palette = ArkColors.current
     Row(
@@ -124,7 +134,9 @@ internal fun MessageBubbleRow(
         Column(
             horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.widthIn(max = 314.dp)
+            modifier = Modifier
+                .widthIn(max = 314.dp)
+                .then(if (onLongPress != null) Modifier.combinedClickable(indication = null, interactionSource = null, onClick = {}, onLongClick = onLongPress) else Modifier)
         ) {
             if (!message.tools.isNullOrEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -188,13 +200,8 @@ internal fun MessageBubbleRow(
                     bottomStart = if (message.isUser) 18.dp else 6.dp,
                     bottomEnd = if (message.isUser) 6.dp else 18.dp
                 )
-                val formatted = remember(message.text, palette.accent) { renderMessageText(message.text, palette.accent, onOpenLink) }
-                Text(
-                    text = formatted,
-                    fontSize = 13.8.sp,
-                    fontFamily = ArkSansFamily,
-                    lineHeight = 20.5.sp,
-                    color = if (message.isUser) palette.onInk else palette.textPrimary,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .shadow(4.dp, bubbleShape, ambientColor = Color.Black.copy(alpha = 0.06f))
                         .clip(bubbleShape)
@@ -203,7 +210,23 @@ internal fun MessageBubbleRow(
                             if (message.isUser) Modifier else Modifier.border(0.8.dp, palette.hairline, bubbleShape)
                         )
                         .padding(horizontal = 13.dp, vertical = 10.dp)
-                )
+                ) {
+                    if (!message.replyQuote.isNullOrBlank() && quoteWho != null) {
+                        ReplyQuoteBlock(quoteWho, message.replyQuote, onDark = message.isUser)
+                    }
+                    if (message.isUser) {
+                        val formatted = remember(message.text, palette.accent) { renderMessageText(message.text, palette.accent, onOpenLink) }
+                        Text(
+                            text = formatted,
+                            fontSize = 13.8.sp,
+                            fontFamily = ArkSansFamily,
+                            lineHeight = 20.5.sp,
+                            color = palette.onInk
+                        )
+                    } else {
+                        MarkdownBody(message.text, onOpenLink = onOpenLink, onCopyCode = onCopyCode)
+                    }
+                }
             }
 
             if (!message.error.isNullOrEmpty()) {
@@ -289,29 +312,9 @@ private fun MediaCardPill(
     }
 }
 
-private val LINK = Regex("""https?://[^\s<>()\[\]{}"'，。！？、；：）】]+""", RegexOption.IGNORE_CASE)
-
-/** **bold** plus tappable http(s) links (other schemes stay plain text). */
-internal fun renderMessageText(raw: String, linkColor: Color, onOpenLink: (String) -> Unit): AnnotatedString = buildAnnotatedString {
-    raw.split("**").forEachIndexed { index, part ->
-        val bold = index % 2 == 1
-        var last = 0
-        fun plain(t: String) = if (bold) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(t) } else append(t)
-        LINK.findAll(part).forEach { m ->
-            plain(part.substring(last, m.range.first))
-            val url = m.value.trimEnd('.', ',', ';', ':', '!', '?')
-            withLink(
-                LinkAnnotation.Clickable(
-                    tag = url,
-                    styles = TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
-                    linkInteractionListener = { onOpenLink(url) }
-                )
-            ) { append(url) }
-            last = m.range.first + url.length
-        }
-        plain(part.substring(last))
-    }
-}
+/** **bold**, `code` and tappable http(s) links (other schemes stay plain text). Shared with Markdown (#92). */
+internal fun renderMessageText(raw: String, linkColor: Color, onOpenLink: (String) -> Unit): AnnotatedString =
+    inlineAnnotated(raw, linkColor, Color.Transparent, onOpenLink)
 
 @Composable
 private fun ToolCallPill(tool: SyncedToolCall) {

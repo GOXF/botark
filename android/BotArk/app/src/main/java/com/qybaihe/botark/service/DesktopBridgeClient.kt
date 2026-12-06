@@ -3,6 +3,8 @@ package com.qybaihe.botark.service
 import android.os.Build
 import com.qybaihe.botark.model.DirectHermesCredential
 import com.qybaihe.botark.model.MobileOutboundAttachment
+import com.qybaihe.botark.model.MobileSendCommand
+import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.MobileWsEnvelope
 import com.qybaihe.botark.model.PairApiResponse
 import com.qybaihe.botark.model.PairedDesktopInfo
@@ -38,13 +40,6 @@ private data class PairRequestBody(
     val pairToken: String,
     val deviceName: String,
     val deviceModel: String
-)
-
-@Serializable
-private data class SendMessageBody(
-    val text: String,
-    val clientMessageId: String,
-    val attachments: List<MobileOutboundAttachment>? = null
 )
 
 @Serializable
@@ -183,13 +178,16 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         botId: String,
         text: String,
         clientMessageId: String,
-        attachments: List<MobileOutboundAttachment> = emptyList()
+        attachments: List<MobileOutboundAttachment> = emptyList(),
+        reply: ReplyDraft? = null
     ): String? {
         val body = json.encodeToString(
-            SendMessageBody(
+            MobileSendCommand(
                 text = text,
                 clientMessageId = clientMessageId,
-                attachments = attachments.takeIf { it.isNotEmpty() }
+                attachments = attachments.takeIf { it.isNotEmpty() },
+                replyToId = reply?.messageId,
+                replyQuote = reply?.quote
             )
         )
         return postCommand(desktop, "bots", botId, "send", failure = "发送失败", body = body.toRequestBody(jsonMedia))?.messageId
@@ -202,6 +200,11 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     /** Desktop re-delivers a failed / unanswered message in place (no duplicate bubble). */
     suspend fun retryMessage(desktop: PairedDesktopInfo, botId: String, messageId: String) {
         postCommand(desktop, "bots", botId, "messages", messageId, "retry", failure = "重发失败")
+    }
+
+    /** #92 撤回: desktop stops the turn, hides the bubble and notes the next send (goxfRecall). */
+    suspend fun recallMessage(desktop: PairedDesktopInfo, botId: String, messageId: String) {
+        postCommand(desktop, "bots", botId, "messages", messageId, "recall", failure = "撤回失败")
     }
 
     suspend fun startNewSession(desktop: PairedDesktopInfo, botId: String) {

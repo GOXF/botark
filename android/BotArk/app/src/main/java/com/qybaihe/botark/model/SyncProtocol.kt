@@ -169,6 +169,17 @@ data class MobileOutboundAttachment(
     val size: Long? = null
 )
 
+/** Body of POST /api/mobile/v1/bots/:id/send (desktop: MobileSendCommand in src/shared/mobileSync.ts). */
+@Serializable
+data class MobileSendCommand(
+    val text: String,
+    val clientMessageId: String,
+    val attachments: List<MobileOutboundAttachment>? = null,
+    /** #92 quote reply; optional so older desktops ignore it. */
+    val replyToId: String? = null,
+    val replyQuote: String? = null
+)
+
 @Serializable
 data class SyncedMessage(
     val id: String,
@@ -181,6 +192,11 @@ data class SyncedMessage(
     val error: String? = null,
     val tools: List<SyncedToolCall>? = null,
     val media: List<SyncedMediaPart>? = null,
+    /** #92: the message this one quotes; older desktops leave these out. */
+    val replyToId: String? = null,
+    val replyQuote: String? = null,
+    /** #92: recalled with 撤回 — shown as 「你撤回了一条消息」. */
+    val recalled: Boolean = false,
     @Transient val isLocalRelayMessage: Boolean = false
 ) {
     val isUser: Boolean get() = role == "user"

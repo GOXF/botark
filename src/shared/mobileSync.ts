@@ -86,6 +86,11 @@ export interface MobileSyncedMessage {
   error?: string
   tools?: MuseToolCallView[]
   media?: MuseMediaPartView[]
+  /** GOXF #92: the message this one quotes (desktop Composer's replyingTo). */
+  replyToId?: string
+  replyQuote?: string
+  /** GOXF #92: recalled with 撤回; phones show 「你撤回了一条消息」 instead of the bubble. */
+  recalled?: true
 }
 
 export interface MobileWorkspaceSnapshot {
@@ -205,6 +210,9 @@ export interface MobileSendCommand {
   text: string
   clientMessageId: string
   attachments?: MobileOutboundAttachment[]
+  /** GOXF #92: quote reply. Optional: older phones leave both out and send as before. */
+  replyToId?: string
+  replyQuote?: string
 }
 
 export type MobileSendResult =
@@ -221,7 +229,14 @@ export type MobileRelayCommand =
       botId: string
     }
   | {
+      /** 再发一次: a failed/unanswered message retries in place, any other is sent again (a bot reply re-sends the ask it answered). */
       kind: 'retryMessage'
+      botId: string
+      messageId: string
+    }
+  | {
+      /** GOXF #92 撤回: same path as the desktop's goxfRecall. */
+      kind: 'recallMessage'
       botId: string
       messageId: string
     }
