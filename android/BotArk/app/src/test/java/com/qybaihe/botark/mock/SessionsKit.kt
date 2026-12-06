@@ -83,9 +83,10 @@ internal fun SsSessionRow(title: String, preview: String, time: String, current:
         ) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = ArkSansFamily, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (current) { Spacer(Modifier.width(6.dp)); SsTag("当前", p.accent) }
-                    Spacer(Modifier.weight(1f))
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, fontFamily = ArkSansFamily, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (current) { Spacer(Modifier.width(6.dp)); SsTag("当前", p.accent) }
+                    }
                     Spacer(Modifier.width(8.dp))
                     Text(time, fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textTertiary, maxLines = 1)
                 }

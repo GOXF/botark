@@ -154,26 +154,25 @@ private fun OptionsMock() {
 private fun CardsMock() {
     val p = ArkColors.current
     RdChatScreen("#94 · 互动卡片：确认卡可直接点；进度卡只看，操作在电脑上", top = { SsTopBar() }, anchorBottom = true) {
-        MaTextBubble("把这份周报传到我的 GitHub 仓库", isUser = true)
-        SsCard(Icons.Rounded.Shield, p.amber, "允许 Gemini 访问 github.com？", "要上传 1 个文件：周报-第48周.pdf") {
+        MaTextBubble("把这份周报传到 GitHub，再开个 PR", isUser = true)
+        SsCard(Icons.Rounded.Shield, p.emerald, "已允许一次：访问 github.com", "你在手机上点的 · 20:55") {
+            SsStatus("已完成：周报-第48周.pdf 已上传", p.emerald)
+        }
+        SsCard(Icons.Rounded.Language, p.accent, "正在浏览器里开 PR", "第 3 / 5 步 · github.com") {
+            SsProgress(0.6f)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("实时画面只在电脑上看", fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textSecondary)
+            }
+        }
+        SsCard(Icons.Rounded.Shield, p.amber, "允许 Gemini 在 GOXF/weekly 开 PR？", "会用你的 GitHub 账号操作") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SsPill("允许一次", primary = true)
                 SsPill("总是允许")
                 SsPill("拒绝")
             }
             Text("点了以后由电脑执行，结果回到这里。", fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textTertiary)
-        }
-        SsCard(Icons.Rounded.Language, p.accent, "正在浏览器里上传", "github.com/GOXF/weekly · 第 3 步，共 5 步") {
-            SsProgress(0.6f)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Computer, null, tint = p.textTertiary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("实时画面只在电脑上看", fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textSecondary, modifier = Modifier.weight(1f))
-                SsPill("在电脑上打开", enabled = false)
-            }
-        }
-        SsCard(Icons.Rounded.Shield, p.emerald, "已允许一次", "github.com · 你在手机上点的 · 20:55") {
-            SsStatus("已完成：周报-第48周.pdf 已上传", p.emerald)
         }
     }
 }
