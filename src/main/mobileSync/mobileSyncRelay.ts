@@ -15,6 +15,7 @@ import { net, safeStorage } from 'electron'
 import type { MobileHostEntry, MobileRelayStatusView } from '@shared/mobileSync'
 import { extractZipExe, sha256 } from '../goxfMihomoAssets'
 import { readJsonFile, writeJsonAtomic } from '../jsonFile'
+import { LETS_ENCRYPT_ROOTS_PEM } from './letsEncryptRoots'
 import {
   FRP_RELEASE_BASE,
   FRP_VERSION,
@@ -129,7 +130,9 @@ export class MobileSyncRelay {
       const bin = await this.ensureFrpc()
       if (gen !== this.generation || this.localPort !== port) return
       const config = join(this.binDir, 'frpc.toml')
-      writeFileSync(config, buildFrpcToml(port), { encoding: 'utf8', mode: 0o600 })
+      const caFile = join(this.binDir, 'lets-encrypt-roots.pem')
+      writeFileSync(caFile, LETS_ENCRYPT_ROOTS_PEM, { encoding: 'utf8', mode: 0o644 })
+      writeFileSync(config, buildFrpcToml(port, caFile), { encoding: 'utf8', mode: 0o600 })
       const child = spawn(bin, ['-c', config], {
         env: { ...process.env, [RELAY_TOKEN_ENV]: token },
         stdio: ['ignore', 'pipe', 'pipe'],

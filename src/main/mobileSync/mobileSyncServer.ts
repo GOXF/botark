@@ -40,6 +40,7 @@ import {
   safeEqualText,
   sha256Hex
 } from './mobileSyncCrypto'
+import { AUTH_LOCKED_MESSAGE, AuthFailureLimiter, type AuthLimiterOptions } from './mobileSyncAuthLimiter'
 import { HOST_RESCAN_INTERVAL_MS, discoverReachableHostEntries, sameHostSet } from './mobileSyncHosts'
 
 export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
@@ -103,6 +104,8 @@ export interface MobileSyncServerOptions {
   hostRescanIntervalMs?: number
   /** #95 方案 B: relay tunnel status shown in settings. */
   getRelay?: () => MobileRelayStatusView
+  /** Failed pairing/token checks → 429 lockout (defaults in mobileSyncAuthLimiter.ts). */
+  authLimit?: Partial<AuthLimiterOptions>
 }
 
 export const MOBILE_SEND_UNCONFIRMED = {
@@ -165,9 +168,11 @@ export class MobileSyncServer {
   private readonly options: MobileSyncServerOptions
   private readonly hostLabel: string
   private readonly appVersion: string
+  private readonly authLimiter: AuthFailureLimiter
 
   constructor(options: MobileSyncServerOptions = {}) {
     this.options = options
+    this.authLimiter = new AuthFailureLimiter(options.authLimit)
     this.hostLabel = (options.hostName || hostname() || 'BotArk Desktop').replace(/\.local$/i, '')
     this.appVersion = options.appVersion || '0.8.0'
     this.latestSnapshot = {
@@ -354,9 +359,17 @@ export class MobileSyncServer {
           socket.destroy()
           return
         }
+        const ip = req.socket.remoteAddress
+        const retryAfter = this.authLimiter.retryAfterSec(ip)
+        if (retryAfter > 0) {
+          socket.write(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfter}\r\n\r\n`)
+          socket.destroy()
+          return
+        }
         const tokenFromQuery = u.searchParams.get('token')
         const device = this.authenticateRequest(req) ?? this.authenticateToken(tokenFromQuery)
         if (!device) {
+          this.authLimiter.fail(ip)
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
           socket.destroy()
           return
@@ -631,6 +644,15 @@ export class MobileSyncServer {
         return
       }
 
+      // Everything below checks a pairing code or device token: refuse while locked out.
+      const ip = req.socket.remoteAddress
+      const retryAfter = this.authLimiter.retryAfterSec(ip)
+      if (retryAfter > 0) {
+        res.setHeader('Retry-After', String(retryAfter))
+        sendJson(res, 429, { ok: false, message: AUTH_LOCKED_MESSAGE })
+        return
+      }
+
       if (method === 'POST' && pathname === '/api/mobile/v1/pair') {
         const body = await readJsonBody(req)
         const token = typeof body['pairToken'] === 'string' ? body['pairToken'].trim() : ''
@@ -641,6 +663,7 @@ export class MobileSyncServer {
           Date.now() > this.pairExpiresAtMs ||
           !safeEqualText(token, this.pairToken)
         ) {
+          this.authLimiter.fail(ip)
           sendJson(res, 401, { ok: false, message: '配对码无效或已过期，请在电脑端刷新二维码重试' })
           return
         }
@@ -702,6 +725,7 @@ export class MobileSyncServer {
       // All endpoints below require an authenticated paired device Bearer token
       const device = this.authenticateRequest(req)
       if (!device) {
+        this.authLimiter.fail(ip)
         sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
         return
       }

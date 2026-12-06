@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   FRPC_ASSETS,
+  RELAY_CERT_FAILED,
   RELAY_NO_TOKEN_HINT,
   RELAY_URL,
   buildFrpcToml,
@@ -13,9 +14,11 @@ import {
   type RelayStatus
 } from './mobileSyncRelayConfig'
 
+const CA = '/tmp/botark/lets-encrypt-roots.pem'
+
 describe('buildFrpcToml', () => {
   it('forwards the relay remote port to the local mobile sync port over TLS, token only as an env template', () => {
-    const toml = buildFrpcToml(19472)
+    const toml = buildFrpcToml(19472, CA)
     expect(toml).toContain('serverAddr = "botark-m.haisiku.com"')
     expect(toml).toContain('serverPort = 7000')
     expect(toml).toContain('transport.tls.enable = true')
@@ -30,11 +33,23 @@ describe('buildFrpcToml', () => {
     expect(toml.match(/auth\.token/g)).toHaveLength(1)
   })
 
+  it('verifies the frps certificate: serverName + bundled CA file (frp 0.72 skips verification without a CA)', () => {
+    const toml = buildFrpcToml(19472, 'C:\\Users\\张三\\AppData\\Roaming\\BotArk\\frpc\\0.72.0\\lets-encrypt-roots.pem')
+    expect(toml).toContain('transport.tls.serverName = "botark-m.haisiku.com"')
+    expect(toml).toContain(
+      'transport.tls.trustedCaFile = "C:\\\\Users\\\\张三\\\\AppData\\\\Roaming\\\\BotArk\\\\frpc\\\\0.72.0\\\\lets-encrypt-roots.pem"'
+    )
+    expect(toml).not.toMatch(/insecureSkipVerify|useSystemCa/i)
+    expect(() => buildFrpcToml(19472, '')).toThrow()
+    expect(() => buildFrpcToml(19472, 'a"\ninjected = 1')).toThrow()
+    expect(() => buildFrpcToml(19472, '{{ .Envs.X }}')).toThrow()
+  })
+
   it('rejects bad ports and server addresses instead of writing a broken config', () => {
-    expect(() => buildFrpcToml(0)).toThrow()
-    expect(() => buildFrpcToml(70000)).toThrow()
-    expect(() => buildFrpcToml(19472, { remotePort: -1 })).toThrow()
-    expect(() => buildFrpcToml(19472, { serverAddr: 'x"\ninjected = 1' })).toThrow()
+    expect(() => buildFrpcToml(0, CA)).toThrow()
+    expect(() => buildFrpcToml(70000, CA)).toThrow()
+    expect(() => buildFrpcToml(19472, CA, { remotePort: -1 })).toThrow()
+    expect(() => buildFrpcToml(19472, CA, { serverAddr: 'x"\ninjected = 1' })).toThrow()
   })
 })
 
@@ -65,6 +80,16 @@ describe('relayStatusFromLog (frpc 0.72 log lines)', () => {
     expect(relayStatusFromLog('[W] [botark-mobile-sync] start error: proxy name [botark-mobile-sync] is already in use')?.detail).toContain('另一台电脑')
     expect(relayStatusFromLog('connect to server error: dial tcp 1.2.3.4:7000: i/o timeout')?.detail).toContain('连不上')
     expect(relayStatusFromLog('[I] try to connect to server...')).toBeNull()
+  })
+
+  it('maps TLS certificate failures to the fixed text 服务器证书校验失败', () => {
+    for (const line of [
+      '[W] [client/service.go:380] connect to server error: tls: failed to verify certificate: x509: certificate signed by unknown authority',
+      'login to the server failed: x509: certificate is valid for other.example.com, not botark-m.haisiku.com',
+      'connect to server error: x509: certificate has expired or is not yet valid'
+    ]) {
+      expect(relayStatusFromLog(line)).toEqual({ state: 'failed', detail: RELAY_CERT_FAILED })
+    }
   })
 
   it('never echoes the log line (it could carry anything)', () => {

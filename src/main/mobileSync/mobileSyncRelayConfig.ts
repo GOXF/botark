@@ -50,8 +50,20 @@ function assertPort(port: number, what: string): void {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new RangeError(`${what} 端口无效`)
 }
 
-/** frpc TOML. The token is a `{{ .Envs.* }}` template, filled from the child's environment at start. */
-export function buildFrpcToml(localPort: number, opts: { serverAddr?: string; serverPort?: number; remotePort?: number } = {}): string {
+/** frpc TLS serverName: the relay's Let's Encrypt certificate is issued for this name. */
+export const RELAY_TLS_SERVER_NAME = RELAY_DOMAIN
+export const RELAY_CERT_FAILED = '服务器证书校验失败'
+
+/**
+ * frpc TOML. The token is a `{{ .Envs.* }}` template, filled from the child's environment at start.
+ * `trustedCaFile` is required: in frp 0.72 an empty trustedCaFile (and no useSystemCa) means
+ * InsecureSkipVerify (pkg/transport/tls.go newClientTLSConfig `default:` branch).
+ */
+export function buildFrpcToml(
+  localPort: number,
+  trustedCaFile: string,
+  opts: { serverAddr?: string; serverPort?: number; remotePort?: number } = {}
+): string {
   const serverPort = opts.serverPort ?? RELAY_SERVER_PORT
   const remotePort = opts.remotePort ?? RELAY_REMOTE_PORT
   assertPort(localPort, '本机')
@@ -59,6 +71,7 @@ export function buildFrpcToml(localPort: number, opts: { serverAddr?: string; se
   assertPort(remotePort, '中转')
   const serverAddr = opts.serverAddr ?? RELAY_DOMAIN
   if (!/^[a-z0-9.-]+$/i.test(serverAddr)) throw new Error('中转服务器地址无效')
+  if (!trustedCaFile || /[\u0000-\u001f"{}]/.test(trustedCaFile)) throw new Error('中转证书文件路径无效')
   return [
     `serverAddr = "${serverAddr}"`,
     `serverPort = ${serverPort}`,
@@ -66,6 +79,9 @@ export function buildFrpcToml(localPort: number, opts: { serverAddr?: string; se
     'auth.method = "token"',
     `auth.token = "{{ .Envs.${RELAY_TOKEN_ENV} }}"`,
     'transport.tls.enable = true',
+    `transport.tls.serverName = "${RELAY_TLS_SERVER_NAME}"`,
+    // JSON string escaping is valid TOML basic-string escaping (Windows backslashes become \\).
+    `transport.tls.trustedCaFile = ${JSON.stringify(trustedCaFile)}`,
     'log.to = "console"',
     'log.level = "info"',
     'log.disablePrintColor = true',
@@ -104,6 +120,10 @@ export const RELAY_NO_TOKEN_HINT = '没填中转口令，出门时手机连不�
 /** frpc log line → status. Only fixed texts leave here, never the line itself. */
 export function relayStatusFromLog(line: string): RelayStatus | null {
   if (/start proxy success/i.test(line)) return { state: 'connected' }
+  // Go crypto/tls + x509 errors (checked before the generic "connect to server error").
+  if (/x509:|tls: failed to verify|certificate (signed by unknown|is not valid|is valid for|has expired)|unknown authority/i.test(line)) {
+    return { state: 'failed', detail: RELAY_CERT_FAILED }
+  }
   if (/token.*(doesn't|does not) match|authorization failed|authentication failed/i.test(line)) {
     return { state: 'failed', detail: '中转口令不对，请在下方重新填写' }
   }
