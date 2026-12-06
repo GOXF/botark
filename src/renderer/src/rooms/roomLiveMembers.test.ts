@@ -4,7 +4,8 @@ import type { AttachmentMeta } from '@adapters/types'
 import type { RoomMember } from './model'
 import { clearRoomLive, memberLive, trackRoomTurn, useRoomLive } from './roomLive'
 import { speakingMembers } from './RoomParallelLive'
-import { relayNote, reviewNote } from './roomWorkflow'
+import { reviewNote } from './roomWorkflow'
+import { relayNote } from './relayMaterial'
 
 function fakeAdapter() {
   const listeners = new Set<AdapterListener>()
@@ -63,8 +64,10 @@ describe('阶段说明（气泡下一行）', () => {
     expect(reviewNote(long, { inline: '', attachments: [], truncated: true }, '码农')).toBe('前稿 1,840 字，已截断，只给 @码农 前 4,500 字')
     expect(reviewNote('短', { inline: '短', attachments: [], truncated: false }, '码农')).toBeUndefined()
   })
-  it('接力：超过 600 字才注明', () => {
-    expect(relayNote('调研', '字'.repeat(601))).toBe('收到 @调研 回复的前 600 字')
-    expect(relayNote('调研', '短')).toBeUndefined()
+  it('接力：走附件或只给头尾时才注明', () => {
+    const relayFile = { ...file, name: 'relay-hop-1.md' }
+    expect(relayNote('调研', { mode: 'attached', total: 2400, attachments: [relayFile] })).toBe('@调研 回复 2,400 字，全文已作附件 relay-hop-1.md 发出')
+    expect(relayNote('调研', { mode: 'cut', total: 2400, attachments: [] })).toBe('@调研 回复 2,400 字，只收到开头和结尾')
+    expect(relayNote('调研', { mode: 'full', total: 20, attachments: [] })).toBeUndefined()
   })
 })

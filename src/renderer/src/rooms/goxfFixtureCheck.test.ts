@@ -43,3 +43,13 @@ describe('fixture check: 谁来答', () => {
     expect(checkRoom({ sentIncludes: { fz: ['点名'] } }, room, [{ accountId: 'fz', text: '别的' }])).toHaveLength(1)
   })
 })
+
+describe('fixture check: 发给平台的原文', () => {
+  const sent = [{ accountId: 'fb', text: '开头 ……省略…… 结尾 [[NO_REPLY]]' }, { accountId: 'fb', text: '第二条' }]
+  it('sentExcludes 看第一条，sentLastIncludes / sentLastExcludes 看最后一条', () => {
+    expect(checkRoom({ sentExcludes: { fb: ['中段'] } }, { messages: [] }, sent)).toEqual([])
+    expect(checkRoom({ sentExcludes: { fb: ['开头'] } }, { messages: [] }, sent)).toHaveLength(1)
+    expect(checkRoom({ sentLastIncludes: { fb: ['第二条'] }, sentLastExcludes: { fb: ['[[NO_REPLY]]'] } }, { messages: [] }, sent)).toEqual([])
+    expect(checkRoom({ sentLastExcludes: { fb: ['第二条'] } }, { messages: [] }, sent)).toHaveLength(1)
+  })
+})

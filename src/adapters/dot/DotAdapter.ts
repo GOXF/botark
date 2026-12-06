@@ -409,6 +409,7 @@ export class DotAdapter implements PlatformAdapter {
           text?: string
           content?: string
           media?: import('@shared/ipc').MuseMediaPartView[]
+          richWidgets?: import('../types').MuseRichWidget[]
         }>
         reply?: {
           id: string
@@ -444,7 +445,8 @@ export class DotAdapter implements PlatformAdapter {
         for (const r of res.replies) {
           const rText = (r.text ?? r.content ?? '').trim()
           const rMedia = r.media
-          if (rText || rMedia?.length) {
+          const rWidgets = r.richWidgets
+          if (rText || rMedia?.length || rWidgets?.length) {
             const rId = r.id.startsWith('dot_') ? r.id : `dot_${r.id}`
             if (turn.emittedReplies.has(rId)) continue
             this.emit({
@@ -456,7 +458,8 @@ export class DotAdapter implements PlatformAdapter {
                 accountId: message.accountId,
                 text: rText,
                 createdAt: Date.now(),
-                ...(rMedia?.length ? { media: rMedia } : {})
+                ...(rMedia?.length ? { media: rMedia } : {}),
+                ...(rWidgets?.length ? { richWidgets: rWidgets } : {})
               }
             })
           }
@@ -487,7 +490,7 @@ export class DotAdapter implements PlatformAdapter {
       const gotReply =
         turn.hasReply ||
         (Array.isArray(res?.replies) &&
-          res.replies.some((r) => (r.text ?? r.content ?? '').trim() || r.media?.length)) ||
+          res.replies.some((r) => (r.text ?? r.content ?? '').trim() || r.media?.length || r.richWidgets?.length)) ||
         Boolean((res?.reply?.text ?? res?.reply?.content ?? '').trim() || res?.reply?.tools?.length || res?.reply?.media?.length)
       return {
         messageId: createId('msg'),

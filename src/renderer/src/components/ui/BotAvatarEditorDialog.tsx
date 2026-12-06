@@ -133,7 +133,7 @@ export function BotAvatarEditorDialog({ bot, open, onOpenChange }: BotAvatarEdit
 
   return (
     <Dialog open={open} onOpenChange={changeOpen} title={t('Bot appearance')} className="max-w-[360px]">
-      <div className="mb-3 flex rounded-lg bg-hover p-0.5 text-[12px]" role="tablist">
+      <div className="mb-3 flex rounded-xl bg-hover p-0.5 text-[12px]" role="tablist">
         <button
           type="button"
           role="tab"
@@ -143,8 +143,8 @@ export function BotAvatarEditorDialog({ bot, open, onOpenChange }: BotAvatarEdit
             setTab('bot')
           }}
           className={cn(
-            'flex-1 rounded-md py-1 font-medium transition-colors',
-            tab === 'bot' ? 'bg-surface text-ink shadow-soft' : 'text-ink-secondary hover:text-ink'
+            'flex-1 rounded-lg py-1 transition-colors duration-200',
+            tab === 'bot' ? 'bg-surface font-medium text-ink shadow-hairline' : 'text-ink-muted hover:text-ink'
           )}
         >
           Bot
@@ -155,8 +155,8 @@ export function BotAvatarEditorDialog({ bot, open, onOpenChange }: BotAvatarEdit
           aria-selected={tab === 'upload'}
           onClick={() => setTab('upload')}
           className={cn(
-            'flex-1 rounded-md py-1 font-medium transition-colors',
-            tab === 'upload' ? 'bg-surface text-ink shadow-soft' : 'text-ink-secondary hover:text-ink'
+            'flex-1 rounded-lg py-1 transition-colors duration-200',
+            tab === 'upload' ? 'bg-surface font-medium text-ink shadow-hairline' : 'text-ink-muted hover:text-ink'
           )}
         >
           {t('Photo')}

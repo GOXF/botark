@@ -17,6 +17,7 @@ import { attachMuseSessionManager, disposeAllMuseManagers, registerMuseIpc } fro
 import { exitIfUpdating, registerUpdaterIpc, startAutoUpdater } from './goxfUpdater'
 import { startPerfLog } from './goxfPerf'
 import { registerDownloadIpc } from './goxfDownload'
+import { registerOpenFileIpc } from './goxfOpenFile'
 import { registerImageIpc } from './goxfImage'
 // GOXF: subscription proxies (registers the Mihomo pool runtime before applyAllStoredProxies).
 import { registerProxySubsIpc, stopProxySubs } from './goxfProxySubs'
@@ -391,6 +392,7 @@ app.whenReady().then(async () => {
   registerMuseIpc()
   registerUpdaterIpc()
   registerDownloadIpc()
+  registerOpenFileIpc()
   registerImageIpc()
   registerGrokIpc()
   registerHarkIpc()

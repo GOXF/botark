@@ -76,7 +76,7 @@ export {
   upsertDotCredentials
 } from './dotAuth'
 export type { DecodedChatGptJwt, DotStoredAccount } from './dotAuth'
-export { dotAttachmentsToMedia, inferDotFileMimeType, isDotAckMessage, normalizeRoomMessage } from './dotNormalizers'
+export { dotAttachmentsToMedia, dotAttachmentsToWidgets, inferDotFileMimeType, isDotAckMessage, normalizeRoomMessage } from './dotNormalizers'
 export type { DotMemorySnapshotResult, DotProfile, DotRoomAttachment, DotRoomMessage } from './dotNormalizers'
 
 export const DOT_API_BASE = 'https://chatgpt.com/backend-api'

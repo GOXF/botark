@@ -10,7 +10,7 @@ interface PlatformGlyphProps {
 
 const SIZES = {
   sm: 'size-5 rounded-md text-[10px]',
-  md: 'size-9 rounded-[10px] text-sm',
+  md: 'size-9 rounded-xl text-sm',
   lg: 'size-14 rounded-2xl text-lg'
 } as const
 

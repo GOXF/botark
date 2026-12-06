@@ -1,9 +1,11 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, Copy, Download, FileCode, FileText, Maximize2, Minimize2, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, FileCode, FileText, Maximize2, Minimize2, RefreshCw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { Dialog } from '@/components/ui/Dialog'
 import { Button } from '@/components/ui/Button'
 import { MarkdownText } from './MarkdownText'
+import { DocumentFullscreen } from './DocumentFullscreen'
+import { CsvTable } from './CsvTable'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { t } from '@/lib/i18n'
@@ -21,6 +23,8 @@ export interface NativeDocumentTarget {
   platformId?: string
   agentId?: string
   sessionId?: string
+  /** GOXF: open straight in the full-window viewer (HTML / PDF). */
+  fullscreen?: boolean
 }
 
 function documentTargetKey(target: NativeDocumentTarget): string {
@@ -34,6 +38,10 @@ function isTextMime(mime: string): boolean {
   return mime.startsWith('text/') ||
     mime === 'image/svg+xml' ||
     /^application\/(?:[^/]+\+)?(?:json|xml|markdown|javascript|x-javascript|x-sh|x-yaml|yaml)$/.test(mime)
+}
+
+function prettyJson(text: string): string {
+  try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text }
 }
 
 function base64Bytes(base64: string) {
@@ -279,6 +287,12 @@ function triggerTargetDownload(
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
+  a.download = targetFileName(target, isHtml, isMarkdown)
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+function targetFileName(target: NativeDocumentTarget, isHtml: boolean, isMarkdown: boolean): string {
   const cleanTargetPath =
     target.path && !/^https?:\/\/|^(sediment|dotfile|dotatt|harkatt|harkfile):\/\//i.test(target.path)
       ? target.path.split('/').pop()
@@ -291,9 +305,15 @@ function triggerTargetDownload(
       : isMarkdown
         ? `${target.title || 'document'}.md`
         : target.title || 'document.txt')
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  return filename
+}
+
+/** GOXF: hand the loaded document to the system (default browser for HTML). */
+function openTargetInSystem(
+  target: NativeDocumentTarget, content: string, rawBase64: string | undefined, isHtml: boolean, isMarkdown: boolean
+) {
+  const name = targetFileName(target, isHtml, isMarkdown)
+  void getBridge()?.goxfOpenFile?.open(rawBase64 !== undefined ? { name, dataBase64: rawBase64 } : { name, text: content })
 }
 
 function useBase64BlobUrl(rawBase64: string | undefined, mime: string, enabled: boolean): string | null {
@@ -395,11 +415,15 @@ export function DocumentCanvasPane({
   const { targetKey, requestId, loading, ready, error, content, rawBase64, mime, reload } = useDocumentContent(target)
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered')
   const { copied, copyContent } = useCopyDocument(content, requestId)
-  const [expandedModal, setExpandedModal] = useState(false)
+  const [expandedModal, setExpandedModal] = useState(Boolean(target.fullscreen))
 
   useEffect(() => {
     setMode('rendered')
   }, [targetKey])
+  // A new open request (each click is a fresh target object) decides pane vs full window.
+  useEffect(() => {
+    setExpandedModal(Boolean(target.fullscreen))
+  }, [target])
 
   const lowerName = (target.path || target.title || '').toLowerCase()
   const isMarkdown =
@@ -412,6 +436,10 @@ export function DocumentCanvasPane({
     lowerName.endsWith('.html') ||
     lowerName.endsWith('.htm') ||
     Boolean(target.html)
+  // GOXF: CSV/TSV as a table, JSON pretty-printed.
+  const isCsv = mime === 'text/csv' || /\.csv(?:[?#].*)?$/i.test(lowerName)
+  const isTsv = mime === 'text/tab-separated-values' || /\.tsv(?:[?#].*)?$/i.test(lowerName)
+  const isJson = mime === 'application/json' || /\.json(?:[?#].*)?$/i.test(lowerName)
   const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif|bmp)(?:[?#].*)?$/i.test(lowerName)
   const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|webm|mov|mkv|avi)(?:[?#].*)?$/i.test(lowerName)
   const isAudio = mime.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|flac)(?:[?#].*)?$/i.test(lowerName)
@@ -444,7 +472,7 @@ export function DocumentCanvasPane({
         </div>
 
         <div className="no-drag flex shrink-0 items-center gap-1">
-          {(isMarkdown || isHtml) && (
+          {(isMarkdown || isHtml || isCsv || isTsv) && (
             <div className="mr-1 flex rounded-lg bg-hover p-0.5 text-[11.5px]">
               <button
                 type="button"
@@ -483,11 +511,22 @@ export function DocumentCanvasPane({
           >
             <Download className="size-3.5" />
           </Button>
+          {(isHtml || isPdf) && getBridge()?.goxfOpenFile && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!ready}
+              onClick={() => openTargetInSystem(target, content, rawBase64, isHtml, isMarkdown)}
+              title={isHtml ? desktopCopy("在系统浏览器打开", "Open in browser") : desktopCopy("用系统程序打开", "Open with system app")}
+            >
+              <ExternalLink className="size-3.5" />
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
             onClick={() => setExpandedModal(true)}
-            title={desktopCopy("弹窗大屏阅读", "Open in a larger window")}
+            title={isHtml || isPdf ? desktopCopy("全屏查看", "Full screen") : desktopCopy("弹窗大屏阅读", "Open in a larger window")}
           >
             <Maximize2 className="size-3.5" />
           </Button>
@@ -526,6 +565,12 @@ export function DocumentCanvasPane({
             src={binaryBlobUrl}
             className="h-full min-h-[560px] w-full rounded-2xl border border-line bg-white shadow-soft"
           />
+        ) : mode === 'rendered' && (isCsv || isTsv) && content ? (
+          <CsvTable text={content} tsv={isTsv} />
+        ) : mode === 'rendered' && isJson && content ? (
+          <pre className="overflow-auto rounded-2xl border border-line bg-sunken p-4 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink">
+            {prettyJson(content)}
+          </pre>
         ) : mode === 'rendered' && isMarkdown ? (
           <article className="mx-auto max-w-[640px] rounded-2xl border border-line bg-surface px-7 py-6 text-[14.5px] leading-[1.7] text-ink shadow-soft">
             <MarkdownText
@@ -554,9 +599,21 @@ export function DocumentCanvasPane({
         )}
       </div>
 
-      {expandedModal && (
+      {expandedModal && (isHtml || isPdf) ? (
+        <DocumentFullscreen
+          title={target.title || target.path?.split('/').pop() || 'Document'}
+          kind={isPdf ? 'pdf' : 'html'}
+          content={content}
+          loading={loading}
+          pdfUrl={binaryBlobUrl}
+          onDownload={() => ready && triggerTargetDownload(target, content, rawBase64, mime, isHtml, isMarkdown)}
+          onSystemOpen={ready && getBridge()?.goxfOpenFile ? () => openTargetInSystem(target, content, rawBase64, isHtml, isMarkdown) : undefined}
+          onExit={() => setExpandedModal(false)}
+          onClose={onClose}
+        />
+      ) : expandedModal ? (
         <NativeDocumentDialog target={target} onClose={() => setExpandedModal(false)} />
-      )}
+      ) : null}
     </aside>
   )
 }

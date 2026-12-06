@@ -34,6 +34,7 @@ import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, session, shell } from 'electron'
+import { noticeOverlayContents } from './goxfNoticeOverlay'
 import { UPDATE_CHANNELS, type UpdateStatusEvent } from '@shared/ipc'
 import {
   GOXF_UPDATE_CHANNELS,
@@ -180,6 +181,8 @@ function sendAll(channel: string, payload: unknown): void {
     if (win.isDestroyed() || win.webContents.isDestroyed()) continue
     win.webContents.send(channel, payload)
   }
+  // The update cards live in the notice overlay view (#52), which is not a window.
+  for (const contents of noticeOverlayContents()) contents.send(channel, payload)
 }
 const broadcast = (event: UpdateStatusEvent): void => sendAll(UPDATE_CHANNELS.event, event)
 const broadcastGoxf = (event: GoxfUpdateEvent): void => sendAll(GOXF_UPDATE_CHANNELS.event, event)

@@ -7,6 +7,10 @@ import { messageRouteSteps, routeLineText } from './roomCoordinator'
 import { findRetryTarget, retryRoomMember, roomDeliveryState } from './roomRetry'
 import { failureKind, UNCERTAIN_NOTICE } from './roomDeliveryKind'
 import { useUncertainRetry } from './RoomRetryConfirm'
+import { useState } from 'react'
+// GOXF #66: 群里的失败行只用白名单文字，原文收进「详情」。
+import { deliveryFailureText, failureNoticeText } from './memberFailure'
+import { FAILURE_LABEL } from './failureKind'
 
 const retryButton = 'inline-flex items-center gap-1 rounded-full px-1 text-[11px] font-medium underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline'
 
@@ -43,18 +47,20 @@ export function RoomDeliveryState({ roomId, message, members }: {
       {failures.map((raw) => {
         const kind = failureKind(raw, NO_REPLY_ERROR)
         const delivered = kind === 'received'
-        // A delivered message never reads as undelivered; one that may have arrived says so.
-        const text = delivered
-          ? raw.error === NO_REPLY_ERROR ? NO_REPLY_ERROR : `已送达，但没有回复（${raw.error}）`
-          : kind === 'uncertain' ? `可能已送达，未确认（${raw.error}）` : `未送达：${raw.error}`
+        const label = raw.kind && raw.kind !== 'app' && raw.kind !== 'unknown' ? FAILURE_LABEL[raw.kind] : undefined
+        // A delivered message never reads as undelivered; one that may have arrived (GOXF #61) says so.
+        const text = kind === 'uncertain'
+          ? label ? `可能已送达，未确认（${label}）` : '可能已送达，未确认'
+          : deliveryFailureText({ kind: raw.kind, delivered, noReply: raw.error === NO_REPLY_ERROR })
         const tone = kind === 'not-sent' ? 'text-status-attention-ink' : kind === 'uncertain' ? 'text-ink-secondary' : 'text-ink-muted'
         const Icon = delivered ? CheckCheck : kind === 'uncertain' ? CircleHelp : AlertCircle
         const member = members.find((m) => m.botId === raw.botId)
         return (
-          <span key={raw.botId} title={raw.error}
-            className={cn('inline-flex items-center gap-1.5 px-1 text-[11px]', tone)}>
+          <span key={raw.botId}
+            className={cn('inline-flex flex-wrap items-center gap-1.5 px-1 text-[11px]', tone)}>
             <Icon className="size-3" aria-hidden />
             {desktopNotice(failures.length > 1 ? `@${raw.name}：${text}` : text)}
+            {raw.error !== NO_REPLY_ERROR && <FailureDetail error={raw.error} />}
             {member && (
               <button
                 type="button"
@@ -96,12 +102,20 @@ export function RoomNoticeRow({ roomId, message }: { roomId: string; message: Ro
     const found = room ? findRetryTarget(room, message.id) : undefined
     return found ? `${found.messageId}\u0000${found.botId}` : undefined
   })
+  // GOXF #66: 有平台失败类型时写成「@X 类型，还没收到回复。」（白名单文字），原文放「详情」。
+  const failure = useRooms((s) => {
+    const room = s.rooms.find((r) => r.id === roomId)
+    return room?.messages.flatMap((m) => m.failures ?? []).find((f) => f.noticeId === message.id)
+  })
   const confirm = useUncertainRetry()
-  const uncertain = message.text.endsWith(UNCERTAIN_NOTICE)
+  // GOXF #61: a may-have-arrived notice keeps its own words, so the doubt stays visible.
+  const uncertain = Boolean(failure?.uncertain) || message.text.endsWith(UNCERTAIN_NOTICE)
+  const typed = failure && !uncertain ? failureNoticeText(failure.name, failure.kind, Boolean(failure.delivered)) : undefined
   return (
-    <p className="mx-auto flex items-center gap-1.5 text-xs text-ink-muted">
+    <p className="mx-auto flex flex-wrap items-center justify-center gap-1.5 text-xs text-ink-muted">
       {confirm.dialog}
-      {desktopNotice(message.text)}
+      {desktopNotice(typed ?? message.text)}
+      {typed && failure && <FailureDetail error={failure.error} />}
       {target && (
         <button
           type="button"
@@ -109,7 +123,7 @@ export function RoomNoticeRow({ roomId, message }: { roomId: string; message: Ro
           title={speaking ? busyTitle() : desktopCopy("让这位成员重新回答同一条", "Ask this member to answer the same message again")}
           onClick={() => {
             const [messageId, botId] = target.split('\u0000') as [string, string]
-            const name = message.text.slice(0, -UNCERTAIN_NOTICE.length).trim()
+            const name = failure?.name ?? message.text.slice(0, -UNCERTAIN_NOTICE.length).trim()
             confirm.ask(uncertain, name, () => retryRoomMember(roomId, { messageId, botId, noticeId: message.id }))
           }}
           className={cn(retryButton, 'text-accent-700 dark:text-accent-400')}
@@ -139,6 +153,29 @@ export function RoomRoutedLine({ message }: { message: RoomMessage }) {
           <span className="min-w-0 truncate">{routeLineText(step)}</span>
         </span>
       ))}
+    </>
+  )
+}
+
+/** GOXF #66: 「详情」——点开才看到原始报错（平台原文不直接贴进群里）。 */
+function FailureDetail({ error }: { error: string }) {
+  const [open, setOpen] = useState(false)
+  if (!error.trim()) return null
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(retryButton, 'text-accent-700 dark:text-accent-400')}
+      >
+        {open ? desktopCopy('收起', 'Hide') : desktopCopy('详情', 'Details')}
+      </button>
+      {open && (
+        <span className="basis-full rounded-md bg-sunken px-2 py-1 text-left text-[11px] break-all whitespace-pre-wrap text-ink-secondary select-text">
+          {error}
+        </span>
+      )}
     </>
   )
 }

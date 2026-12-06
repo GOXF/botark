@@ -16,7 +16,8 @@ import { useRooms } from './roomStore'
 /** 沉淀成功后的短提示（只在内存里，不进聊天记录）。 */
 const useContextFlash = create<{ flash: Record<string, string> }>(() => ({ flash: {} }))
 
-function showFlash(roomId: string, text: string) {
+/** GOXF：群聊里的短提示，「记为决定」（RoomMemoryUi）也用。 */
+export function showRoomFlash(roomId: string, text: string) {
   useContextFlash.setState((s) => ({ flash: { ...s.flash, [roomId]: text } }))
 }
 
@@ -48,9 +49,9 @@ export function DistillMenuItem({ roomId, message }: { roomId: string; message: 
       title="把这条消息的摘要追加到群背景末尾"
       onSelect={() => {
         const count = distillToContext(roomId, [message.id])
-        if (!count) return showFlash(roomId, '没有可沉淀的内容')
+        if (!count) return showRoomFlash(roomId, '没有可沉淀的内容')
         const room = useRooms.getState().rooms.find((r) => r.id === roomId)
-        showFlash(roomId, `已沉淀到群背景 · ${room?.sharedContext?.length ?? 0} / ${SHARED_CONTEXT_LIMIT} 字`)
+        showRoomFlash(roomId, `已沉淀到群背景 · ${room?.sharedContext?.length ?? 0} / ${SHARED_CONTEXT_LIMIT} 字`)
       }}
     >
       <BookmarkPlus aria-hidden /> 沉淀为群背景

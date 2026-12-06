@@ -1,0 +1,111 @@
+{
+  "title": "静默",
+  "mode": "auto",
+  "limit": 6,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    },
+    {
+      "id": "bot-c",
+      "name": "丙",
+      "account": "fc"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "甲：补充一点，加图形验证码。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "[[NO_REPLY]]"
+          },
+          {
+            "text": "乙：具体是把短信登录放第一屏。"
+          }
+        ]
+      },
+      {
+        "id": "fc",
+        "displayName": "丙",
+        "steps": [
+          {
+            "text": "[[NO_REPLY]]"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "@所有人 登录页还有补充吗",
+      "expect": {
+        "order": [
+          "甲"
+        ],
+        "excludes": [
+          "NO_REPLY"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 1,
+          "fc": 1
+        },
+        "sentIncludes": {
+          "fa": [
+            "[[NO_REPLY]]"
+          ],
+          "fb": [
+            "[[NO_REPLY]]"
+          ],
+          "fc": [
+            "[[NO_REPLY]]"
+          ]
+        }
+      }
+    },
+    {
+      "say": "@乙 你具体说说",
+      "expect": {
+        "order": [
+          "甲",
+          "乙"
+        ],
+        "includes": [
+          "乙：具体是把短信登录放第一屏"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 2,
+          "fc": 1
+        },
+        "sentLastExcludes": {
+          "fb": [
+            "[[NO_REPLY]]"
+          ]
+        }
+      }
+    }
+  ],
+  "config": {
+    "workflow": "parallel"
+  }
+}

@@ -8,7 +8,7 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   shortcut?: string
   active?: boolean
   size?: 'sm' | 'md'
-  /** 36px circle with a hairline border (sidebar header actions). */
+  /** 36px white tile with a 1px line + xs shadow (BoardUI icon-button). */
   round?: boolean
   ref?: Ref<HTMLButtonElement>
 }
@@ -31,14 +31,14 @@ export function IconButton({
       title={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={active || undefined}
       className={cn(
-        'no-drag press-icon inline-flex shrink-0 items-center justify-center rounded-full text-ink-secondary',
-        'hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-35',
+        'no-drag press-icon inline-flex shrink-0 items-center justify-center text-ink-muted',
+        'hover:bg-hover hover:text-ink-secondary disabled:pointer-events-none disabled:opacity-60',
         round
-          ? 'size-9 border border-line bg-main text-ink [&_svg]:size-[18px]'
+          ? 'size-9 rounded-xl border border-line-strong bg-surface text-ink shadow-soft hover:border-line-hover hover:bg-surface-hover hover:text-ink [&_svg]:size-[18px]'
           : size === 'sm'
-            ? 'size-7 [&_svg]:size-4'
-            : 'size-8 [&_svg]:size-[18px]',
-        active && 'bg-active text-ink hover:bg-active',
+            ? 'size-7 rounded-md [&_svg]:size-4'
+            : 'size-8 rounded-lg [&_svg]:size-[18px]',
+        active && 'bg-active text-ink hover:bg-active hover:text-ink',
         className
       )}
       {...props}

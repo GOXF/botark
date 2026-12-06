@@ -46,6 +46,7 @@ import { HandoffBreadcrumb } from './HandoffViews'
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
 import { RoomTranscript } from './RoomTranscript'
 import { RoomComposer } from './RoomComposer'
+import { RoomRunButtons } from './RoomRunControls'
 import { RoomShareDialog } from './RoomShareDialog'
 import { isGlobalAdmin, type RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
@@ -65,7 +66,6 @@ function RoomConversation({ id }: { id: string }) {
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
-  const progress = useRooms((s) => s.turnProgress[id])
   const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
@@ -102,7 +102,7 @@ function RoomConversation({ id }: { id: string }) {
               role="status"
               className="hidden min-w-0 truncate text-[12px] shimmer-text sm:inline"
             >
-              {progress ? `${progress.turn}/${progress.limit} · ` : ''}@{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
+              @{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
           ) : slackLabel ? (
             <span
               title={desktopCopy("已映射 Slack {0}", "Linked Slack: {0}", [(slackLabel)])}
@@ -152,6 +152,8 @@ function RoomConversation({ id }: { id: string }) {
 
         {/* Quiet Icon-Only Right Actions */}
         <div className="no-drag flex min-w-0 flex-1 items-center justify-end gap-1">
+          {/* GOXF #75: 「停止」拆成「暂停 / 继续」和「停止」 */}
+          <RoomRunButtons roomId={room.id} />
           {!isGlobalAdmin(room) && <NewTopicButton roomId={room.id} disabled={room.messages.length === 0} />}
           <TranscriptSearchButton />
           {room.messages.length > 0 && (

@@ -23,6 +23,13 @@ import { V32RoomContextMock } from './mocks/v32-room-context'
 import { V32bRoomContextLiveMock } from './mocks/v32b-room-context-live'
 import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
 import { V32RoomWorkflowRealMock } from './mocks/v32-room-workflow-real'
+import { V34ReskinAfterMock, V34ReskinBeforeMock } from './mocks/v34-reskin-room'
+import { V36ReskinMeasuredMock } from './mocks/v36-reskin-measured'
+import { V37UiKitMock } from './mocks/v37-ui-kit'
+import { V37AppRoomMock, V37AppSettingsMock } from './mocks/v37-app'
+import { V38FileCardsMock } from './mocks/v38-file-cards'
+import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
+import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
@@ -53,5 +60,15 @@ export const MOCKS: Record<string, ComponentType> = {
   'v32-room-context': V32RoomContextMock,
   'v32b-room-context-live': V32bRoomContextLiveMock,
   'v32-room-workflow': V32RoomWorkflowMock,
-  'v32-room-workflow-real': V32RoomWorkflowRealMock
+  'v32-room-workflow-real': V32RoomWorkflowRealMock,
+  'v34-reskin-before': V34ReskinBeforeMock,
+  'v34-reskin-after': V34ReskinAfterMock,
+  'v35-thinking-loader': V35ThinkingLoaderMock,
+  'v35-token-notify': V35TokenNotifyMock,
+  'v36-reskin-measured': V36ReskinMeasuredMock,
+  'v37-ui-kit': V37UiKitMock,
+  'v37-app-room': V37AppRoomMock,
+  'v37-app-settings': V37AppSettingsMock,
+  'v38-file-cards': V38FileCardsMock,
+  'v38b-file-cards-real': V38bFileCardsRealMock
 }

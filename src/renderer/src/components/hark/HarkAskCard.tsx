@@ -6,6 +6,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { TextInput } from '@/components/ui/Field'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
+import { secretFieldFromSchema } from '@/lib/harkSecretSchema'
 import { useBotStore } from '@/store/botStore'
 
 const DISMISSED_KEY = 'botark:hark-dismissed-asks'
@@ -168,16 +169,19 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
     }
   }
 
-  /** Like the login: save the key to the Hark vault, then hand its id to the waiting tool. Body shape inferred from the login form, not observed. */
+  /** Like the login: save the key to the Hark vault, then hand its id to the waiting tool.
+   *  GOXF 2026-12-04: the field name comes from the form (screen input id), else Hark's own /secrets/screen schema — never guessed. */
   const submitSecret = async (ask: HarkAskView) => {
     const value = key[ask.id]?.trim()
     if (!ask.secret || !ask.requestId || !value) return
     setBusy(ask.id)
     setError((e) => ({ ...e, [ask.id]: '' }))
     try {
+      const type = ask.secret.type || 'api_key'
+      const field = ask.secret.field || await secretFieldFromSchema(hark.rpc, accountId, type, ask.secret.scope)
       const saved = await hark.rpc({
         accountId, op: 'call', method: 'POST', path: '/secrets',
-        body: { type: 'api_key', scope: ask.secret.scope, label: ask.secret.label, conversationId: sessionId, fields: { apiKey: value } }
+        body: { type, scope: ask.secret.scope, label: ask.secret.label, conversationId: sessionId, fields: { [field]: value } }
       })
       if (!saved.ok) throw new Error(saved.message || '保存失败')
       const d = (saved.data ?? {}) as Record<string, unknown>

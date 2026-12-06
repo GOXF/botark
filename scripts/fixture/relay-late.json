@@ -1,0 +1,65 @@
+{
+  "title": "接力迟到",
+  "mode": "auto",
+  "limit": 4,
+  "config": {
+    "workflow": "relay"
+  },
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "kind": "late",
+            "delayMs": 300,
+            "lateMs": 1500,
+            "text": "甲：迟到的结果。@乙 你接着做。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "乙：接着做完了。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "请接力把登录页改版做完",
+      "settleMs": 9000,
+      "expect": {
+        "includes": [
+          "甲：迟到的结果",
+          "乙：接着做完了"
+        ],
+        "excludes": [
+          "未继续派人"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 1
+        }
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { turnPrompt, type CollabRoom } from './model'
 import type { RoomMember } from './model'
 import { decideRoute, isQuotaError, messageRouteSteps, nextSeat, quotedMember, resolveSeatIds, routeLineText } from './roomCoordinator'
 
@@ -58,9 +59,20 @@ describe('nextSeat', () => {
     expect(r?.member).toBe(coder)
     expect(routeLineText(r!.step)).toBe('备用总控 @备用 报错，改由打分最高的在线成员 @码农')
   })
-  it('总控 errors with no 备用 → best member', () => {
-    const r = nextSeat({ ...base, seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })
+  it('总控 errors with no 备用 → best member that matched', () => {
+    const r = nextSeat({ ...base, text: '帮我改 React bug', seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })
     expect(r?.step).toMatchObject({ seat: 'member', reason: 'error' })
+  })
+  it('GOXF #66: nobody matched → no 0-score pick', () => {
+    expect(nextSeat({ ...base, seats: { coordinator: boss }, failedSeat: 'coordinator', failed: boss, detail: 'boom' })).toBeUndefined()
+  })
+  it('GOXF #66: login expired / rate limited / app errors say so, not 额度不足', () => {
+    const auth = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '登录已过期，请重新登录' })
+    expect(routeLineText(auth!.step)).toBe('总控 @总控 登录过期，改由备用总控 @备用')
+    const rate = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '429 Too Many Requests' })
+    expect(routeLineText(rate!.step)).toContain('被限流')
+    const app = nextSeat({ ...base, failedSeat: 'coordinator', failed: boss, detail: '已达 8 轮上限', kind: 'app' })
+    expect(app!.step.reason).toBe('error')
   })
 })
 
@@ -75,8 +87,35 @@ describe('helpers', () => {
     expect(isQuotaError('今日额度已用完')).toBe(true)
     expect(isQuotaError('429 Too Many Requests')).toBe(true)
     expect(isQuotaError('network error')).toBe(false)
+    expect(isQuotaError('已达 8 轮上限，待回复：@Muse')).toBe(false)
+    expect(isQuotaError('消息长度超出上限')).toBe(false)
   })
   it('older messages keep their #48 line', () => {
-    expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 @码农 回答 · 匹配：代码'])
+    expect(messageRouteSteps({ routedTo: { botId: 'a', name: '码农', words: ['码农', '代码'] } }).map(routeLineText)).toEqual(['由 码农 回答 · 匹配「代码」'])
+  })
+})
+
+describe('GOXF #70: who answers', () => {
+  it('weak many-words do not hide a clear pick', () => {
+    expect(route('你们谁能改 React 前端的 bug')).toMatchObject({ kind: 'members', members: [coder] })
+  })
+  it('strong many-words still go to the 总控', () => {
+    expect(route('大家分别说一下 React 前端的 bug')).toEqual({ kind: 'coordinator', reason: 'multi' })
+  })
+  it('weak many-words with no pick mean many', () => {
+    expect(route('你们一起看看这个')).toEqual({ kind: 'coordinator', reason: 'multi' })
+  })
+  it('简单派人: @ and quotes as before, anything else to the 总控 without scoring', () => {
+    expect(route('帮我改 React 前端 bug', { simple: true })).toEqual({ kind: 'coordinator', reason: 'unnamed' })
+    expect(route('@文案 写个标题', { simple: true })).toMatchObject({ kind: 'members', members: [writer] })
+    expect(route('看看这条', { simple: true, references: [{ fromBotId: 'b', label: '引用 文案：…' } as never] })).toMatchObject({ kind: 'members', members: [writer] })
+    expect(route('帮我改 bug', { simple: true, seats: {} })).toEqual({ kind: 'none' })
+  })
+  it('several members @-ed in one message each answer only their part', () => {
+    const room = { id: 'r', title: 't', brief: '', members: [coder, writer], mode: 'auto', limit: 8, messages: [] } as unknown as CollabRoom
+    const both = { id: 'q', author: 'User', text: '@码农 改 bug，@文案 写标题', createdAt: 0 }
+    expect(turnPrompt({ ...room, messages: [both] }, coder, both)).toContain('Answer only the part that is for you')
+    const one = { ...both, id: 'q2', text: '@码农 改 bug' }
+    expect(turnPrompt({ ...room, messages: [one] }, coder, one)).not.toContain('Answer only the part that is for you')
   })
 })

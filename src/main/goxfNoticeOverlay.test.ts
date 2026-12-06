@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-vi.mock('electron', () => ({ ipcMain: { on: vi.fn() }, WebContentsView: class {} }))
+vi.mock('electron', () => ({ ipcMain: { on: vi.fn() }, WebContentsView: class {
+    webContents = { id: 7, isDestroyed: () => false, close: vi.fn() }
+    setBackgroundColor = vi.fn()
+    setBounds = vi.fn()
+  }
+}))
 import { noticeBounds } from './goxfNoticeOverlay'
 
 describe('noticeBounds', () => {
@@ -11,5 +16,22 @@ describe('noticeBounds', () => {
   })
   it('never exceeds the window', () => {
     expect(noticeBounds({ width: 300, height: 80 }, 500)).toEqual({ x: 0, y: 0, width: 300, height: 80 })
+  })
+})
+
+describe('noticeOverlayContents', () => {
+  it('lists the overlay renderer once attached, so update events reach the cards', async () => {
+    const { attachNoticeOverlay, noticeOverlayContents } = await import('./goxfNoticeOverlay')
+    expect(noticeOverlayContents()).toEqual([])
+    const contents = { id: 7, isDestroyed: () => false, close: vi.fn() }
+    const win = {
+      contentView: { addChildView: vi.fn() },
+      getContentSize: () => [1200, 800],
+      isDestroyed: () => false,
+      on: vi.fn(),
+      once: vi.fn()
+    }
+    attachNoticeOverlay(win as never, vi.fn())
+    expect(noticeOverlayContents().map((c) => c.id)).toEqual([contents.id])
   })
 })

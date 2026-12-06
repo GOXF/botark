@@ -113,20 +113,20 @@ export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name
 export function ToolChips({ tools }: { tools: ChatToolCall[] }) {
   if (!tools.length) return null
   return (
-    <ul className="mb-1.5 flex max-w-[78%] flex-col gap-1" aria-label={t('Tools')}>
+    <ul className="mb-1.5 flex max-w-[86%] flex-col gap-0.5" aria-label={t('Tools')}>
       {tools.map((tool) => (
-        <li
-          key={tool.id}
-          className="flex items-start gap-2 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-[12px] leading-4 text-ink-secondary shadow-soft"
-        >
+        // GOXF: a quiet line per call (no card), so the reply under it reads first.
+        <li key={tool.id} className="flex items-start gap-1.5 py-0.5 text-[12px] leading-4 text-ink-muted">
           {tool.status === 'running' ? (
             <Loader2 className="mt-px size-3.5 shrink-0 animate-spin text-accent-600" aria-hidden />
+          ) : tool.status === 'errored' ? (
+            <Wrench className="mt-px size-3.5 shrink-0 text-status-error-ink" aria-hidden />
           ) : (
-            <Wrench className="mt-px size-3.5 shrink-0 text-ink-muted" aria-hidden />
+            <Check className="mt-px size-3.5 shrink-0 text-status-online-ink" aria-hidden />
           )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate font-medium text-ink" title={tool.name}>{toolLabel(tool.name)}</span>
+              <span className="min-w-0 truncate font-medium text-ink-secondary" title={tool.name}>{toolLabel(tool.name)}</span>
               {tool.toolType && tool.toolType !== tool.name && (
                 <span className="shrink-0 text-ink-muted">{tool.toolType}</span>
               )}
@@ -140,7 +140,7 @@ export function ToolChips({ tools }: { tools: ChatToolCall[] }) {
             </div>
             {/* GOXF: each call says what it is doing, so parallel calls are told apart. */}
             {tool.summary && (
-              <p className="mt-0.5 line-clamp-2 text-[11.5px] text-ink-muted" title={tool.summary}>
+              <p className="mt-0.5 line-clamp-2 text-[12px] text-ink-muted" title={tool.summary}>
                 {tool.summary}
               </p>
             )}
@@ -1424,8 +1424,9 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
         ) : (
           <div
             className={cn(
-              'max-w-[78%] rounded-[18px] px-3.5 py-2 text-[14px] leading-6',
-              mine ? 'bg-bubble-user text-canvas whitespace-pre-wrap break-words' : 'bg-bubble text-ink',
+              'text-[14px] leading-6',
+              // GOXF: replies sit on the page without a bubble (v38 plan A); the user's own stay in one.
+              mine ? 'max-w-[78%] rounded-[18px] bg-bubble-user px-3.5 py-2 text-canvas whitespace-pre-wrap break-words' : 'max-w-[86%] py-0.5 text-ink',
               message.delivery === 'sending' && 'opacity-70',
               message.delivery === 'failed' && 'bg-status-error/10 text-ink ring-1 ring-status-error/30'
             )}

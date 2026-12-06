@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RoomMember } from './model'
 import {
-  RELAY_EXCERPT, REVIEW_INLINE_MAX, clampRelayHops, clip, lockBatches, mentionsEveryone, parallelPrompt, parallelTargets,
+  REVIEW_INLINE_MAX, clampRelayHops, clip, lockBatches, mentionsEveryone, parallelPrompt, parallelTargets,
   relayNext, relayPrompt, relayStart, reviewMaterial, reviewPrompt, reviewStageAt, stageLabel, storedWorkflow, workflowOf
 } from './roomWorkflow'
 
@@ -107,11 +107,11 @@ describe('接力：目标与防绕圈', () => {
     expect(relayStart('@Beta @Gamma @Delta 开始', roster, allOnline)).toEqual([B, C])
     expect(relayStart('开始', roster, (x) => x !== A)).toEqual([B])
   })
-  it('每跳最多 2 人，去掉自己与走过的人，只带前 600 字', () => {
+  it('每跳最多 2 人，去掉自己与走过的人，带上点他的那条回复', () => {
     const text = '@Alpha @Beta @Gamma @Delta 交给你们\n' + 'x'.repeat(800)
     const next = relayNext([{ botId: 'Beta', name: 'Beta', text }], roster, new Set(['Alpha', 'Beta']), 0, 2)
     expect(next.map((t) => t.member.name)).toEqual(['Gamma', 'Delta'])
-    expect([...next[0]!.excerpt].length).toBe(RELAY_EXCERPT + 1)
+    expect(next[0]!.from.text).toBe(text)
   })
   it('两条回复点到同一人只算一次；A↔B 互相点不会绕圈', () => {
     const replies = [
@@ -127,11 +127,39 @@ describe('接力：目标与防绕圈', () => {
     expect(relayNext(reply, roster, new Set(['Alpha']), 2, 2)).toEqual([])
   })
   it('接力提示词：带上一跳摘录与已发言名单；最后一棒不让再点', () => {
-    const mid = relayPrompt({ ...base, member: B, hop: 1, maxHops: 2, from: { name: 'Alpha', excerpt: '前文' }, visitedNames: ['Alpha', 'Beta'] })
+    const mid = relayPrompt({ ...base, member: B, hop: 1, maxHops: 2, from: { name: 'Alpha', material: { mode: 'full', inline: '前文', attachments: [], total: 2, omitted: 0 } }, visitedNames: ['Alpha', 'Beta'] })
     expect(mid).toContain('@Alpha 把任务接力给你')
     expect(mid).toContain('前文')
     expect(mid).toContain('最多点 2 人')
     expect(mid).toContain('@Alpha、@Beta')
     expect(relayPrompt({ ...base, hop: 2, maxHops: 2, visitedNames: [] })).toContain('最后一棒')
+  })
+})
+
+describe('GOXF #76 reviewVerdict', () => {
+  it('reads the last lines only', async () => {
+    const { reviewVerdict } = await import('./roomWorkflow')
+    expect(reviewVerdict('1. 改标题\n结论：不通过')).toBe('fail')
+    expect(reviewVerdict('没问题\n\n**结论：** 通过')).toBe('pass')
+    expect(reviewVerdict('结论: 未通过\n')).toBe('fail')
+    expect(reviewVerdict('Verdict: PASS')).toBe('pass')
+    expect(reviewVerdict('结论：不通过\na\nb\nc')).toBeUndefined()
+    expect(reviewVerdict('看起来可以通过')).toBeUndefined()
+  })
+})
+
+describe('GOXF #76 stageVerdict（气泡结论胶囊）', () => {
+  it('only review / recheck get a verdict; missing line = none', async () => {
+    const { stageVerdict } = await import('./roomWorkflow')
+    expect(stageVerdict({ kind: 'review', index: 2 }, '1. 时间\n结论：不通过')).toBe('fail')
+    expect(stageVerdict({ kind: 'recheck', index: 2, attempt: 1 }, '改好了\n结论：通过')).toBe('pass')
+    expect(stageVerdict({ kind: 'review', index: 3 }, '看起来可以。')).toBe('none')
+    expect(stageVerdict({ kind: 'repair', index: 2, attempt: 1 }, '结论：不通过')).toBeUndefined()
+    expect(stageVerdict({ kind: 'draft', index: 0 }, '结论：通过')).toBeUndefined()
+    expect(stageVerdict(undefined, '结论：通过')).toBeUndefined()
+  })
+  it('labels repair / recheck with attempt', () => {
+    expect(stageLabel({ kind: 'repair', index: 2, attempt: 1 })).toBe('返工 #1·第 1 次')
+    expect(stageLabel({ kind: 'recheck', index: 2, attempt: 2 })).toBe('复验 #1·第 2 次')
   })
 })

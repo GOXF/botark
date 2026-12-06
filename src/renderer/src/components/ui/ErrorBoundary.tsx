@@ -1,6 +1,7 @@
 import { desktopCopy } from '@/lib/desktopCopy'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RotateCcw } from 'lucide-react'
+import { Button } from './Button'
 
 interface ErrorBoundaryProps {
   children: ReactNode
@@ -44,7 +45,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     return (
       <div className="flex h-full min-h-[180px] flex-1 flex-col items-center justify-center gap-3 bg-main p-6 text-center">
-        <div className="flex size-10 items-center justify-center rounded-2xl border border-line bg-surface text-status-error shadow-soft">
+        <div className="flex size-10 items-center justify-center rounded-full bg-sunken text-status-error">
           <AlertTriangle className="size-4.5" aria-hidden />
         </div>
         <div className="max-w-xs space-y-1">
@@ -56,18 +57,14 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={this.handleReset}
-            className="press inline-flex h-8 items-center gap-1.5 rounded-full bg-ink px-3.5 text-[12.5px] font-medium text-surface shadow-soft hover:opacity-90"
-          >
-            <RotateCcw className="size-3.5" aria-hidden />{desktopCopy("重试恢复", "Retry")}</button>
+          <Button variant="primary" size="sm" className="h-8 text-[13px]" onClick={this.handleReset}>
+            <RotateCcw aria-hidden />
+            {desktopCopy("重试恢复", "Retry")}
+          </Button>
           {!this.props.surface && (
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="press inline-flex h-8 items-center rounded-full border border-line bg-surface px-3.5 text-[12.5px] font-medium text-ink hover:bg-hover"
-            >{desktopCopy("刷新窗口", "Refresh Window")}</button>
+            <Button variant="secondary" size="sm" className="h-8 text-[13px]" onClick={() => window.location.reload()}>
+              {desktopCopy("刷新窗口", "Refresh Window")}
+            </Button>
           )}
         </div>
       </div>
