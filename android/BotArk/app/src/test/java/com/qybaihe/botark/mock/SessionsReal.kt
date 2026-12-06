@@ -75,11 +75,11 @@ private val NOW = Calendar.getInstance().apply { set(2026, Calendar.DECEMBER, 6,
 private val AT = NOW.toDouble() - 8 * 60_000
 
 @Composable
-private fun RealChat(caption: String, composer: Boolean = true, bottom: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+private fun RealChat(caption: String, title: String = "周报第 48 周", composer: Boolean = true, bottom: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     val p = ArkColors.current
     Column(Modifier.fillMaxSize().background(p.canvas)) {
         Text(caption, fontSize = 11.sp, fontFamily = ArkMonoFamily, color = p.textTertiary, modifier = Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 2.dp))
-        ChatTopBar(bot, ConnectionStatus.ONLINE, "在线 · 经电脑", true, {}, {}, {}, {}, sessionTitle = "周报第 48 周", onOpenSessions = {})
+        ChatTopBar(bot, ConnectionStatus.ONLINE, "在线 · 经电脑", true, {}, {}, {}, {}, sessionTitle = title, onOpenSessions = {})
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
@@ -165,7 +165,7 @@ private fun RealCards() {
 
 @Composable
 private fun RealPast() {
-    RealChat("#94 真组件 · 在看历史会话：只能看，电脑不跟着切", composer = false, bottom = { PastSessionBar("北京周末去哪儿") {} }) {
+    RealChat("#94 真组件 · 在看历史会话：只能看，电脑不跟着切", title = "北京周末去哪儿", composer = false, bottom = { PastSessionBar("北京周末去哪儿") {} }) {
         Bubble(user("p1", "这周末北京有什么好去处？"))
         Bubble(reply("p2", "推荐三条线路：颐和园、798、南锣鼓巷。天气晴，适合户外。"))
         Bubble(user("p3", "第二条详细说说"))

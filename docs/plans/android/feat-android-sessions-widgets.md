@@ -12,5 +12,16 @@
 ## 步骤
 第二批之后出效果图 → 用户说「开工」→ 写代码 → 门槛。
 
+## 定稿（用户 2026-12-06 22:47 北京「开工」）
+手机切会话电脑不跟（电脑只显示「手机在看」+ 一行提示）；安卓顶栏会话标题 ▾ + 时钟钮开历史弹层；安卓整行选项按钮、电脑胶囊加「在手机上选的 · HH:MM」；确认卡手机可答、答后两端一行结果写来源，进度卡手机只读；两端先到先得，服务端幂等。
+
+## 协议（能力标记 sessions-widgets，旧端不带新字段）
+- GET /api/mobile/v1/bots/:id/sessions?offset&limit&q → sessions/total/nextOffset/activeSessionId（电脑缓存 60 秒，分页稳定）
+- GET /api/mobile/v1/bots/:id/sessions/:sid/messages?before&limit → messages/start/total（start>0 还有更早）
+- POST /api/mobile/v1/bots/:id/viewing {sessionId|空} → 电脑状态 phoneViewing
+- POST /api/mobile/v1/bots/:id/messages/:mid/options/:wid {text,index} → {already, record}
+- POST /api/mobile/v1/approvals/:acc/:id 改为先到先得：第二次返回 {already:true, record}，不再执行
+- 快照新增 messages[].options/cards、interactions、caps；WS 新帧 interaction（只发给有能力标记的端）
+
 ## 进度与交接
-- 负责：待认领
+- 负责：Hark（见 PR #94 正文）
