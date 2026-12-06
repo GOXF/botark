@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.qybaihe.botark.model.BridgeConnectionState
 import com.qybaihe.botark.model.ConnectionStatus
+import com.qybaihe.botark.model.HostRouting
 import com.qybaihe.botark.model.DirectHermesCredential
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.MobileWsEnvelope
@@ -26,6 +27,7 @@ import com.qybaihe.botark.model.WorkspaceSnapshot
 import com.qybaihe.botark.service.DesktopBridgeClient
 import com.qybaihe.botark.service.DesktopBridgeException
 import com.qybaihe.botark.service.DirectHermesClient
+import com.qybaihe.botark.service.NetworkWatcher
 import com.qybaihe.botark.service.SecureVault
 import com.qybaihe.botark.service.SyncCrypto
 import kotlinx.coroutines.CancellationException
@@ -96,7 +98,7 @@ data class BotArkUiState(
     fun shortTransportLabel(forBot: SyncedBot): String {
         if (forBot.isStandaloneWeb) return "独立直连"
         val cs = connectionState
-        if (cs is BridgeConnectionState.Connected) return "${cs.hostName} · 桥接"
+        if (cs is BridgeConnectionState.Connected) return "${cs.hostName} · ${HostRouting.routeOf(cs.activeHost).label}"
         if (directCredential(forBot) != null) return "Hermes 直连"
         return "离线"
     }
@@ -117,6 +119,9 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     private var reconnectAttempt: Int = 0
     private val directJobs = mutableMapOf<String, Job>()
     private val pendingDesktopApprovals = mutableSetOf<Pair<String, String>>()
+    private var networkProbeJob: Job? = null
+    private var directProbeJob: Job? = null
+    private val networkWatcher = NetworkWatcher(application) { onNetworkChanged() }
 
     init {
         val desktop = vault.loadPairedDesktop()
@@ -135,6 +140,45 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         if (desktop != null) {
             reconnectDesktop()
         }
+        networkWatcher.start()
+    }
+
+    /** Default network switched (Wi-Fi ⇄ data): re-probe now so Wi-Fi / Tailscale is picked right away. */
+    private fun onNetworkChanged() {
+        networkProbeJob?.cancel()
+        networkProbeJob = viewModelScope.launch {
+            delay(800)
+            if (_uiState.value.pairedDesktop != null) reconnectDesktop()
+        }
+    }
+
+    /**
+     * #95 方案 B: while connected through the relay, check the direct addresses every minute and
+     * move back (reconnect picks Wi-Fi > Tailscale > relay) as soon as one answers.
+     */
+    private fun watchForDirectRoute(desktop: PairedDesktopInfo) {
+        directProbeJob?.cancel()
+        if (!HostRouting.isRelay(desktop.activeHost)) return
+        directProbeJob = viewModelScope.launch {
+            while (true) {
+                delay(HostRouting.DIRECT_PROBE_INTERVAL_MS)
+                val current = _uiState.value.pairedDesktop ?: return@launch
+                if (!HostRouting.isRelay(current.activeHost)) return@launch
+                val direct = HostRouting.directProbeOrder(current)
+                if (direct.isNotEmpty() && bridge.probeBestHost(direct, current.port) != null) {
+                    reconnectDesktop()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** Desktop pushed its current addresses (e.g. Tailscale came up): keep them as candidates, no re-pair. */
+    private fun applyHostsUpdate(hosts: List<String>) {
+        val desktop = _uiState.value.pairedDesktop ?: return
+        val updated = HostRouting.mergeHosts(desktop, hosts) ?: return
+        vault.savePairedDesktop(updated)
+        _uiState.update { it.copy(pairedDesktop = updated) }
     }
 
     fun pair(rawUri: String, onSuccess: () -> Unit = {}) {
@@ -176,10 +220,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             _uiState.update { it.copy(connectionState = BridgeConnectionState.Connecting, lastError = null) }
-            val candidates = buildList {
-                add(desktop.activeHost)
-                desktop.candidateHosts.forEach { if (it !in this) add(it) }
-            }
+            val candidates = HostRouting.probeOrder(desktop)
             val best = bridge.probeBestHost(candidates, desktop.port)
             if (best != null) {
                 val updated = desktop.copy(activeHost = best)
@@ -612,6 +653,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun openLiveSocket(desktop: PairedDesktopInfo) {
         reconnectJob?.cancel()
+        watchForDirectRoute(desktop)
         bridge.connectWebSocket(
             desktop = desktop,
             onEvent = { env -> handleWsEnvelope(env) },
@@ -631,6 +673,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun handleWsEnvelope(env: MobileWsEnvelope) {
         when (env.type) {
+            "hosts" -> env.hosts?.let { applyHostsUpdate(it) }
             "snapshot" -> env.snapshot?.let { snap ->
                 _uiState.update { it.copy(snapshot = mergeWithLocalStandalone(it.snapshot, snap)) }
                 vault.saveSnapshotCache(_uiState.value.snapshot)
@@ -771,6 +814,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        networkWatcher.stop()
         bridge.disconnectWebSocket()
         super.onCleared()
     }

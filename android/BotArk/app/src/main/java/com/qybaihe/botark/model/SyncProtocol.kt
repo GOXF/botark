@@ -356,7 +356,9 @@ data class MobileWsEnvelope(
     val isTyping: Boolean? = null,
     val status: ConnectionStatus? = null,
     val detail: String? = null,
-    val pending: List<SyncedApproval>? = null
+    val pending: List<SyncedApproval>? = null,
+    /** `hosts` frame: desktop's current addresses (extra `entries` / `port` are ignored). */
+    val hosts: List<String>? = null
 )
 
 data class PendingApprovalItem(

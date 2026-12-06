@@ -292,6 +292,8 @@ export interface MobileSyncBridge {
   stop(): Promise<MobileSyncStateView>
   rotatePairing(): Promise<MobileSyncStateView>
   setIncludeDirectCredentials(enabled: boolean): Promise<MobileSyncStateView>
+  /** #95 方案 B: save the relay (frp) token on this computer; empty clears it. */
+  setRelayToken(token: string): Promise<MobileSyncStateView>
   revokeDevice(deviceId: string): Promise<MobileSyncStateView>
   exportOfflineBundle(): Promise<
     | { canceled: true }

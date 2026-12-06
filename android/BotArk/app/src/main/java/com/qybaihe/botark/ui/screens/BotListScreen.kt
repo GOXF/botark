@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.R
 import com.qybaihe.botark.model.BridgeConnectionState
+import com.qybaihe.botark.model.HostRouting
 import com.qybaihe.botark.model.PlatformId
 import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.ui.components.BotAvatar
@@ -284,7 +285,7 @@ private fun InlineConnectionChip(
         else -> if (state.hasStandaloneBots) palette.emerald else palette.textTertiary
     }
     val label = when (val cs = state.connectionState) {
-        is BridgeConnectionState.Connected -> cs.hostName
+        is BridgeConnectionState.Connected -> "${cs.hostName} · ${HostRouting.routeOf(cs.activeHost).label}"
         is BridgeConnectionState.Connecting -> "连接中"
         is BridgeConnectionState.Offline -> if (state.hasStandaloneBots) "独立运行" else "${cs.hostName} 离线"
         is BridgeConnectionState.Unpaired -> if (state.hasStandaloneBots) "独立运行" else "未配对"

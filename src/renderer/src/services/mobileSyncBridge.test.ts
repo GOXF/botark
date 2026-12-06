@@ -20,7 +20,7 @@ const publishEvent = vi.fn()
 let adapter: HermesAdapter
 
 const noClient: MobileSyncStateView = {
-  running: true, port: 19472, hosts: [], primaryHost: null, hostName: '', fingerprint: '',
+  running: true, port: 19472, hosts: [], hostEntries: [], primaryHost: null, hostName: '', fingerprint: '',
   pairUri: null, pairExpiresAtMs: null, includeDirectCredentials: false, devices: []
 }
 const connected: MobileSyncStateView = {

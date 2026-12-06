@@ -35,6 +35,7 @@ export const MOBILE_SYNC_CHANNELS = {
   stop: 'bothub:mobile-sync:stop',
   rotatePairing: 'bothub:mobile-sync:rotate-pairing',
   setIncludeDirectCredentials: 'bothub:mobile-sync:set-include-direct-credentials',
+  setRelayToken: 'bothub:mobile-sync:set-relay-token',
   revokeDevice: 'bothub:mobile-sync:revoke-device',
   exportOfflineBundle: 'bothub:mobile-sync:export-offline-bundle',
   pushSnapshot: 'bothub:mobile-sync:push-snapshot',
@@ -130,10 +131,32 @@ export interface PairedMobileDeviceView {
   connected: boolean
 }
 
+/** How a desktop address is reached: same Wi-Fi/LAN, Tailscale (100.64.0.0/10), the server relay (`wss://…`), or anything else. */
+export type MobileHostKind = 'wifi' | 'tailscale' | 'relay' | 'other'
+
+/** #95 方案 B: frpc tunnel from this desktop to the relay server. */
+export type MobileRelayState = 'off' | 'no-token' | 'preparing' | 'connecting' | 'connected' | 'failed'
+
+export interface MobileRelayStatusView {
+  state: MobileRelayState
+  /** Public address phones use, e.g. `wss://relay.example.com`. */
+  url: string
+  hasToken: boolean
+  /** Short, fixed Chinese reason (never a raw log line). */
+  detail?: string
+}
+
+export interface MobileHostEntry {
+  host: string
+  kind: MobileHostKind
+}
+
 export interface MobileSyncStateView {
   running: boolean
   port: number | null
   hosts: string[]
+  /** Same order as `hosts`, each with its kind. */
+  hostEntries: MobileHostEntry[]
   primaryHost: string | null
   hostName: string
   fingerprint: string
@@ -141,6 +164,8 @@ export interface MobileSyncStateView {
   pairExpiresAtMs: number | null
   includeDirectCredentials: boolean
   devices: PairedMobileDeviceView[]
+  /** #95 方案 B relay tunnel status (absent in tests / older builds). */
+  relay?: MobileRelayStatusView
   snapshotRequestId?: string
   error?: string
 }
@@ -149,6 +174,13 @@ export type MobileBridgeLiveEvent =
   | {
       type: 'snapshot'
       snapshot: MobileWorkspaceSnapshot
+    }
+  | {
+      /** Desktop addresses changed (e.g. Tailscale installed); paired phones store them as candidates. Older clients ignore unknown types. */
+      type: 'hosts'
+      hosts: string[]
+      entries: MobileHostEntry[]
+      port: number | null
     }
   | {
       type: 'message_delta'
