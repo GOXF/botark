@@ -511,3 +511,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-06 14:20 北京 · 合并 #80、#81、#82（Hark/snidest.onerous.1n）：CodexHost 借鉴第一批（接力打包、静默+谁在忙、代次作废迟到回复）。#81 rebase 解 roomWorkflow.ts / roomWorkflowRun.ts 冲突后重跑门槛：typecheck 0、vitest 0（206 文件 1547 过）、build 0；#82 rebase 后 vitest 0（207 文件 1555 过）、build 0；三个 PR CI 全绿后经 merge.py 合并。未真机。
 
 - 2026-12-06 14:58 北京 #89 合并 5392873：假平台验收 #80–#82 通过；修驱动连错窗口、默认调度静默会让整轮无人答。
+
+- 2026-12-06 15:15 北京 #90 合并 0c3c6d1：修 network 错误吞掉额度原话；谁来答 5 剧本跟上 #70，fixture 14/14。
