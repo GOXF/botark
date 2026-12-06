@@ -168,6 +168,8 @@ export interface BotHubState {
   /** GOXF: Hark's live browser docked as a column beside the chat (HarkBrowserCard portals into #hark-side-slot). */
   harkSideOpen?: boolean
   setHarkSideOpen: (open: boolean) => void
+  /** Open the unified Workspace Canvas (Needs you + Working now + Artifacts) in the main pane. */
+  canvasOpen: boolean
   /** Open the dedicated Grok Bot-style Settings view in the main pane. */
   settingsOpen: boolean
   settingsTab:
@@ -227,6 +229,8 @@ export interface BotHubState {
   toggleWebSession: () => void
   openWebSessionAt: (url?: string | null) => void
   closeWebSession: () => void
+  openCanvas: () => void
+  closeCanvas: () => void
   setSettingsOpen: (
     open: boolean,
     tab?:
@@ -1062,6 +1066,7 @@ export const useBotStore = create<BotHubState>()(
     webSessionOpen: false,
     webSessionByBot: {},
     webSessionTargetUrl: null,
+    canvasOpen: false,
     settingsOpen: false,
     settingsTab: 'overview',
     activeDocument: null,
@@ -1123,6 +1128,7 @@ export const useBotStore = create<BotHubState>()(
         return {
           selectedBotId: botId,
           settingsOpen: false,
+          canvasOpen: false,
           webSessionOpen: nextWebSessionOpen,
           webSessionByBot: rememberedMap,
           webSessionTargetUrl: state.selectedBotId === botId ? state.webSessionTargetUrl : null,
@@ -1336,10 +1342,14 @@ export const useBotStore = create<BotHubState>()(
     },
 
     setHarkSideOpen: (open) => set({ harkSideOpen: open }),
+    openCanvas: () => set({ canvasOpen: true, settingsOpen: false }),
+
+    closeCanvas: () => set({ canvasOpen: false }),
 
     setSettingsOpen: (open, tab) =>
       set((state) => ({
         settingsOpen: open,
+        canvasOpen: open ? false : state.canvasOpen,
         settingsTab: tab ?? state.settingsTab
       })),
 

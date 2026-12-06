@@ -26,8 +26,10 @@ import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
+import { deriveRoomTasks } from '@/workspace/roomTasks'
 import { isGlobalAdmin, roomRecipient, type CollabRoom } from './model'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
+import { collectOnlineBotIds } from './RoomGoalStrip'
 import { exportRoomMarkdownFile } from './roomExport'
 export { exportRoomMarkdownFile }
 import {
@@ -91,6 +93,15 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
 
   const otherRooms = allRooms.filter((r) => r.id !== room.id && !r.coordinatorId)
   const hermesAccount = room.members.find((m) => m.platform === 'hermes')?.accountId
+  const onlineBotIds = useMemo(() => collectOnlineBotIds(accounts, bots), [accounts, bots])
+  const taskSnapshot = useMemo(
+    () => deriveRoomTasks(room, { speaker, onlineBotIds }),
+    [room, speaker, onlineBotIds]
+  )
+  const memberStatusByBot = useMemo(
+    () => new Map(taskSnapshot.members.map((m) => [m.botId, m])),
+    [taskSnapshot]
+  )
 
   return (
     <>
@@ -233,6 +244,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           : (acc?.status ?? 'offline')
                     const isSpeaking = speaker === m.name || statuses[m.botId]?.column === 'run'
                     const platform = getPlatform(m.platform)
+                    const memberTaskStatus = memberStatusByBot.get(m.botId)
                     const isMoving = movingBotId === m.botId
                     // GOXF #66: 有建议的失败替换状态行（效果图 v39-room-failure）；成员在答时照常显示状态。
                     const failure = lastFailures[m.botId]
@@ -278,6 +290,11 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           <div className="min-w-0 flex-1">
                             <div className="flex min-w-0 items-center gap-1.5">
                               <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
+                              {memberTaskStatus?.role === 'coordinator' && (
+                                <span className="shrink-0 rounded-full bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-600">
+                                  {desktopCopy("管理员", "Coordinator")}
+                                </span>
+                              )}
                               {failure && <MemberFailureChip kind={failure.kind} />}
                             </div>
                             {failureShown ? (
