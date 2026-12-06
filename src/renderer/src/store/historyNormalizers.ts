@@ -345,6 +345,9 @@ function hasBody(m: ChatMessage): boolean {
   return Boolean(m.text || m.attachments?.length || m.media?.length)
 }
 
+/** Ids of user turns sent from here: desktop (msg_/opt_) and phones (and_msg_/ios_msg_/mobile_, the clientMessageId). */
+const LOCAL_SEND_ID = /^(msg_|opt_|and_msg_|ios_msg_|mobile_)/
+
 export function mergeHydratedMessages(
   existing: ChatMessage[],
   hydrated: ChatMessage[],
@@ -384,7 +387,7 @@ export function mergeHydratedMessages(
     const live = liveIds.has(localMsg.id)
     if (
       hasBody(localMsg) && localMsg.delivery !== 'failed' &&
-      (live || (localMsg.role === 'user' && (localMsg.id.startsWith('msg_') || localMsg.id.startsWith('opt_'))))
+      (live || (localMsg.role === 'user' && LOCAL_SEND_ID.test(localMsg.id)))
     ) {
       const candidates = fallbackRows.get(fallbackKey(localMsg))
       const match = candidates?.find((remote) => !localByHistoryId.has(remote.id) &&
