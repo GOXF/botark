@@ -66,3 +66,9 @@
 
 ## 2026-12-06 18:05 北京
 - 已合并 #92（b1b64c1，安卓第一批：复制/引用/再发一次/撤回/Markdown/发任意文件），测试版 v0.18.0-goxf.dev.b1b64c1 出包中；未真机验证。撤回需电脑端同版本。
+
+## 2026-12-06 21:20 北京
+- 已合并 #95（066ca42）出门也能连：A Tailscale、B 服务器中转（默认开，botark-m.haisiku.com，frpc 0.72.0 按需下载，校验 Let's Encrypt 证书，配对失败锁只拦 /pair）。手机路由 Wi-Fi > Tailscale > 中转。未真机。
+- 用户要在电脑设置「服务器中转」填一次口令（= 服务器 /etc/frp/token）。
+- 服务器：frps 用 Caddy 的 botark-m 证书，frps-cert-reload.path 续期后自动重启。
+- 下一步：#93 第二批效果图（等用户「开工」），#94，#96。
