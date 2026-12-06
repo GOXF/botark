@@ -2,4 +2,7 @@
 <!-- Chat files opened with the system (ui/components/FileCard.kt openChatFile). -->
 <paths>
     <cache-path name="open" path="open/" />
+    <!-- #93 export: share copy, and Android 8–9 「存到手机」 fallback. -->
+    <cache-path name="export" path="export/" />
+    <external-files-path name="export_files" path="Download/BotArk/" />
 </paths>

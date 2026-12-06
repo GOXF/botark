@@ -5,35 +5,28 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,32 +35,33 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
-import com.qybaihe.botark.model.ConnectionStatus
 import com.qybaihe.botark.model.MessageAction
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.PendingApprovalItem
 import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedMessage
+import com.qybaihe.botark.model.findHits
 import com.qybaihe.botark.model.menuActions
+import com.qybaihe.botark.model.shouldFold
+import com.qybaihe.botark.model.stepHit
+import com.qybaihe.botark.service.SavedExport
+import com.qybaihe.botark.service.openExport
+import com.qybaihe.botark.service.shareExport
+import com.qybaihe.botark.ui.markdown.searchableText
 import com.qybaihe.botark.model.quoteAuthor
 import com.qybaihe.botark.model.quoteSnippet
 import com.qybaihe.botark.ui.components.BotAvatar
 import com.qybaihe.botark.ui.components.PillToast
 import com.qybaihe.botark.ui.components.PlatformBadgePill
-import com.qybaihe.botark.ui.components.PlatformIcon
 import com.qybaihe.botark.ui.components.RecalledNotice
 import com.qybaihe.botark.ui.components.openChatFile
 import com.qybaihe.botark.ui.components.openChatLink
 import com.qybaihe.botark.ui.theme.ArkColors
-import com.qybaihe.botark.ui.theme.ArkSansFamily
-import com.qybaihe.botark.ui.theme.LivingPulseDot
-import com.qybaihe.botark.ui.theme.dotColor
 import com.qybaihe.botark.viewmodel.BotArkUiState
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -108,8 +102,16 @@ fun ChatScreen(
     val canSend = state.canSend(bot)
     val canAttach = state.connectionState.isBridgeConnected
     val botStatus = state.status(bot)
-    var draft by remember { mutableStateOf("") }
+    var draft by remember(botId) { mutableStateOf("") }
     var pendingAttachments by remember(botId) { mutableStateOf<List<MobileOutboundAttachment>>(emptyList()) }
+    // #93 draft kept per conversation, long-message fold, in-chat search, export.
+    val restoredAt = rememberDraftKeeper(botId, draft, pendingAttachments) { draft = it.text; pendingAttachments = it.attachments }
+    var expanded by remember(botId) { mutableStateOf(emptySet<String>()) }
+    var searching by remember(botId) { mutableStateOf(false) }
+    var query by remember(botId) { mutableStateOf("") }
+    var currentHit by remember(botId) { mutableStateOf(-1) }
+    var exportOpen by remember(botId) { mutableStateOf(false) }
+    var exported by remember(botId) { mutableStateOf<Triple<SavedExport, Int, String>?>(null) }
     var attachError by remember(botId) { mutableStateOf<String?>(null) }
     var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
     var previewVideoFile by remember { mutableStateOf<File?>(null) }
@@ -162,8 +164,23 @@ fun ChatScreen(
         }
     }
 
+    val q = if (searching) query.trim() else ""
+    val hits = remember(messages, q) { findHits(messages, q) { searchableText(it.text, it.isUser) } }
+    LaunchedEffect(q) { currentHit = if (hits.isEmpty()) -1 else 0 }
+    val focusHit = hits.getOrNull(currentHit)
+    LaunchedEffect(focusHit) {
+        val h = focusHit ?: return@LaunchedEffect
+        if (shouldFold(messages[h.messageIndex].text)) expanded = expanded + h.messageId
+        listState.animateScrollToItem(h.messageIndex)
+    }
+    // The opened long message whose top has scrolled above the list: 「收起这条长消息」 floats for it.
+    val collapseTarget by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.offset < 0 && (it.key as? String) in expanded } }
+    }
+    LaunchedEffect(exported) { if (exported != null) { delay(10_000); exported = null } }
+
     LaunchedEffect(messages.size, messages.lastOrNull()?.text, messages.lastOrNull()?.media?.size, isTyping) {
-        if (messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && !searching) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -174,76 +191,19 @@ fun ChatScreen(
             .background(palette.canvas)
             .imePadding()
     ) {
-        // Minimal Studio Header
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 9.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(palette.surface)
-                    .border(0.8.dp, palette.hairline, CircleShape)
-                    .clickable(onClick = onBack)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "返回",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            PlatformIcon(platform = bot.platformId, size = 22.dp)
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = bot.name,
-                    fontSize = 14.5.sp,
-                    fontFamily = ArkSansFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    LivingPulseDot(
-                        color = botStatus.dotColor(),
-                        size = 5.5.dp,
-                        animated = botStatus == ConnectionStatus.ONLINE || botStatus == ConnectionStatus.BUSY || botStatus == ConnectionStatus.ATTENTION
-                    )
-                    Text(
-                        text = state.shortTransportLabel(bot),
-                        fontSize = 10.5.sp,
-                        color = palette.textSecondary
-                    )
-                }
-            }
-            if (bot.platformId.supportsQuickNewSession) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.surface)
-                        .border(0.8.dp, palette.hairline, CircleShape)
-                        .clickable(enabled = canSend) { onNewSession(bot) }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = "新对话",
-                        tint = if (canSend) palette.textPrimary else palette.textTertiary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
+        if (searching) {
+            ChatSearchBar(
+                query = query, onQueryChange = { query = it }, current = currentHit, total = hits.size,
+                onPrev = { currentHit = stepHit(currentHit, hits.size, forward = false) },
+                onNext = { currentHit = stepHit(currentHit, hits.size, forward = true) },
+                onCancel = { searching = false; query = "" }
+            )
+        } else {
+            ChatTopBar(
+                bot = bot, status = botStatus, transportLabel = state.shortTransportLabel(bot), canSend = canSend,
+                onBack = onBack, onNewSession = { onNewSession(bot) },
+                onSearch = { searching = true }, onExport = { exportOpen = true }
+            )
         }
 
         // Floating editorial approval card(s)
@@ -259,11 +219,12 @@ fun ChatScreen(
         }
 
         // Messages canvas
+        Box(Modifier.weight(1f)) {
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxSize()
         ) {
             if (messages.isEmpty()) {
                 item {
@@ -303,7 +264,12 @@ fun ChatScreen(
                         onRetry = if (canRetry(msg)) ({ onRetry(bot, msg) }) else null,
                         onLongPress = { menuFor = msg },
                         quoteWho = whoFor(msg),
-                        onCopyCode = copy
+                        onCopyCode = copy,
+                        expanded = msg.id in expanded,
+                        onToggleFold = { expanded = if (msg.id in expanded) expanded - msg.id else expanded + msg.id },
+                        searchQuery = q,
+                        strongHit = focusHit?.takeIf { it.messageId == msg.id }?.occurrence ?: -1,
+                        focused = focusHit?.messageId == msg.id
                     )
                 }
             }
@@ -324,6 +290,26 @@ fun ChatScreen(
             }
         }
 
+        collapseTarget?.let { item ->
+            FloatingCollapse(
+                onClick = {
+                    expanded = expanded - (item.key as String)
+                    scope.launch { listState.scrollToItem(item.index) }
+                },
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+            )
+        }
+        }
+
+        exported?.let { (saved, n, md) ->
+            ExportDoneCard(
+                saved, n,
+                onOpen = { openExport(context, saved)?.let { attachError = it } },
+                onShare = { shareExport(context, saved, md) },
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+        DraftRestoredHint(restoredAt)
         ChatComposer(
             bot = bot,
             draft = draft,
@@ -382,6 +368,15 @@ fun ChatScreen(
                     }
                 }
             }
+        )
+    }
+
+    if (exportOpen) {
+        ChatExportSheet(
+            botName = bot.name, messages = messages,
+            onDismiss = { exportOpen = false },
+            onSaved = { saved, n, md -> exportOpen = false; exported = Triple(saved, n, md); toast = "已导出 $n 条" },
+            onError = { attachError = it }
         )
     }
 

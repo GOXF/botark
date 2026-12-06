@@ -64,7 +64,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -76,8 +75,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import com.qybaihe.botark.ui.components.DeliveryLine
-import com.qybaihe.botark.ui.components.ReplyQuoteBlock
-import com.qybaihe.botark.ui.markdown.MarkdownBody
 import com.qybaihe.botark.ui.markdown.inlineAnnotated
 import androidx.compose.foundation.combinedClickable
 import com.qybaihe.botark.ui.components.FileCard
@@ -124,7 +121,14 @@ internal fun MessageBubbleRow(
     onLongPress: (() -> Unit)? = null,
     /** #92: who the quote block names (「你」 or the bot); null hides it. */
     quoteWho: String? = null,
-    onCopyCode: (String) -> Unit = {}
+    onCopyCode: (String) -> Unit = {},
+    /** #93: fold state owned by the chat screen; null lets the bubble keep its own. */
+    expanded: Boolean? = null,
+    onToggleFold: (() -> Unit)? = null,
+    /** #93 in-chat search: query, current hit's number inside this message, and the blue frame. */
+    searchQuery: String = "",
+    strongHit: Int = -1,
+    focused: Boolean = false
 ) {
     val palette = ArkColors.current
     Row(
@@ -194,39 +198,11 @@ internal fun MessageBubbleRow(
             }
 
             if (message.text.isNotEmpty()) {
-                val bubbleShape = RoundedCornerShape(
-                    topStart = 18.dp,
-                    topEnd = 18.dp,
-                    bottomStart = if (message.isUser) 18.dp else 6.dp,
-                    bottomEnd = if (message.isUser) 6.dp else 18.dp
+                MessageTextBubble(
+                    message, quoteWho, onOpenLink, onCopyCode,
+                    expanded = expanded, onToggleFold = onToggleFold,
+                    searchQuery = searchQuery, strongHit = strongHit, focused = focused
                 )
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .shadow(4.dp, bubbleShape, ambientColor = Color.Black.copy(alpha = 0.06f))
-                        .clip(bubbleShape)
-                        .background(if (message.isUser) palette.ink else palette.surface)
-                        .then(
-                            if (message.isUser) Modifier else Modifier.border(0.8.dp, palette.hairline, bubbleShape)
-                        )
-                        .padding(horizontal = 13.dp, vertical = 10.dp)
-                ) {
-                    if (!message.replyQuote.isNullOrBlank() && quoteWho != null) {
-                        ReplyQuoteBlock(quoteWho, message.replyQuote, onDark = message.isUser)
-                    }
-                    if (message.isUser) {
-                        val formatted = remember(message.text, palette.accent) { renderMessageText(message.text, palette.accent, onOpenLink) }
-                        Text(
-                            text = formatted,
-                            fontSize = 13.8.sp,
-                            fontFamily = ArkSansFamily,
-                            lineHeight = 20.5.sp,
-                            color = palette.onInk
-                        )
-                    } else {
-                        MarkdownBody(message.text, onOpenLink = onOpenLink, onCopyCode = onCopyCode)
-                    }
-                }
             }
 
             if (!message.error.isNullOrEmpty()) {
