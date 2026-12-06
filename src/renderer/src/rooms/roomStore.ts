@@ -46,6 +46,7 @@ import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
 import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
 import { roundCapLive, type RoomRoundCap } from './roundCap'
+import { bumpRelayGeneration, relayGeneration, relayTargets } from './relayGeneration'
 
 /** GOXF #75: what the paused-run strip shows: who is up next and how many messages wait for the resume. */
 export interface RoomPause {
@@ -227,6 +228,7 @@ function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slac
   const capId = createId('cap')
   const waiting = [...new Set(queue.map(({ member }) => member.name))]
   const afterId = roomById(id)?.messages.at(-1)?.id
+  bumpRelayGeneration(id, 'cap')
   capQueues.set(id, { capId, queue: [...queue], slackDestination })
   useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { id: capId, limit: room.limit, waiting, afterId } } }))
 }
@@ -530,6 +532,7 @@ function expireRoundCap(id: string) {
 export function pauseRoom(id: string): boolean {
   const run = runs.get(id)
   if (!run || run.pause) return false
+  bumpRelayGeneration(id, 'pause')
   let release!: () => void
   const promise = new Promise<void>((resolve) => { release = resolve })
   run.pause = { promise, release, at: Date.now(), posts: [] }
@@ -598,7 +601,9 @@ async function waitIfPaused(id: string, signal: AbortSignal, next?: string[]) {
   }
 }
 
-export function stopRoom(id: string) {
+/** GOXF #82: `keepRelay` only when a new round continues from a late reply or the limit card (not a person's stop). */
+export function stopRoom(id: string, keepRelay = false) {
+  if (!keepRelay) bumpRelayGeneration(id, 'stop')
   expireRoundCap(id)
   const run = runs.get(id)
   runs.delete(id)
@@ -913,7 +918,8 @@ function watchLateReply(
   member: RoomMember,
   adapter: NonNullable<ReturnType<typeof adapterRegistry.get>>,
   conversationId: string,
-  triggerId: string
+  triggerId: string,
+  sentAt: number
 ) {
   const texts = new Map<string, string>()
   const widgets = createWidgetCollector()
@@ -931,9 +937,11 @@ function watchLateReply(
     const joined = stripQuietMarker(joinReplyParts([...texts.values()].filter((t) => !isTransientReply(t)), postedBodies(room.messages, member.botId)))
     const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
     const text = classified?.text.trim()
-    const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
+    const named = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
     // A late reply that is only cards still posts.
-    if (widgets.empty && (!classified || (!text && !targets.length))) return
+    if (widgets.empty && (!classified || (!text && !named.length))) return
+    // GOXF #82: stopped / paused / new topic / limit since this turn was sent: post it, but hand nothing on.
+    const { targets, note } = relayTargets(roomId, sentAt, named)
     const postId = createId('post')
     update(roomId, (r) => {
       if (classified?.kind === 'final') r = { ...r, finalId: postId }
@@ -951,7 +959,8 @@ function watchLateReply(
             id: postId, author: member.name, authorBotId: member.botId, text: classified?.text ?? '', createdAt: Date.now(),
             ...(classified?.kind === 'final' ? { final: true } : {}),
             ...widgets.snapshot()
-          }
+          },
+          ...(note ? [{ id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] : [])
         ]
       }
     })
@@ -1005,6 +1014,8 @@ function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sess
 }
 
 async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal, seat?: SeatTurn, stage?: WorkflowTurn) {
+  // GOXF #82: the room's generation when this turn went out; a late reply from an older one hands nothing on.
+  const sentAt = relayGeneration(room.id)
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
     .getState()
@@ -1193,7 +1204,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     const quiet = isQuietReply(joined) && !media.length && widgets.empty
     const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
     if (!text && !media.length && widgets.empty) {
-      watchLateReply(room.id, member, adapter, conversationId, trigger.id)
+      watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
       // Delivered either way: never resend, the platform may still be writing.
       throw new RoomTurnError(settled.length < parts.length ? UNFINISHED_REPLY_ERROR : NO_REPLY_ERROR, true)
     }
@@ -1211,7 +1222,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     if (signal.aborted || error instanceof RoomTurnError) throw error
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
-    if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
+    if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
     const kind: FailureKind = signal.aborted || looksLikeAbort(error) ? 'app' : failureKindOf(error)
     throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered, kind)
   } finally {
@@ -1470,7 +1481,7 @@ export async function submitBrief(
     live.queue.splice(0, live.queue.length, { member: target, trigger: message }, ...rest)
     return
   }
-  stopRoom(id)
+  stopRoom(id, Boolean(continueFrom || resumeQueue?.length))
   setError(id)
   const controller = new AbortController()
   let finish!: () => void
