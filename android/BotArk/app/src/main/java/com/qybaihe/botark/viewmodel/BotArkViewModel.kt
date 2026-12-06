@@ -497,6 +497,18 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** Only messages the desktop delivers can be retried there; returns false when it can't. */
+    fun canRetry(message: SyncedMessage): Boolean =
+        message.isUser && !message.isLocalRelayMessage &&
+            (message.delivery == "failed" || message.delivery == "no-reply") &&
+            _uiState.value.connectionState.isBridgeConnected
+
+    fun retryMessage(bot: SyncedBot, message: SyncedMessage) {
+        val desktop = _uiState.value.pairedDesktop ?: return
+        if (!canRetry(message)) return
+        launchDesktopCommand("重发失败") { bridge.retryMessage(desktop, bot.id, message.id) }
+    }
+
     fun startNewSession(bot: SyncedBot) {
         val desktop = _uiState.value.pairedDesktop
         if (desktop != null && _uiState.value.connectionState.isBridgeConnected) {

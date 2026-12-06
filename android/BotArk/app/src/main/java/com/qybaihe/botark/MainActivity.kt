@@ -191,7 +191,9 @@ private fun BotArkRoot(
                     onSend = { bot, text, attachments -> viewModel.sendMessage(bot, text, attachments) },
                     onStop = { bot -> viewModel.stopGeneration(bot) },
                     onNewSession = { bot -> viewModel.startNewSession(bot) },
-                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) },
+                    canRetry = viewModel::canRetry,
+                    onRetry = { bot, msg -> viewModel.retryMessage(bot, msg) }
                 )
             }
         } else {
