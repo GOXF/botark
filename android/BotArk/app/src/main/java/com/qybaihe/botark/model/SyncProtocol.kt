@@ -2,11 +2,23 @@ package com.qybaihe.botark.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.net.URI
 import java.net.URLDecoder
 
-@Serializable
+/** Wire ids from newer desktops decode to UNKNOWN instead of failing the whole snapshot. */
+object PlatformIdSerializer : KSerializer<PlatformId> {
+    override val descriptor = PrimitiveSerialDescriptor("PlatformId", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: PlatformId) = encoder.encodeString(value.wireId)
+    override fun deserialize(decoder: Decoder): PlatformId = PlatformId.fromWire(decoder.decodeString())
+}
+
+@Serializable(with = PlatformIdSerializer::class)
 enum class PlatformId(
     val wireId: String,
     val displayName: String,
@@ -31,7 +43,19 @@ enum class PlatformId(
     ANTIGRAVITY("antigravity", "Antigravity", "Antigravity"),
 
     @SerialName("cue")
-    CUE("cue", "Cue (Manus)", "Cue");
+    CUE("cue", "Cue (Manus)", "Cue"),
+
+    @SerialName("ds-bot")
+    DS_BOT("ds-bot", "DS Bot", "DS"),
+
+    @SerialName("gemini")
+    GEMINI("gemini", "Gemini", "Gemini"),
+
+    @SerialName("external")
+    EXTERNAL("external", "外部成员", "外部"),
+
+    /** Any id this app does not know yet: shown with a generic icon instead of failing the whole snapshot. */
+    UNKNOWN("unknown", "其他平台", "其他");
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
@@ -44,7 +68,7 @@ enum class PlatformId(
             DOT -> "https://chatgpt.com/dots"
             HARK -> "https://app.hark.com"
             CUE -> "https://cue.im"
-            HERMES -> ""
+            HERMES, DS_BOT, GEMINI, EXTERNAL, UNKNOWN -> ""
         }
 
     val standaloneSubtitle: String
@@ -56,12 +80,18 @@ enum class PlatformId(
             HARK -> "Hark 个人助手"
             CUE -> "Manus Cue 个人智能体"
             HERMES -> "开源 SSE 网关"
+            DS_BOT -> "DeepSeek 智能体"
+            GEMINI -> "Google Gemini"
+            EXTERNAL -> "外部 API / CLI 成员"
+            UNKNOWN -> "电脑端新平台"
         }
 
     val standaloneTag: String
         get() = if (this == HERMES) "原生直连" else "独立登录"
 
     companion object {
+        fun fromWire(id: String): PlatformId = entries.firstOrNull { it.wireId == id } ?: UNKNOWN
+
         val pickerOrder: List<PlatformId> = listOf(
             ANTIGRAVITY, META_MUSE, GROK, DOT, HARK, CUE, HERMES
         )
@@ -139,6 +169,17 @@ data class MobileOutboundAttachment(
     val size: Long? = null
 )
 
+/** Body of POST /api/mobile/v1/bots/:id/send (desktop: MobileSendCommand in src/shared/mobileSync.ts). */
+@Serializable
+data class MobileSendCommand(
+    val text: String,
+    val clientMessageId: String,
+    val attachments: List<MobileOutboundAttachment>? = null,
+    /** #92 quote reply; optional so older desktops ignore it. */
+    val replyToId: String? = null,
+    val replyQuote: String? = null
+)
+
 @Serializable
 data class SyncedMessage(
     val id: String,
@@ -151,6 +192,11 @@ data class SyncedMessage(
     val error: String? = null,
     val tools: List<SyncedToolCall>? = null,
     val media: List<SyncedMediaPart>? = null,
+    /** #92: the message this one quotes; older desktops leave these out. */
+    val replyToId: String? = null,
+    val replyQuote: String? = null,
+    /** #92: recalled with 撤回 — shown as 「你撤回了一条消息」. */
+    val recalled: Boolean = false,
     @Transient val isLocalRelayMessage: Boolean = false
 ) {
     val isUser: Boolean get() = role == "user"
@@ -310,7 +356,9 @@ data class MobileWsEnvelope(
     val isTyping: Boolean? = null,
     val status: ConnectionStatus? = null,
     val detail: String? = null,
-    val pending: List<SyncedApproval>? = null
+    val pending: List<SyncedApproval>? = null,
+    /** `hosts` frame: desktop's current addresses (extra `entries` / `port` are ignored). */
+    val hosts: List<String>? = null
 )
 
 data class PendingApprovalItem(

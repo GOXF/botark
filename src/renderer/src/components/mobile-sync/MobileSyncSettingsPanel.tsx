@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/Button'
 import { SwitchPill } from '@/components/ui/Controls'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
+import { MobileSyncHostRows } from './MobileSyncHostRows'
+import { MobileSyncRelayRow } from './MobileSyncRelayRow'
 
 function formatTime(ms: number): string {
   try {
@@ -224,19 +226,9 @@ export function MobileSyncSettingsPanel() {
               ))}
             </div>
 
-            {state?.running && state.hosts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-main px-3 py-2 ring-1 ring-line/50">
-                <span className="mr-1 text-[11px] text-ink-muted">{desktopCopy("局域网地址", "Local network address")}</span>
-                {state.hosts.map((ip) => (
-                  <span
-                    key={ip}
-                    className="rounded-md bg-surface px-2 py-0.5 font-mono text-[11px] text-ink ring-1 ring-line/70"
-                  >
-                    {ip}:{state.port}
-                  </span>
-                ))}
-              </div>
-            )}
+            {state?.running && state.hostEntries.length > 0 && <MobileSyncHostRows state={state} />}
+
+            <MobileSyncRelayRow state={state} onState={setState} />
 
             <div className="flex items-center justify-between gap-3 rounded-xl bg-main px-3.5 py-2.5 ring-1 ring-line/50">
               <div className="min-w-0">

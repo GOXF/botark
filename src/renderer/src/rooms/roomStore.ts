@@ -45,6 +45,7 @@ import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, ro
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
 import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
+import { failedSendKind, roomFailureNotice, type RoomDeliveryKind } from './roomDeliveryKind'
 import { roundCapLive, type RoomRoundCap } from './roundCap'
 import { bumpRelayGeneration, relayGeneration, relayTargets } from './relayGeneration'
 
@@ -896,16 +897,32 @@ const LATE_REPLY_WINDOW_MS = 20 * 60_000
 
 /** GOXF: a turn that failed, and whether the member had already taken the message. */
 export class RoomTurnError extends Error {
-  /** GOXF #66: failureKind.ts; app-made failures are 'app', never guessed from text. */
-  constructor(message: string, readonly delivered: boolean, readonly kind: FailureKind = 'app') {
+  /**
+   * GOXF #66: failureKind.ts; app-made failures are 'app', never guessed from text.
+   * GOXF #61: `uncertain` = it went out but the platform never confirmed it (roomDeliveryKind.ts).
+   */
+  constructor(message: string, readonly delivered: boolean, readonly kind: FailureKind = 'app', readonly uncertain = false) {
     super(message)
     this.name = 'RoomTurnError'
   }
 }
 
-/** The line posted in the group when a member did not answer: delivered and silent reads differently from not delivered. */
-export function roomFailureNotice(name: string, delivered: boolean): string {
-  return delivered ? `${name} 已收到消息，本轮还没有回复。` : `${name} 本轮未送达。`
+export { roomFailureNotice }
+
+/** A failed turn's delivery: a RoomTurnError says; anything else failed before the send. */
+function turnDelivery(error: unknown): RoomDeliveryKind {
+  if (!(error instanceof RoomTurnError)) return 'not-sent'
+  return error.delivered ? 'received' : error.uncertain ? 'uncertain' : 'not-sent'
+}
+
+function failureRecord(member: Pick<RoomMember, 'botId' | 'name'>, error: string, turnError: unknown, noticeId: string) {
+  const delivery = turnDelivery(turnError)
+  // GOXF #66: errors thrown before sending (busy, left the room) are the app's own.
+  const kind: FailureKind = turnError instanceof RoomTurnError ? turnError.kind : 'app'
+  return {
+    botId: member.botId, name: member.name, error, delivered: delivery === 'received',
+    ...(delivery === 'uncertain' ? { uncertain: true } : {}), noticeId, kind
+  }
 }
 
 /**
@@ -1222,9 +1239,12 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     if (signal.aborted || error instanceof RoomTurnError) throw error
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
-    if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
+    // GOXF #61: sent but never confirmed (timed out, connection dropped) may still have arrived.
+    const uncertain = !delivered && !signal.aborted && failedSendKind(error) === 'uncertain'
+    // A message that may have arrived can still be answered: keep listening for it too.
+    if (delivered || uncertain) watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
     const kind: FailureKind = signal.aborted || looksLikeAbort(error) ? 'app' : failureKindOf(error)
-    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered, kind)
+    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered, kind, uncertain)
   } finally {
     unsubscribe()
     clearRoomLive(room.id, member.botId)
@@ -1393,12 +1413,10 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
     fail: (member, error) => {
       if (signal.aborted) return
       const detail = error instanceof Error ? error.message : String(error)
-      const delivered = error instanceof RoomTurnError && error.delivered
-      const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
       const notice: RoomMessage = {
-        id: createId('post'), author: 'BotArk', notice: true, text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+        id: createId('post'), author: 'BotArk', notice: true, text: roomFailureNotice(member.name, turnDelivery(error)), createdAt: Date.now()
       }
-      const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id, kind }
+      const failure = failureRecord(member, detail, error, notice.id)
       update(id, (r) => ({
         ...r,
         messages: [...r.messages.map((m) => m.id === trigger.id
@@ -1609,11 +1627,11 @@ export async function submitBrief(
         const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
-          text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+          text: roomFailureNotice(member.name, turnDelivery(error)), createdAt: Date.now()
         }
         // GOXF: a human message shows who did not answer under itself, with 再发一次.
         if (isHumanRoomMessage(next.trigger)) {
-          const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id, kind }
+          const failure = failureRecord(member, detail, error, notice.id)
           update(id, (r) => ({
             ...r,
             messages: r.messages.map((m) => m.id === next.trigger.id

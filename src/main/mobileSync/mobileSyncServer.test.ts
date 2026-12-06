@@ -204,13 +204,14 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
               messageId: 'm_stream_1',
               text: 'Streaming to iPhone…'
             })
-          } else if (received.length >= 2) {
+          } else if (received.some((m) => m['type'] === 'message_delta')) {
             resolve()
           }
         })
       })
       expect(received[0]?.['type']).toBe('snapshot')
-      expect(received[1]).toMatchObject({
+      expect(received[1]?.['type']).toBe('hosts')
+      expect(received.find((m) => m['type'] === 'message_delta')).toMatchObject({
         type: 'message_delta',
         botId: 'bot_1',
         text: 'Streaming to iPhone…'
@@ -352,7 +353,8 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       stale = new WebSocket(url, { autoPong: false })
       await once(stale, 'close')
       expect(healthy.readyState).toBe(WebSocket.OPEN)
-      expect(healthyMessages).toHaveBeenCalledTimes(1)
+      // one snapshot + one hosts frame, nothing else
+      expect(healthyMessages).toHaveBeenCalledTimes(2)
     } finally {
       healthy?.terminate()
       stale?.terminate()

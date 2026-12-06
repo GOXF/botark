@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,6 +60,9 @@ import com.qybaihe.botark.ui.screens.AddStandaloneWebBotSheet
 import com.qybaihe.botark.ui.screens.ApprovalsScreen
 import com.qybaihe.botark.ui.screens.BotListScreen
 import com.qybaihe.botark.ui.screens.ChatScreen
+import com.qybaihe.botark.ui.screens.LocalChatDrafts
+import com.qybaihe.botark.service.ChatDraftStore
+import java.io.File
 import com.qybaihe.botark.ui.screens.QRScannerSheet
 import com.qybaihe.botark.ui.screens.StandaloneWebScreen
 import com.qybaihe.botark.ui.screens.SyncSettingsScreen
@@ -76,6 +80,8 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BotArkViewModel by viewModels()
+    // #93 drafts per conversation, app-private files (survive leaving the chat and process death).
+    private val drafts by lazy { ChatDraftStore(File(filesDir, "drafts")).also { it.load() } }
 
     private val initialTabState = mutableStateOf(MainTab.CHATS)
     private val initialOpenBotState = mutableStateOf<String?>(null)
@@ -90,11 +96,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             BotArkTheme {
-                BotArkRoot(
-                    viewModel = viewModel,
-                    initialTab = initialTabState.value,
-                    initialOpenBotId = initialOpenBotState.value
-                )
+                CompositionLocalProvider(LocalChatDrafts provides drafts) {
+                    BotArkRoot(
+                        viewModel = viewModel,
+                        initialTab = initialTabState.value,
+                        initialOpenBotId = initialOpenBotState.value
+                    )
+                }
             }
         }
     }
@@ -145,6 +153,7 @@ private fun BotArkRoot(
     val palette = ArkColors.current
     val state by viewModel.uiState.collectAsState()
     val commandSnackbar = remember { SnackbarHostState() }
+    val draftStore = LocalChatDrafts.current
 
     var currentTab by remember { mutableStateOf(initialTab) }
     var activeBotId by remember { mutableStateOf(initialOpenBotId) }
@@ -188,10 +197,16 @@ private fun BotArkRoot(
                     state = state,
                     botId = activeBotId!!,
                     onBack = { activeBotId = null },
-                    onSend = { bot, text, attachments -> viewModel.sendMessage(bot, text, attachments) },
+                    onSend = { bot, text, attachments, reply -> viewModel.sendMessage(bot, text, attachments, reply) },
                     onStop = { bot -> viewModel.stopGeneration(bot) },
                     onNewSession = { bot -> viewModel.startNewSession(bot) },
-                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) },
+                    canRetry = viewModel::canRetry,
+                    onRetry = { bot, msg -> viewModel.retryMessage(bot, msg) },
+                    canResend = viewModel::canResend,
+                    onResend = { bot, msg -> viewModel.resendMessage(bot, msg) },
+                    canRecall = viewModel::canRecall,
+                    onRecall = { bot, msg -> viewModel.recallMessage(bot, msg) }
                 )
             }
         } else {
@@ -215,7 +230,7 @@ private fun BotArkRoot(
                     onUnpair = { viewModel.unpairDesktop() },
                     onOpenAddHermes = { showAddHermes = true },
                     onImportBundle = { bytes, key -> viewModel.importOfflineBundle(bytes, key) },
-                    onWipeAll = { viewModel.wipeAllLocalData() }
+                    onWipeAll = { viewModel.wipeAllLocalData(); draftStore?.clearAll() }
                 )
             }
         }

@@ -50,6 +50,14 @@ jobs:
           retention-days: 3
           if-no-files-found: error
           path: android/BotArk/app/build/outputs/apk/debug/*.apk
+      - name: UI mock screenshots (Paparazzi, app/src/test/.../mock)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: botark-android-mock
+          retention-days: 7
+          if-no-files-found: ignore
+          path: android/BotArk/app/build/reports/paparazzi/
 
   package:
     name: Package (${{ matrix.os }})

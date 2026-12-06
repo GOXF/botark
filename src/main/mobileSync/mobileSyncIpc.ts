@@ -15,15 +15,29 @@ import {
 import { getHermesAccount, listHermesAccountRecords } from '../hermes/hermesStore'
 import {
   defaultMobileSyncDevicesPath,
+  discoverReachableHostEntries,
   MOBILE_SEND_UNCONFIRMED,
   MobileSyncServer,
   SEND_RETRY_TTL_MS
 } from './mobileSyncServer'
+import { MobileSyncRelay } from './mobileSyncRelay'
 
 let syncServer: MobileSyncServer | null = null
+let relay: MobileSyncRelay | null = null
 let registered = false
 const pendingSends = new Map<string, { contents: WebContents; finish: (result: MobileSendResult) => void }>()
 const pendingSnapshots = new Map<WebContents, { id: string; promise: Promise<void>; finish: () => void }>()
+
+/** #95 方案 B: frpc follows the server (on while it listens), and its status rides on the state. */
+function onServerState(state: MobileSyncStateView): void {
+  ensureRelay().sync(state.running ? state.port : null)
+  broadcastState(syncServer ? syncServer.getState() : state)
+}
+
+function ensureRelay(): MobileSyncRelay {
+  if (!relay) relay = new MobileSyncRelay(app.getPath('userData'), () => { if (syncServer) broadcastState(syncServer.getState()) })
+  return relay
+}
 
 function broadcastState(state: MobileSyncStateView): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -98,6 +112,7 @@ function requestRendererSnapshot(preferred?: WebContents): Promise<void> {
 
 async function stopServer(): Promise<MobileSyncStateView> {
   for (const pending of pendingSnapshots.values()) pending.finish()
+  relay?.stop()
   return ensureServer().stop()
 }
 
@@ -130,7 +145,9 @@ function ensureServer(): MobileSyncServer {
       onCommand: dispatchCommandToRenderer,
       onSendMessage: dispatchSendToRenderer,
       refreshSnapshot: requestRendererSnapshot,
-      onStateChange: broadcastState
+      onStateChange: onServerState,
+      discoverHosts: () => [...discoverReachableHostEntries(), ...ensureRelay().hostEntries()],
+      getRelay: () => ensureRelay().view()
     })
   }
   return syncServer
@@ -158,6 +175,13 @@ export function registerMobileSyncIpc(): void {
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, (_event, enabled: unknown) => {
     return ensureServer().setIncludeDirectCredentials(Boolean(enabled))
+  })
+
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.setRelayToken, (_event, token: unknown) => {
+    ensureRelay().setToken(token)
+    const srv = ensureServer()
+    if (!srv.rescanHosts()) broadcastState(srv.getState())
+    return srv.getState()
   })
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.revokeDevice, (_event, deviceId: unknown) => {

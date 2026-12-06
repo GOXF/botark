@@ -1,6 +1,32 @@
 import type { HermesApprovalView, MuseMediaPartView, MuseToolCallView } from './ipc'
 
-export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot'
+export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external'
+
+/** Clients that decode unknown platform ids send this capability (HTTP header / `caps` WS query). */
+export const MOBILE_CAPS_HEADER = 'x-botark-caps'
+export const MOBILE_CAP_OPEN_PLATFORMS = 'open-platforms'
+/** Older companions (and iOS) decode platform ids as closed enums; they never see these. */
+const LEGACY_HIDDEN_PLATFORMS: ReadonlySet<MobilePlatformId> = new Set(['gemini', 'external'])
+
+export function hasMobileCap(raw: string | string[] | null | undefined, cap: string): boolean {
+  const list = Array.isArray(raw) ? raw.join(',') : raw ?? ''
+  return list.split(',').some((c) => c.trim() === cap)
+}
+
+export function legacyMobileSnapshot(snapshot: MobileWorkspaceSnapshot): MobileWorkspaceSnapshot {
+  const hidden = new Set(snapshot.bots.filter((b) => LEGACY_HIDDEN_PLATFORMS.has(b.platformId)).map((b) => b.id))
+  const accounts = Object.fromEntries(
+    Object.entries(snapshot.accounts).filter(([, a]) => !LEGACY_HIDDEN_PLATFORMS.has(a.platformId))
+  )
+  if (hidden.size === 0 && Object.keys(accounts).length === Object.keys(snapshot.accounts).length) return snapshot
+  return {
+    ...snapshot,
+    selectedBotId: snapshot.selectedBotId && hidden.has(snapshot.selectedBotId) ? null : snapshot.selectedBotId,
+    bots: snapshot.bots.filter((b) => !hidden.has(b.id)),
+    accounts,
+    messages: Object.fromEntries(Object.entries(snapshot.messages).filter(([id]) => !hidden.has(id)))
+  }
+}
 export type MobileConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'
 
 export const MOBILE_SYNC_CHANNELS = {
@@ -9,6 +35,7 @@ export const MOBILE_SYNC_CHANNELS = {
   stop: 'bothub:mobile-sync:stop',
   rotatePairing: 'bothub:mobile-sync:rotate-pairing',
   setIncludeDirectCredentials: 'bothub:mobile-sync:set-include-direct-credentials',
+  setRelayToken: 'bothub:mobile-sync:set-relay-token',
   revokeDevice: 'bothub:mobile-sync:revoke-device',
   exportOfflineBundle: 'bothub:mobile-sync:export-offline-bundle',
   pushSnapshot: 'bothub:mobile-sync:push-snapshot',
@@ -60,6 +87,11 @@ export interface MobileSyncedMessage {
   error?: string
   tools?: MuseToolCallView[]
   media?: MuseMediaPartView[]
+  /** GOXF #92: the message this one quotes (desktop Composer's replyingTo). */
+  replyToId?: string
+  replyQuote?: string
+  /** GOXF #92: recalled with 撤回; phones show 「你撤回了一条消息」 instead of the bubble. */
+  recalled?: true
 }
 
 export interface MobileWorkspaceSnapshot {
@@ -99,10 +131,32 @@ export interface PairedMobileDeviceView {
   connected: boolean
 }
 
+/** How a desktop address is reached: same Wi-Fi/LAN, Tailscale (100.64.0.0/10), the server relay (`wss://…`), or anything else. */
+export type MobileHostKind = 'wifi' | 'tailscale' | 'relay' | 'other'
+
+/** #95 方案 B: frpc tunnel from this desktop to the relay server. */
+export type MobileRelayState = 'off' | 'no-token' | 'preparing' | 'connecting' | 'connected' | 'failed'
+
+export interface MobileRelayStatusView {
+  state: MobileRelayState
+  /** Public address phones use, e.g. `wss://relay.example.com`. */
+  url: string
+  hasToken: boolean
+  /** Short, fixed Chinese reason (never a raw log line). */
+  detail?: string
+}
+
+export interface MobileHostEntry {
+  host: string
+  kind: MobileHostKind
+}
+
 export interface MobileSyncStateView {
   running: boolean
   port: number | null
   hosts: string[]
+  /** Same order as `hosts`, each with its kind. */
+  hostEntries: MobileHostEntry[]
   primaryHost: string | null
   hostName: string
   fingerprint: string
@@ -110,6 +164,8 @@ export interface MobileSyncStateView {
   pairExpiresAtMs: number | null
   includeDirectCredentials: boolean
   devices: PairedMobileDeviceView[]
+  /** #95 方案 B relay tunnel status (absent in tests / older builds). */
+  relay?: MobileRelayStatusView
   snapshotRequestId?: string
   error?: string
 }
@@ -118,6 +174,13 @@ export type MobileBridgeLiveEvent =
   | {
       type: 'snapshot'
       snapshot: MobileWorkspaceSnapshot
+    }
+  | {
+      /** Desktop addresses changed (e.g. Tailscale installed); paired phones store them as candidates. Older clients ignore unknown types. */
+      type: 'hosts'
+      hosts: string[]
+      entries: MobileHostEntry[]
+      port: number | null
     }
   | {
       type: 'message_delta'
@@ -162,6 +225,9 @@ export interface MobileSendCommand {
   text: string
   clientMessageId: string
   attachments?: MobileOutboundAttachment[]
+  /** GOXF #92: quote reply. Optional: older phones leave both out and send as before. */
+  replyToId?: string
+  replyQuote?: string
 }
 
 export type MobileSendResult =
@@ -176,6 +242,18 @@ export type MobileRelayCommand =
   | {
       kind: 'newSession'
       botId: string
+    }
+  | {
+      /** 再发一次: a failed/unanswered message retries in place, any other is sent again (a bot reply re-sends the ask it answered). */
+      kind: 'retryMessage'
+      botId: string
+      messageId: string
+    }
+  | {
+      /** GOXF #92 撤回: same path as the desktop's goxfRecall. */
+      kind: 'recallMessage'
+      botId: string
+      messageId: string
     }
   | {
       kind: 'decideApproval'

@@ -119,8 +119,8 @@ export function extractMihomoBinary(archive: Buffer, assetFile: string): Buffer 
   throw new Error('不支持的压缩包格式')
 }
 
-/** Minimal ZIP reader (central directory; stored or deflate) for the single engine .exe. */
-export function extractZipExe(zip: Buffer): Buffer {
+/** Minimal ZIP reader (central directory; stored or deflate) for the single engine .exe (#95: also frpc.exe). */
+export function extractZipExe(zip: Buffer, exeName: RegExp = /^mihomo[\w.-]*\.exe$/i, label?: string): Buffer {
   const eocdMin = 22
   let eocd = -1
   for (let i = zip.length - eocdMin; i >= Math.max(0, zip.length - eocdMin - 65535); i--) {
@@ -147,7 +147,7 @@ export function extractZipExe(zip: Buffer): Buffer {
     p += 46 + nameLen + extraLen + commentLen
     if (name.includes('..') || name.startsWith('/') || name.includes('\\') || name.includes(':')) throw new Error('zip 含不安全路径')
     const base = name.split('/').pop() ?? ''
-    if (!/^mihomo[\w.-]*\.exe$/i.test(base)) continue
+    if (!exeName.test(base)) continue
     if (size > BINARY_LIMIT) throw new Error('zip 条目过大')
     if (zip.readUInt32LE(localOff) !== 0x04034b50) throw new Error('zip 损坏（本地头）')
     const dataStart = localOff + 30 + zip.readUInt16LE(localOff + 26) + zip.readUInt16LE(localOff + 28)
@@ -156,7 +156,7 @@ export function extractZipExe(zip: Buffer): Buffer {
     if (!data || data.length !== size) throw new Error('zip 条目无法解压')
     found.push(data)
   }
-  if (found.length !== 1) throw new Error(found.length ? 'zip 里有多个内核文件' : 'zip 里没有 mihomo 内核')
+  if (found.length !== 1) throw new Error(found.length ? (label ? `zip 里有多个 ${label}` : 'zip 里有多个内核文件') : `zip 里没有 ${label ?? 'mihomo 内核'}`)
   return found[0]!
 }
 
