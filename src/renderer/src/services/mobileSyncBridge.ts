@@ -16,6 +16,7 @@ import { getBridge } from '@/lib/bridge'
 import { useBotStore } from '@/store/botStore'
 import { useRecall } from '@/components/chat/goxfRecall'
 import { mobileMessageExtras, queueFromMobile, recallFromMobile, resendFromMobile } from './mobileSyncActions'
+import { answerMobileQuery, mobileWidgetExtras, notePhoneState } from './mobileSyncSessions'
 
 const MAX_MESSAGES_PER_BOT = 60
 const MAX_MEDIA_CACHE_ENTRIES = 512
@@ -214,7 +215,8 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
       error: m.error,
       tools: m.tools,
       media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved),
-      ...mobileMessageExtras(m)
+      ...mobileMessageExtras(m),
+      ...mobileWidgetExtras(m)
     }))
   }
 
@@ -398,6 +400,7 @@ export function startMobileSyncBridge(): () => void {
   )
 
   const unsubscribeSend = mobileSync.onSendCommand(queueCompanionMessage)
+  const unsubQuery = mobileSync.onQuery?.(answerMobileQuery) ?? (() => undefined)
 
   // Execute the remaining commands sent from paired devices.
   const unsubCommands = mobileSync.onCommand((cmd) => {
@@ -408,6 +411,8 @@ export function startMobileSyncBridge(): () => void {
       resendFromMobile(cmd.botId, cmd.messageId)
     } else if (cmd.kind === 'recallMessage') {
       recallFromMobile(cmd.botId, cmd.messageId)
+    } else if (cmd.kind === 'pickOption') {
+      void store.selectChatOption(cmd.botId, cmd.messageId, cmd.widgetId, cmd.text, cmd.index)
     } else if (cmd.kind === 'newSession') {
       const bot = store.bots.find((b) => b.id === cmd.botId)
       if (!bot) return
@@ -447,6 +452,7 @@ export function startMobileSyncBridge(): () => void {
 
   const unsubState = mobileSync.onStateChanged((st) => {
     status = st
+    notePhoneState(st)
     if (!hasClients()) cancelSnapshotPush()
     if (st.snapshotRequestId) {
       // A pending store update can share the same snapshot as the explicit request.
@@ -472,6 +478,7 @@ export function startMobileSyncBridge(): () => void {
     unsubStore()
     unsubRecall()
     unsubscribeSend()
+    unsubQuery()
     unsubCommands()
     unsubState()
     for (const u of adapterUnsubs) u()

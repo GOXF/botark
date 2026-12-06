@@ -42,6 +42,8 @@ import {
 } from './mobileSyncCrypto'
 import { AUTH_LOCKED_MESSAGE, AuthFailureLimiter, type AuthLimiterOptions } from './mobileSyncAuthLimiter'
 import { HOST_RESCAN_INTERVAL_MS, discoverReachableHostEntries, sameHostSet } from './mobileSyncHosts'
+import { MobileSessionsHub } from './mobileSyncSessionsHub'
+import { MOBILE_CAP_SESSIONS, approvalKey, withoutSessionsWidgets, type InteractionRecord, type MobileQuery, type MobileQueryResult } from '@shared/mobileSyncSessions'
 
 export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
 
@@ -62,6 +64,8 @@ const WS_HEARTBEAT_PAYLOAD = 'botark'
 interface ClientSocket {
   deviceId: string
   openPlatforms: boolean
+  /** #94: decodes sessions / options / cards / interactions. */
+  sessions: boolean
   awaitingPong: boolean
   ready: boolean
 }
@@ -94,6 +98,8 @@ export interface MobileSyncServerOptions {
   getDirectCredentials?: () => DirectHermesCredential[]
   onCommand?: (command: MobileRelayCommand) => void
   onSendMessage?: (command: MobileSendCommand) => Promise<MobileSendResult>
+  /** #94: session list / history, answered by the renderer. */
+  onQuery?: (query: MobileQuery) => Promise<MobileQueryResult>
   sendAckTimeoutMs?: number
   heartbeatIntervalMs?: number
   refreshSnapshot?: () => Promise<void>
@@ -169,6 +175,7 @@ export class MobileSyncServer {
   private readonly hostLabel: string
   private readonly appVersion: string
   private readonly authLimiter: AuthFailureLimiter
+  private readonly sessions: MobileSessionsHub
 
   constructor(options: MobileSyncServerOptions = {}) {
     this.options = options
@@ -186,7 +193,21 @@ export class MobileSyncServer {
       messages: {},
       approvals: {}
     }
+    this.sessions = new MobileSessionsHub({
+      onQuery: options.onQuery,
+      onCommand: (command) => this.options.onCommand?.(command),
+      snapshot: () => this.latestSnapshot,
+      onChange: (change) => {
+        if (change) this.broadcastLiveEvent({ type: 'interaction', ...change })
+        this.emitState()
+      }
+    })
     this.loadDevicesFromDisk()
+  }
+
+  /** #94: a desktop click on an option / approval; whoever claims first wins. */
+  claimInteraction(key: string, answer: string, label?: string): { won: boolean; record: InteractionRecord } {
+    return this.sessions.claim(key, answer, 'desktop', label)
   }
 
   private loadDevicesFromDisk(): void {
@@ -310,6 +331,8 @@ export class MobileSyncServer {
       pairExpiresAtMs: this.pairExpiresAtMs,
       includeDirectCredentials: this.includeDirectCredentials,
       devices,
+      phoneViewing: this.sessions.phoneViewing(),
+      interactions: this.sessions.ledger.view(),
       ...(this.options.getRelay ? { relay: this.options.getRelay() } : {})
     }
   }
@@ -370,7 +393,8 @@ export class MobileSyncServer {
           return
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
-          void this.connectSocket(ws, device.deviceId, hasMobileCap(u.searchParams.get('caps'), MOBILE_CAP_OPEN_PLATFORMS))
+          const caps = u.searchParams.get('caps')
+          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS))
         })
       } catch {
         socket.destroy()
@@ -489,32 +513,36 @@ export class MobileSyncServer {
     if (publish) this.broadcastLiveEvent({ type: 'snapshot', snapshot: this.latestSnapshot })
   }
 
-  /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS). */
-  private snapshotFor(openPlatforms: boolean): MobileWorkspaceSnapshot {
-    return openPlatforms ? this.latestSnapshot : legacyMobileSnapshot(this.latestSnapshot)
+  /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS, MOBILE_CAP_SESSIONS). */
+  private snapshotFor(openPlatforms: boolean, sessions = false): MobileWorkspaceSnapshot {
+    const base = openPlatforms ? this.latestSnapshot : legacyMobileSnapshot(this.latestSnapshot)
+    return sessions ? this.sessions.decorate(base) : withoutSessionsWidgets(base)
   }
 
   private snapshotForRequest(req: IncomingMessage): MobileWorkspaceSnapshot {
-    return this.snapshotFor(hasMobileCap(req.headers[MOBILE_CAPS_HEADER], MOBILE_CAP_OPEN_PLATFORMS))
+    const caps = req.headers[MOBILE_CAPS_HEADER]
+    return this.snapshotFor(hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS))
   }
 
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
-    const encoded: Partial<Record<'open' | 'legacy', string>> = {}
+    const encoded: Record<string, string> = {}
     for (const [ws, client] of this.sockets) {
-      if (!client.ready) continue
-      const kind = client.openPlatforms ? 'open' : 'legacy'
+      if (!client.ready || (event.type === 'interaction' && !client.sessions)) continue
+      const kind = `${client.openPlatforms}/${client.sessions}`
       encoded[kind] ??= JSON.stringify(
-        event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms) } : event
+        event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms, client.sessions) } : event
       )
       this.sendWs(ws, encoded[kind]!)
     }
   }
 
-  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false): Promise<void> {
-    const client = { deviceId, openPlatforms, ready: false, awaitingPong: false }
+  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false, sessions = false): Promise<void> {
+    const client = { deviceId, openPlatforms, sessions, ready: false, awaitingPong: false }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
-      if (this.sockets.delete(ws)) this.emitState()
+      if (!this.sockets.delete(ws)) return
+      if (![...this.sockets.values()].some((c) => c.deviceId === deviceId)) this.sessions.forgetDevice(deviceId)
+      this.emitState()
     })
     ws.on('pong', (payload) => {
       if (payload.toString() === WS_HEARTBEAT_PAYLOAD) client.awaitingPong = false
@@ -540,7 +568,7 @@ export class MobileSyncServer {
       await this.options.refreshSnapshot?.()
       if (this.sockets.get(ws) !== client) return
       client.ready = true
-      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms) }))
+      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
       this.sendWs(ws, JSON.stringify(this.hostsEvent()))
     } catch {
       this.dropSocket(ws)
@@ -583,7 +611,7 @@ export class MobileSyncServer {
       version: 1,
       exportedAtMs: Date.now(),
       hostName: this.hostLabel,
-      snapshot: legacyMobileSnapshot(this.latestSnapshot),
+      snapshot: withoutSessionsWidgets(legacyMobileSnapshot(this.latestSnapshot)),
       directCredentials
     })
     const ciphertext = encryptAesGcmCombined(innerPayload, transferKey)
@@ -837,14 +865,21 @@ export class MobileSyncServer {
           | 'allow_always'
           | 'deny'
           | 'deny_always'
-        this.options.onCommand?.({
-          kind: 'decideApproval',
-          accountId,
-          platformId,
-          approvalId,
-          decision
-        })
-        sendJson(res, 200, { ok: true })
+        // #94: first answer wins; a second click (either side) gets it back and runs nothing.
+        const label = this.latestSnapshot.approvals[accountId]?.find((a) => a.id === approvalId)?.title
+        const { won, record } = this.sessions.claim(approvalKey(accountId, approvalId), decision, 'phone', label)
+        if (won) this.options.onCommand?.({ kind: 'decideApproval', accountId, platformId, approvalId, decision })
+        sendJson(res, 200, { ok: true, already: !won, record })
+        return
+      }
+
+      const routed = await this.sessions.handle({
+        method, pathname, deviceId: device.deviceId,
+        search: new URL(req.url || '/', 'http://localhost').searchParams,
+        readBody: () => readJsonBody(req)
+      })
+      if (routed) {
+        sendJson(res, routed.status, routed.body)
         return
       }
 
