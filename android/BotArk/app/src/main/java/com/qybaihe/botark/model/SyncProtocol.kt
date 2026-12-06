@@ -57,10 +57,6 @@ enum class PlatformId(
     /** Any id this app does not know yet: shown with a generic icon instead of failing the whole snapshot. */
     UNKNOWN("unknown", "其他平台", "其他");
 
-    companion object {
-        fun fromWire(id: String): PlatformId = entries.firstOrNull { it.wireId == id } ?: UNKNOWN
-    }
-
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
 
@@ -94,6 +90,8 @@ enum class PlatformId(
         get() = if (this == HERMES) "原生直连" else "独立登录"
 
     companion object {
+        fun fromWire(id: String): PlatformId = entries.firstOrNull { it.wireId == id } ?: UNKNOWN
+
         val pickerOrder: List<PlatformId> = listOf(
             ANTIGRAVITY, META_MUSE, GROK, DOT, HARK, CUE, HERMES
         )
