@@ -4,6 +4,11 @@ name: GOXF Portable
 #   tag v<version>-goxf.<goxfBuild> (both from package.json)  → stable release (正式通道)
 #   every push to branch goxf/portable                       → prerelease v<version>-goxf.dev.<sha7> (测试通道),
 #                                                              only the newest 5 dev prereleases (and tags) are kept
+#   every push to another goxf/** branch (draft PR branches) → the same kind of prerelease, title names the branch,
+#                                                              notes carry "goxf-branch: <name>"; skipped when the head
+#                                                              is already on goxf/portable. The 5 kept are shared.
+#                                                              A branch's full build is never the base of mainline's
+#                                                              (or another branch's) fast builds (pickBaseRelease).
 #   manual dispatch                                          → run artifact only
 # Assets per release (read by src/main/goxfUpdater.ts):
 #   BotArk-Portable-<v>-win-x64.zip                full program folder (+ .botark-portable marker)
@@ -13,7 +18,7 @@ name: GOXF Portable
 #   *Portable*.exe                                 single-exe build
 #   BotArk-<v>-android.apk                         Android app (jobs android-apk + android-publish; read by
 #                                                  android/BotArk …/service/GoxfUpdateChecker.kt)
-# Fast path (job fast, ~2 min): a push to goxf/portable that leaves the Electron runtime alone since the newest
+# Fast path (job fast, ~2 min): a push to a goxf/** branch that leaves the Electron runtime alone since the newest
 # full release (no change to package.json dependencies/devDependencies/overrides, package-lock.json,
 # electron-builder.config.cjs, build/) skips electron-builder: electron-vite build, app.asar rebuilt from the base
 # release's patch (its node_modules kept), and only manifest + patch are published (no zip/exe). The manifest's
@@ -22,7 +27,7 @@ name: GOXF Portable
 on:
   push:
     tags: ['v*-goxf.*']
-    branches: ['goxf/portable']
+    branches: ['goxf/**']
   workflow_dispatch:
 
 permissions:
@@ -34,12 +39,13 @@ concurrency:
 
 jobs:
   fast:
-    if: github.repository == 'GOXF/botark'
+    if: github.repository == 'GOXF/botark' && github.event.deleted != true
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
     env:
       GH_TOKEN: ${{ github.token }}
+      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,7 +61,7 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
-            node --no-warnings scripts/goxf-fast.mts plan "$RUNNER_TEMP/releases.json" | tee -a "$GITHUB_OUTPUT"
+            node --no-warnings scripts/goxf-fast.mts plan "$RUNNER_TEMP/releases.json" "$BRANCH" | tee -a "$GITHUB_OUTPUT"
           else
             echo "mode=full" | tee -a "$GITHUB_OUTPUT"
           fi
@@ -86,9 +92,15 @@ jobs:
       - name: Publish dev prerelease (manifest + patch only)
         if: steps.plan.outputs.mode == 'fast'
         run: |
+          title="BotArk Portable $GOXF_TAG (测试·增量)"
+          [ "$BRANCH" = goxf/portable ] || title="BotArk Portable $GOXF_TAG (测试·增量·$BRANCH)"
+          # Same commit already released from another branch (fast-forward): replace it with this branch's build.
+          gh release delete "$GOXF_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$GOXF_TAG" release/manifest-*.json release/patch-*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --prerelease --latest=false --title "BotArk Portable $GOXF_TAG (测试·增量)" \
-            --notes "Fast dev build of $GITHUB_SHA: resources/ only, no full zip. Applies as a delta on the runtime of ${{ steps.plan.outputs.base }}."
+            --prerelease --latest=false --title "$title" \
+            --notes "Fast dev build of $GITHUB_SHA: resources/ only, no full zip. Applies as a delta on the runtime of ${{ steps.plan.outputs.base }}.
+
+          goxf-branch: $BRANCH"
       - name: Keep the newest 5 dev prereleases (and the newest full one)
         if: steps.plan.outputs.mode == 'fast'
         continue-on-error: true
@@ -100,10 +112,13 @@ jobs:
   portable:
     needs: fast
     # Full build unless the fast path published; also the fallback when the fast job failed.
-    if: always() && github.repository == 'GOXF/botark' && (needs.fast.outputs.mode != 'fast' || needs.fast.result == 'failure')
+    if: >-
+      always() && github.repository == 'GOXF/botark' && github.event.deleted != true &&
+      (needs.fast.result == 'failure' || (needs.fast.result == 'success' && needs.fast.outputs.mode != 'fast' && needs.fast.outputs.mode != 'skip'))
     runs-on: windows-latest
     env:
       TAG: ${{ github.ref_name }}
+      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -169,8 +184,12 @@ jobs:
             # A failed fast job may have left this tag's release behind; the full build replaces it.
             gh release delete "$GOXF_TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
             # Created with GITHUB_TOKEN, so this tag does not re-trigger the tag build.
+            title="BotArk Portable $GOXF_TAG (测试)"
+            [ "$BRANCH" = goxf/portable ] || title="BotArk Portable $GOXF_TAG (测试·$BRANCH)"
             gh release create "$GOXF_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --latest=false --title "BotArk Portable $GOXF_TAG (测试)" --notes "Dev build of $GITHUB_SHA"
+              --prerelease --latest=false --title "$title" --notes "Dev build of $GITHUB_SHA
+
+          goxf-branch: $BRANCH"
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
             node --no-warnings scripts/goxf-fast.mts prune "$RUNNER_TEMP/releases.json" |
               while read -r old; do gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag; done
@@ -193,7 +212,8 @@ jobs:
 
   android-apk:
     # Builds beside fast/portable; android-publish attaches it to whichever of them published the release.
-    if: github.repository == 'GOXF/botark'
+    # A deleted goxf/** branch has nothing to check out (GOXF #50).
+    if: github.repository == 'GOXF/botark' && github.event.deleted != true
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}

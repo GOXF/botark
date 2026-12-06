@@ -326,6 +326,39 @@ describe('patch-only (fast CI) dev releases on the test channel', () => {
   })
 })
 
+describe('branch (draft PR) dev releases on the test channel', () => {
+  const fast = (tag: string, at: string, branch: string) =>
+    forkRelease(tag, {
+      prerelease: true,
+      published_at: at,
+      name: `BotArk Portable ${tag} (测试·增量·${branch})`,
+      body: `Fast dev build\n\ngoxf-branch: ${branch}`,
+      assets: zipAssets(tag.slice(1)).filter((a) => /^(manifest|patch)-/.test(a.name))
+    })
+  const main1 = fast('v0.18.0-goxf.dev.aaa0001', '2026-12-01T08:00:00Z', 'goxf/portable')
+  const branch1 = fast('v0.18.0-goxf.dev.bbb0001', '2026-12-01T09:00:00Z', 'goxf/feat-x')
+  const main2 = fast('v0.18.0-goxf.dev.aaa0002', '2026-12-01T10:00:00Z', 'goxf/portable')
+  const test = { version: '0.18.0', goxfBuild: 15, channel: 'test' as const, platform: 'win32', portable: 'zip' as const }
+
+  it('a mainline build is offered a newer branch build as a delta', () => {
+    const p = decideUpdatePrompts(input({ ...test, forkReleases: [main1, branch1], buildTag: main1.tag_name, builtAt: '2026-12-01T07:58:00Z' })).portable
+    expect(p?.version).toBe('0.18.0-goxf.dev.bbb0001')
+    expect(p?.delta?.patch.name).toBe('patch-BotArk-Portable-0.18.0-goxf.dev.bbb0001-win-x64.zip')
+  })
+  it('a branch build moves on to whatever is published after it, mainline included', () => {
+    const p = decideUpdatePrompts(input({ ...test, forkReleases: [branch1, main2, main1], buildTag: branch1.tag_name, builtAt: '2026-12-01T08:58:00Z' })).portable
+    expect(p?.version).toBe('0.18.0-goxf.dev.aaa0002')
+  })
+  it('order is by publish time, not by sha', () => {
+    const p = decideUpdatePrompts(input({ ...test, forkReleases: [main2, branch1, main1], buildTag: 'v0.18.0-goxf.15', builtAt: '2026-12-01T07:00:00Z' })).portable
+    expect(p?.version).toBe('0.18.0-goxf.dev.aaa0002')
+  })
+  it('the stable channel never offers them', () => {
+    const p = decideUpdatePrompts(input({ ...test, channel: 'stable', forkReleases: [main1, branch1, main2] })).portable
+    expect(p).toBeNull()
+  })
+})
+
 describe('update lock', () => {
   it('is fresh for under 3 minutes', () => {
     expect(isUpdateLockFresh(0, 179_000)).toBe(true)
