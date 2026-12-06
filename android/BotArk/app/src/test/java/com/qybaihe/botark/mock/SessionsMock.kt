@@ -166,7 +166,7 @@ private fun CardsMock() {
                 Text("实时画面只在电脑上看", fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textSecondary)
             }
         }
-        SsCard(Icons.Rounded.Shield, p.amber, "允许 Gemini 在 GOXF/weekly 开 PR？", "会用你的 GitHub 账号操作") {
+        SsCard(Icons.Rounded.Shield, p.amber, "允许 Gemini 开 PR？", "仓库 GOXF/weekly · 用你的 GitHub 账号") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SsPill("允许一次", primary = true)
                 SsPill("总是允许")
