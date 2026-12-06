@@ -28,6 +28,8 @@ export type FakeStep =
   | { kind: 'abort'; text?: string; delayMs?: number }
   /** The send fails before the platform takes it. */
   | { kind: 'error'; text: string; delayMs?: number }
+  /** GOXF #82: report no reply after delayMs, then send this text lateMs later (a reply that comes back late). */
+  | { kind: 'late'; text: string; delayMs?: number; lateMs?: number }
 
 export interface FakeAccount {
   id: string
@@ -103,6 +105,14 @@ export class FakeAdapter implements PlatformAdapter {
     try {
       if (step.kind === 'silent') {
         await wait(step.delayMs ?? message.replyTimeoutMs ?? 60_000, signal)
+        throw new AdapterError('no-reply', 'No reply')
+      }
+      if (step.kind === 'late') {
+        await wait(step.delayMs ?? 300, signal)
+        setTimeout(() => this.emit({
+          type: 'message',
+          message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId }
+        }), step.lateMs ?? 1_000)
         throw new AdapterError('no-reply', 'No reply')
       }
       await wait(step.delayMs ?? 300, signal)

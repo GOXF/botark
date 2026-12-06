@@ -37,16 +37,16 @@ describe('GOXF 静默：判定', () => {
 })
 
 describe('GOXF 静默：谁能拿到这句', () => {
-  it('只在用户 @全体 广播且没单独点名时给；被点名、被成员派活的不给', () => {
+  it('默认调度一律不给（@所有人 在默认调度里只叫起一位，静默会让整轮没人答）', () => {
     const r = room()
     expect(quietAllowed(r, B, human('@Beta 看看这个'))).toBe(false)
     expect(quietAllowed(r, B, human('看看这个', { references: [{ label: 'x', text: 'y', fromBotId: 'Beta' }] }))).toBe(false)
-    expect(quietAllowed(r, B, human('@所有人 有补充吗'))).toBe(true)
+    expect(quietAllowed(r, B, human('@所有人 有补充吗'))).toBe(false)
     expect(quietAllowed(r, B, human('大家看看这个'))).toBe(false)
     expect(quietAllowed(r, B, botPost(A, '@Beta 有补充吗'))).toBe(false)
     expect(turnPrompt(r, B, human('@Beta 看看这个'))).not.toContain(QUIET_LINE)
     expect(turnPrompt(r, B, botPost(A, '@Beta 有补充吗'))).not.toContain(QUIET_LINE)
-    expect(turnPrompt(r, B, human('@所有人 有补充吗'))).toContain(QUIET_LINE)
+    expect(turnPrompt(r, B, human('@所有人 有补充吗'))).not.toContain(QUIET_LINE)
   })
   it('总控、Hark、工具结果、提示、自己的消息都不给', () => {
     const r = room({ coordinatorId: 'Alpha' })

@@ -7,6 +7,9 @@
  *
  *   node scripts/goxf-fixture.mjs <name…|all> [--no-build] [--out <dir>]
  *
+ * Fixture extras: config (updateRoomConfig, e.g. {"workflow":"relay"}); a round's stopAfterMs
+ * (press 停止 that long after sending) and settleMs (wait before checking, for late replies).
+ *
  * Linux without a display: run it under `xvfb-run -a`. Exit 0 = every fixture passed.
  */
 import { spawn, spawnSync } from 'node:child_process'
@@ -84,7 +87,8 @@ async function runFixture(name) {
     const port = await waitFor(async () => existsSync(portFile) && readFileSync(portFile, 'utf8').split('\n')[0], 30_000, 'Electron 启动')
     const target = await waitFor(async () => {
       const list = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
-      return list.find((t) => t.type === 'page' && t.url.startsWith('file://'))
+      // The update/notice overlay (#52) is a second file:// page (?noticeOverlay=1); IPC only answers the main window.
+      return list.find((t) => t.type === 'page' && t.url.startsWith('file://') && !t.url.includes('noticeOverlay'))
     }, 30_000, '主窗口')
     cdp = await connect(target.webSocketDebuggerUrl)
     await cdp.send('Runtime.enable')
@@ -96,13 +100,23 @@ async function runFixture(name) {
     const roomId = await cdp.evaluate(`(() => {
       const b = window.__bothub
       const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.roomBots ?? fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
+      ${fixture.config ? `b.roomActions.updateRoomConfig(room.id, ${JSON.stringify(fixture.config)})` : ''}
       b.panes.setState({ view: 'collab' })
       b.store.setState({ selectedBotId: room.id })
       return room.id
     })()`)
     let lastHuman
     for (const [i, round] of fixture.rounds.entries()) {
-      if (round.say) {
+      if (round.say && round.stopAfterMs !== undefined) {
+        // GOXF #82: send without waiting, then press 停止 part-way.
+        lastHuman = await cdp.evaluate(`(() => {
+          const id = 'post-fixture-${i}'
+          void window.__bothub.roomActions.submitBrief(${JSON.stringify(roomId)}, ${JSON.stringify(round.say)}, { messageId: id })
+          return id
+        })()`)
+        await sleep(round.stopAfterMs)
+        await cdp.evaluate(`window.__bothub.roomActions.stopRoom(${JSON.stringify(roomId)})`)
+      } else if (round.say) {
         lastHuman = await cdp.evaluate(`(async () => {
           const id = 'post-fixture-${i}'
           await window.__bothub.roomActions.submitBrief(${JSON.stringify(roomId)}, ${JSON.stringify(round.say)}, { messageId: id })
@@ -114,7 +128,7 @@ async function runFixture(name) {
         await sleep(200)
       }
       await waitFor(() => cdp.evaluate(idle(roomId)), round.timeoutMs ?? 30_000, `第 ${i + 1} 步结束`)
-      await sleep(400)
+      await sleep(round.settleMs ?? 400)
       const { room, error, sent } = await cdp.evaluate(snapshot(roomId))
       const found = checkRoom(round.expect ?? {}, room, sent)
       if (round.expect?.errorIncludes && !(error ?? '').includes(round.expect.errorIncludes)) found.push(`错误条应含「${round.expect.errorIncludes}」，实际「${error ?? ''}」`)

@@ -16,7 +16,7 @@ import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
 import { getBridge } from '@/lib/bridge'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
-import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
+import { addRoom, stopRoom, submitBrief, updateRoomConfig, useRooms } from '@/rooms/roomStore'
 import { retryRoomMember } from '@/rooms/roomRetry'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
@@ -260,7 +260,7 @@ export default function App() {
         adapterRegistry,
         // GOXF: room actions for scripts/goxf-fixture.mjs.
         panes: usePanes,
-        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember }
+        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember, updateRoomConfig }
       }
     })
   }, [])
