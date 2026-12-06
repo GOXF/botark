@@ -14,6 +14,8 @@ import type {
 } from '@shared/mobileSync'
 import { getBridge } from '@/lib/bridge'
 import { useBotStore } from '@/store/botStore'
+import { useRecall } from '@/components/chat/goxfRecall'
+import { mobileMessageExtras, queueFromMobile, recallFromMobile, resendFromMobile } from './mobileSyncActions'
 
 const MAX_MESSAGES_PER_BOT = 60
 const MAX_MEDIA_CACHE_ENTRIES = 512
@@ -207,12 +209,12 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
       botId: m.botId,
       accountId: m.accountId,
       role: m.role,
-      text: m.text,
       createdAt: m.createdAt,
       delivery: m.delivery,
       error: m.error,
       tools: m.tools,
-      media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved)
+      media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved),
+      ...mobileMessageExtras(m)
     }))
   }
 
@@ -251,7 +253,7 @@ function queueCompanionMessage(command: MobileSendCommand): MobileSendResult {
     })
     if (!matches) return { ok: false, status: 409, message: 'Message ID is already in use' }
   }
-  return store.queueMobileMessage(command)
+  return queueFromMobile(command)
 }
 
 /**
@@ -301,6 +303,10 @@ export function startMobileSyncBridge(): () => void {
     ) {
       scheduleSnapshotPush()
     }
+  })
+  // GOXF #92: a recall changes what phones show without touching messages.
+  const unsubRecall = useRecall.subscribe((state, prev) => {
+    if (state.recalled !== prev.recalled) scheduleSnapshotPush()
   })
 
   // Forward real-time streaming deltas, typing, status, and approvals immediately
@@ -399,7 +405,9 @@ export function startMobileSyncBridge(): () => void {
     if (cmd.kind === 'stopGeneration') {
       void store.cancelGeneration(cmd.botId)
     } else if (cmd.kind === 'retryMessage') {
-      void store.retryMessage(cmd.botId, cmd.messageId)
+      resendFromMobile(cmd.botId, cmd.messageId)
+    } else if (cmd.kind === 'recallMessage') {
+      recallFromMobile(cmd.botId, cmd.messageId)
     } else if (cmd.kind === 'newSession') {
       const bot = store.bots.find((b) => b.id === cmd.botId)
       if (!bot) return
@@ -462,6 +470,7 @@ export function startMobileSyncBridge(): () => void {
     disposed = true
     cancelSnapshotPush()
     unsubStore()
+    unsubRecall()
     unsubscribeSend()
     unsubCommands()
     unsubState()

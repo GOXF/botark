@@ -886,9 +886,18 @@ export const useBotStore = create<BotHubState>()(
   const quoteForBot = (m: ChatMessage) =>
     m.replyThumb && /^https?:/i.test(m.replyThumb) ? `${m.replyQuote} ${m.replyThumb}` : m.replyQuote ?? ''
 
-  const enqueueUserMessage = (bot: Bot, text: string, attachments?: AttachmentMeta[], clientMessageId?: string) => {
+  const enqueueUserMessage = (
+    bot: Bot,
+    text: string,
+    attachments?: AttachmentMeta[],
+    clientMessageId?: string,
+    mobileReply?: { replyToId?: string; replyQuote: string }
+  ) => {
     const botId = bot.id
-    const replyTarget = clientMessageId ? undefined : get().replyingTo[botId]
+    // GOXF #92: a phone's quote arrives with the command; the desktop composer's own target stays put.
+    const replyTarget = clientMessageId
+      ? mobileReply && { entryId: mobileReply.replyToId, quote: mobileReply.replyQuote, thumb: undefined }
+      : get().replyingTo[botId]
     const message: ChatMessage = {
       id: clientMessageId ?? createId('msg'),
       botId,
@@ -1525,7 +1534,7 @@ export const useBotStore = create<BotHubState>()(
       await deliver(botId, enqueueUserMessage(bot, trimmed, outgoing))
     },
 
-    queueMobileMessage: ({ botId, text, clientMessageId, attachments }) => {
+    queueMobileMessage: ({ botId, text, clientMessageId, attachments, replyToId, replyQuote }) => {
       const state = get()
       const bot = state.bots.find((b) => b.id === botId)
       if (!bot) return { ok: false, status: 404, message: 'Bot no longer exists on the desktop' }
@@ -1563,7 +1572,8 @@ export const useBotStore = create<BotHubState>()(
         bot,
         trimmed,
         validAttachments.length > 0 ? validAttachments : undefined,
-        clientMessageId
+        clientMessageId,
+        replyQuote ? { replyToId, replyQuote } : undefined
       )
       void deliver(botId, messageId)
       return { ok: true, messageId }

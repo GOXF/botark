@@ -42,6 +42,9 @@ import {
 const DEFAULT_PORT = 19472
 const PAIR_TTL_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 16 * 1024 * 1024
+/** GOXF #92: /send carries files up to the desktop Composer's 50 MB cap, base64-encoded (4/3) plus JSON. */
+const MAX_SEND_BODY_BYTES = 72 * 1024 * 1024
+const MAX_REPLY_QUOTE_CHARS = 2000
 const DEVICE_SEEN_UPDATE_MS = 60_000
 export const SEND_RETRY_TTL_MS = 2 * 60 * 1000
 const SEND_ACK_TIMEOUT_MS = 5_000
@@ -139,13 +142,13 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body)
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     total += buf.length
-    if (total > MAX_BODY_BYTES) throw new Error('Payload too large')
+    if (total > limit) throw new Error('Payload too large')
     chunks.push(buf)
   }
   const text = Buffer.concat(chunks).toString('utf8').trim()
@@ -155,6 +158,14 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
     throw new Error('JSON object expected')
   }
   return parsed as Record<string, unknown>
+}
+
+/** GOXF #92: optional quote fields on /send; anything malformed is dropped, not rejected (old phones send none). */
+export function readReply(body: Record<string, unknown>): Pick<MobileSendCommand, 'replyToId' | 'replyQuote'> {
+  const id = typeof body['replyToId'] === 'string' ? body['replyToId'].trim() : ''
+  const quote = typeof body['replyQuote'] === 'string' ? body['replyQuote'].trim().slice(0, MAX_REPLY_QUOTE_CHARS) : ''
+  if (!quote || id.length > 256) return {}
+  return { ...(id ? { replyToId: id } : {}), replyQuote: quote }
 }
 
 export class MobileSyncServer {
@@ -695,7 +706,7 @@ export class MobileSyncServer {
       const sendMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/send$/.exec(pathname)
       if (method === 'POST' && sendMatch) {
         const botId = decodeURIComponent(sendMatch[1]!)
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, MAX_SEND_BODY_BYTES)
         if (!this.devices.has(device.deviceId) || !this.server) {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
           return
@@ -729,7 +740,8 @@ export class MobileSyncServer {
           botId,
           text,
           clientMessageId: id ?? `mobile_${randomUUID()}`,
-          ...(attachments.length > 0 ? { attachments } : {})
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...readReply(body)
         })
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, message: result.message })
@@ -760,6 +772,15 @@ export class MobileSyncServer {
         const botId = decodeURIComponent(retryMatch[1]!)
         const messageId = decodeURIComponent(retryMatch[2]!)
         this.options.onCommand?.({ kind: 'retryMessage', botId, messageId })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
+      const recallMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/messages\/([^/]+)\/recall$/.exec(pathname)
+      if (method === 'POST' && recallMatch) {
+        const botId = decodeURIComponent(recallMatch[1]!)
+        const messageId = decodeURIComponent(recallMatch[2]!)
+        this.options.onCommand?.({ kind: 'recallMessage', botId, messageId })
         sendJson(res, 200, { ok: true })
         return
       }
