@@ -505,3 +505,5 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-04 13:35 北京 · 合并 #64（v38 方案 A 文件卡按类型 + 全屏/系统打开 + 回复去气泡；补 CSV/JSON/程序类型）。门槛全过，测试版 dev.1508f86（出包中，未真机验）。
 
 - 2026-12-04 14:40 北京 · 合并 #65（32458ab）：检查更新没反应——更新器只发给 BrowserWindow，#52 的浮层收不到。门槛全过。#52 之后的版本需手动覆盖一次补丁。
+
+- 2026-12-06 14:10 北京 · 合并 #87（Hark）：安卓 P0，CI 出 APK + 包名 com.goxf.botark + App 内检查更新。PR 检查 Android 3m4s、Typecheck、Windows 打包全绿。未真机。

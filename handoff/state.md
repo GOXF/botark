@@ -45,3 +45,7 @@
 
 ## 2026-12-04 14:40 北京
 - 已合并 #65（32458ab）：更新事件同时发给通知浮层。#52 起更新卡在 WebContentsView 浮层里收不到更新器事件，点「检查更新」没反应。4db2f8f…1508f86 的机器需手动覆盖一次补丁。测试版 dev.32458ab 出包中。
+
+## 2026-12-06 14:10 北京
+- 已合并 #87（06e85e4，Hark）：安卓 P0——包名 com.goxf.botark、ci.yml 加 Android 检查、goxf-portable.yml 加 android-apk/android-publish（Release 多一个 `BotArk-<版本>-android.apk`）、App 启动检查更新。固定签名 keystore 在 GitHub Secrets `BOTARK_ANDROID_*`，备份在服务器密码库 botark/botark-android-signing。未真机。
+- 下一步：真机装 APK（Android 8.0+、同一 Wi-Fi 连开发机测试副本），再做 P1（安卓跟上单聊），方案见 #79。
