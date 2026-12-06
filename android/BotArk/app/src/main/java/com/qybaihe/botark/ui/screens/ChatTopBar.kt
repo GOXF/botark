@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -84,7 +85,10 @@ internal fun ChatTopBar(
     onBack: () -> Unit,
     onNewSession: () -> Unit,
     onSearch: () -> Unit,
-    onExport: () -> Unit
+    onExport: () -> Unit,
+    /** #94: current session title under the name; tap it or the clock to open past sessions (null: desktop too old). */
+    sessionTitle: String? = null,
+    onOpenSessions: (() -> Unit)? = null
 ) {
     val palette = ArkColors.current
     var moreOpen by remember { mutableStateOf(false) }
@@ -93,7 +97,7 @@ internal fun ChatTopBar(
         Spacer(Modifier.width(10.dp))
         PlatformIcon(platform = bot.platformId, size = 22.dp)
         Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).then(if (onOpenSessions != null) Modifier.clickable(onClick = onOpenSessions) else Modifier)) {
             Text(
                 text = bot.name, fontSize = 14.5.sp, fontFamily = ArkSansFamily, fontWeight = FontWeight.SemiBold,
                 color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -103,10 +107,21 @@ internal fun ChatTopBar(
                     color = status.dotColor(), size = 5.5.dp,
                     animated = status == ConnectionStatus.ONLINE || status == ConnectionStatus.BUSY || status == ConnectionStatus.ATTENTION
                 )
-                Text(text = transportLabel, fontSize = 10.5.sp, color = palette.textSecondary)
+                if (onOpenSessions != null) {
+                    Text(
+                        text = sessionTitle ?: "当前会话", fontSize = 11.sp, fontFamily = ArkSansFamily, color = palette.textSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(Icons.Rounded.KeyboardArrowDown, "切换会话", tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+                } else {
+                    Text(text = transportLabel, fontSize = 10.5.sp, color = palette.textSecondary)
+                }
             }
         }
-        if (bot.platformId.supportsQuickNewSession) {
+        if (onOpenSessions != null) {
+            ChatRoundButton(Icons.Rounded.History, "历史会话", onOpenSessions)
+            Spacer(Modifier.width(8.dp))
+        } else if (bot.platformId.supportsQuickNewSession) {
             ChatRoundButton(Icons.Rounded.EditNote, "新对话", onNewSession, enabled = canSend)
             Spacer(Modifier.width(8.dp))
         }

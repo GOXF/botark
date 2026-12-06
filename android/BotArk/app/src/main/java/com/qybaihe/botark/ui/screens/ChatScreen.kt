@@ -27,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,7 @@ import com.qybaihe.botark.ui.components.openChatFile
 import com.qybaihe.botark.ui.components.openChatLink
 import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.viewmodel.BotArkUiState
+import com.qybaihe.botark.viewmodel.SessionsController
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,7 +85,9 @@ fun ChatScreen(
     canResend: (SyncedMessage) -> Boolean = { false },
     onResend: (SyncedBot, SyncedMessage) -> Unit = { _, _ -> },
     canRecall: (SyncedMessage) -> Boolean = { false },
-    onRecall: (SyncedBot, SyncedMessage) -> Unit = { _, _ -> }
+    onRecall: (SyncedBot, SyncedMessage) -> Unit = { _, _ -> },
+    /** #94 past sessions + option buttons; null: not wired (previews). */
+    sessions: SessionsController? = null
 ) {
     val palette = ArkColors.current
     val context = LocalContext.current
@@ -96,7 +100,9 @@ fun ChatScreen(
         return
     }
 
-    val messages = state.snapshot.messages[botId].orEmpty()
+    val sv = chatSessionsView(sessions, state, bot)
+    var sheetOpen by remember(botId) { mutableStateOf(false) }
+    val messages = sv?.viewing?.messages ?: state.snapshot.messages[botId].orEmpty()
     val botApprovals = state.pendingApprovals.filter { it.accountId == bot.activeAccountId }
     val isTyping = state.typingByBotId[bot.id] == true
     val canSend = state.canSend(bot)
@@ -179,7 +185,17 @@ fun ChatScreen(
     }
     LaunchedEffect(exported) { if (exported != null) { delay(10_000); exported = null } }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text, messages.lastOrNull()?.media?.size, isTyping) {
+    LaunchedEffect(sv?.ui?.error) { sv?.ui?.error?.let { toast = it; sessions?.clearError() } }
+    // #94: at the top of a past session, fetch the page before it.
+    LaunchedEffect(sv?.viewing?.sessionId) {
+        var settled = false // the first reading is the initial layout, not the user scrolling up
+        if (sv?.viewing != null) snapshotFlow { listState.firstVisibleItemIndex == 0 }.collect { top ->
+            if (top && settled) sessions?.loadOlder(botId)
+            settled = true
+        }
+    }
+
+    LaunchedEffect(messages.lastOrNull()?.id, messages.lastOrNull()?.text, messages.lastOrNull()?.media?.size, isTyping) {
         if (messages.isNotEmpty() && !searching) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -202,21 +218,13 @@ fun ChatScreen(
             ChatTopBar(
                 bot = bot, status = botStatus, transportLabel = state.shortTransportLabel(bot), canSend = canSend,
                 onBack = onBack, onNewSession = { onNewSession(bot) },
-                onSearch = { searching = true }, onExport = { exportOpen = true }
+                onSearch = { searching = true }, onExport = { exportOpen = true },
+                sessionTitle = sv?.title, onOpenSessions = if (sv?.supported == true) ({ sheetOpen = true }) else null
             )
         }
 
-        // Floating editorial approval card(s)
-        if (botApprovals.isNotEmpty()) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-            ) {
-                botApprovals.forEach { item ->
-                    InlineApprovalCard(item = item, onDecide = { onDecideApproval(item, it) })
-                }
-            }
-        }
+        // Floating editorial approval card(s); #94 answered ones fold to one line with their source.
+        ChatApprovalsBlock(botApprovals, answeredApprovals(sv, bot.activeAccountId, botApprovals), onDecideApproval)
 
         // Messages canvas
         Box(Modifier.weight(1f)) {
@@ -242,7 +250,7 @@ fun ChatScreen(
                 }
             } else {
                 items(messages, key = { it.id }) { msg ->
-                    if (msg.recalled) RecalledNotice() else MessageBubbleRow(
+                    if (msg.recalled) RecalledNotice() else Column { MessageBubbleRow(
                         message = msg,
                         onOpenImage = { previewImage = it },
                         onOpenVideo = { part ->
@@ -270,7 +278,7 @@ fun ChatScreen(
                         searchQuery = q,
                         strongHit = focusHit?.takeIf { it.messageId == msg.id }?.occurrence ?: -1,
                         focused = focusHit?.messageId == msg.id
-                    )
+                    ); MessageExtras(msg, bot.id, sv, sessions) }
                 }
             }
 
@@ -310,7 +318,8 @@ fun ChatScreen(
             )
         }
         DraftRestoredHint(restoredAt)
-        ChatComposer(
+        val past = sv?.viewing
+        if (past != null) PastSessionBar(past.title) { sessions?.leave(bot.id) } else ChatComposer(
             bot = bot,
             draft = draft,
             onDraftChange = { draft = it },
@@ -346,6 +355,10 @@ fun ChatScreen(
                 onSend(bot, t, atts, quote)
             }
         )
+    }
+
+    if (sheetOpen && sv != null && sessions != null) {
+        ChatSessionsSheet(sessions, sv, bot, canNew = canSend, onNew = { onNewSession(bot) }, onDismiss = { sheetOpen = false })
     }
 
     ChatMediaPreview(previewImage, previewVideoFile, { previewImage = null }, { previewVideoFile = null })

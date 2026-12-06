@@ -2,7 +2,10 @@ package com.qybaihe.botark.service
 
 import android.os.Build
 import com.qybaihe.botark.model.DirectHermesCredential
+import com.qybaihe.botark.model.HistoryPage
 import com.qybaihe.botark.model.HostRouting
+import com.qybaihe.botark.model.InteractionResponse
+import com.qybaihe.botark.model.SessionsPage
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.MobileSendCommand
 import com.qybaihe.botark.model.ReplyDraft
@@ -50,13 +53,16 @@ private data class ApprovalDecisionBody(
 )
 
 @Serializable
+private data class OptionPickBody(val text: String, val index: Int)
+
+@Serializable
 private data class DesktopCommandResponse(val messageId: String? = null, val message: String? = null)
 
 class DesktopBridgeClient internal constructor(private val client: OkHttpClient) {
     private companion object {
         /** Tells the desktop this app decodes any platform id (PlatformIdSerializer), so it may send gemini/external. */
         const val CAPS_HEADER = "X-BotArk-Caps"
-        const val CAPS = "open-platforms"
+        const val CAPS = "open-platforms,sessions-widgets"
     }
 
     constructor() : this(
@@ -212,18 +218,63 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         postCommand(desktop, "bots", botId, "new-session", failure = "新建会话失败")
     }
 
+    /** #94: the desktop answers with the first decision (ours, or the desktop's if it was quicker). */
     suspend fun decideApproval(
         desktop: PairedDesktopInfo,
         accountId: String,
         platformId: PlatformId,
         approvalId: String,
         decision: String
-    ) {
+    ): InteractionResponse {
         val body = json.encodeToString(ApprovalDecisionBody(platformId.wireId, decision))
-        postCommand(
-            desktop, "approvals", accountId, approvalId,
-            failure = "审批提交失败", body = body.toRequestBody(jsonMedia)
-        )
+        return call<InteractionResponse>(desktop, "POST", listOf("approvals", accountId, approvalId), failure = "审批提交失败", body = body)
+    }
+
+    /** #94 past sessions, newest first; [offset] from the previous page's nextOffset. */
+    suspend fun listSessions(desktop: PairedDesktopInfo, botId: String, offset: Int, query: String): SessionsPage =
+        call(desktop, "GET", listOf("bots", botId, "sessions"), failure = "读取历史会话失败",
+            params = mapOf("offset" to "$offset", "limit" to "20", "q" to query))
+
+    /** #94 one session's history; [before] = the previous page's start (null: newest page). */
+    suspend fun loadHistory(desktop: PairedDesktopInfo, botId: String, sessionId: String, before: Int?): HistoryPage =
+        call(desktop, "GET", listOf("bots", botId, "sessions", sessionId, "messages"), failure = "读取会话记录失败",
+            params = buildMap { put("limit", "40"); if (before != null) put("before", "$before") })
+
+    /** #94: tell the desktop which session this phone looks at (null: back to the current one). */
+    suspend fun setViewing(desktop: PairedDesktopInfo, botId: String, sessionId: String?) {
+        call<InteractionResponse>(desktop, "POST", listOf("bots", botId, "viewing"), failure = "同步会话失败",
+            body = if (sessionId == null) "{}" else json.encodeToString(mapOf("sessionId" to sessionId)))
+    }
+
+    suspend fun pickOption(desktop: PairedDesktopInfo, botId: String, messageId: String, widgetId: String, text: String, index: Int): InteractionResponse =
+        call(desktop, "POST", listOf("bots", botId, "messages", messageId, "options", widgetId), failure = "选择没有送到电脑",
+            body = json.encodeToString(OptionPickBody(text, index)))
+
+    private suspend inline fun <reified T> call(
+        desktop: PairedDesktopInfo,
+        method: String,
+        path: List<String>,
+        failure: String,
+        params: Map<String, String> = emptyMap(),
+        body: String? = null
+    ): T = withContext(Dispatchers.IO) {
+        val url = HostRouting.httpBase(desktop.activeHost, desktop.port).toHttpUrl().newBuilder()
+            .addPathSegments("api/mobile/v1")
+            .apply { path.forEach { addPathSegment(it) }; params.forEach { (k, v) -> addQueryParameter(k, v) } }
+            .build()
+        val req = Request.Builder().url(url)
+            .header("Authorization", "Bearer ${desktop.deviceToken}")
+            .header(CAPS_HEADER, CAPS)
+            .method(method, body?.toRequestBody(jsonMedia) ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 401) throw DesktopBridgeException("授权已失效", unauthorized = true)
+            val raw = resp.body?.string().orEmpty()
+            val err = runCatching { json.decodeFromString<DesktopCommandResponse>(raw) }.getOrNull()
+            if (resp.code == 404 && (err == null || err.message == "Not found")) throw DesktopBridgeException("电脑端版本较旧，请先更新电脑端")
+            if (!resp.isSuccessful) throw DesktopBridgeException(err?.message ?: "$failure（HTTP ${resp.code}）")
+            runCatching { json.decodeFromString<T>(raw.ifBlank { "{}" }) }.getOrElse { throw DesktopBridgeException(failure) }
+        }
     }
 
     private suspend fun postCommand(
