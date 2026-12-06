@@ -2,11 +2,23 @@ package com.qybaihe.botark.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Transient
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import java.net.URI
 import java.net.URLDecoder
 
-@Serializable
+/** Wire ids from newer desktops decode to UNKNOWN instead of failing the whole snapshot. */
+object PlatformIdSerializer : KSerializer<PlatformId> {
+    override val descriptor = PrimitiveSerialDescriptor("PlatformId", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: PlatformId) = encoder.encodeString(value.wireId)
+    override fun deserialize(decoder: Decoder): PlatformId = PlatformId.fromWire(decoder.decodeString())
+}
+
+@Serializable(with = PlatformIdSerializer::class)
 enum class PlatformId(
     val wireId: String,
     val displayName: String,
@@ -31,7 +43,23 @@ enum class PlatformId(
     ANTIGRAVITY("antigravity", "Antigravity", "Antigravity"),
 
     @SerialName("cue")
-    CUE("cue", "Cue (Manus)", "Cue");
+    CUE("cue", "Cue (Manus)", "Cue"),
+
+    @SerialName("ds-bot")
+    DS_BOT("ds-bot", "DS Bot", "DS"),
+
+    @SerialName("gemini")
+    GEMINI("gemini", "Gemini", "Gemini"),
+
+    @SerialName("external")
+    EXTERNAL("external", "外部成员", "外部"),
+
+    /** Any id this app does not know yet: shown with a generic icon instead of failing the whole snapshot. */
+    UNKNOWN("unknown", "其他平台", "其他");
+
+    companion object {
+        fun fromWire(id: String): PlatformId = entries.firstOrNull { it.wireId == id } ?: UNKNOWN
+    }
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
@@ -44,7 +72,7 @@ enum class PlatformId(
             DOT -> "https://chatgpt.com/dots"
             HARK -> "https://app.hark.com"
             CUE -> "https://cue.im"
-            HERMES -> ""
+            HERMES, DS_BOT, GEMINI, EXTERNAL, UNKNOWN -> ""
         }
 
     val standaloneSubtitle: String
@@ -56,6 +84,10 @@ enum class PlatformId(
             HARK -> "Hark 个人助手"
             CUE -> "Manus Cue 个人智能体"
             HERMES -> "开源 SSE 网关"
+            DS_BOT -> "DeepSeek 智能体"
+            GEMINI -> "Google Gemini"
+            EXTERNAL -> "外部 API / CLI 成员"
+            UNKNOWN -> "电脑端新平台"
         }
 
     val standaloneTag: String
