@@ -1,6 +1,7 @@
 import type { AttachmentMeta, PlatformId } from '@adapters/types'
 import { mentionStartPattern, mentions, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import { attachmentLabel, sendableAttachments } from './roomAttachments'
+import { relayFromLine, type RelayMaterial } from './relayMaterial'
 
 /**
  * GOXF 群聊协作工作流（纯函数，不依赖 zustand / IPC）。
@@ -23,14 +24,13 @@ export interface WorkflowStage {
   index: number
   /** GOXF #76 repair / recheck：这一段的第几次返工（从 1 起）。 */
   attempt?: number
-  /** 气泡下一行的说明：前稿走附件 / 被截断、接力只收到前 600 字。 */
+  /** 气泡下一行的说明：前稿走附件 / 被截断、接力长回复走附件或只给开头和结尾。 */
   note?: string
 }
 
 export const RELAY_HOPS_DEFAULT = 2
 export const RELAY_HOPS_MAX = 3
 export const RELAY_PER_HOP = 2
-export const RELAY_EXCERPT = 600
 export const REVIEW_ATTACH_OVER = 1200
 export const REVIEW_INLINE_MAX = 4500
 
@@ -120,11 +120,11 @@ export function relayStart(text: string, members: RoomMember[], isOnline: (m: Ro
 }
 
 export interface RelayReply { botId: string; name: string; text: string }
-export interface RelayTarget { member: RoomMember; from: RelayReply; excerpt: string }
+export interface RelayTarget { member: RoomMember; from: RelayReply }
 
 /**
  * 下一跳：本跳各回复里 @ 到的人，去掉自己、走过的人（visited），每跳最多 RELAY_PER_HOP 人；
- * 已到 maxHops 跳就不再接力。每人只拿到点他那条回复的前 RELAY_EXCERPT 字。
+ * 已到 maxHops 跳就不再接力。点他那条回复怎么交过去见 relayMaterial.ts（GOXF #80）。
  */
 export function relayNext(
   replies: RelayReply[], roster: RoomMember[], visited: ReadonlySet<string>, hop: number, maxHops: number
@@ -137,7 +137,7 @@ export function relayNext(
       if (targets.length >= RELAY_PER_HOP) return targets
       if (member.botId === reply.botId || visited.has(member.botId) || picked.has(member.botId)) continue
       picked.add(member.botId)
-      targets.push({ member, from: reply, excerpt: clip(reply.text, RELAY_EXCERPT) })
+      targets.push({ member, from: reply })
     }
   }
   return targets
@@ -191,11 +191,6 @@ export function reviewNote(previous: string, material: ReviewMaterial, memberNam
   if (file) return `前稿 ${length} 字，已作为附件 ${file.name} 发给 @${memberName}`
   if (material.truncated) return `前稿 ${length} 字，已截断，只给 @${memberName} 前 ${REVIEW_INLINE_MAX.toLocaleString('en-US')} 字`
   return undefined
-}
-
-/** 接力：点名那条回复超过 600 字时，只收到了前 600 字。 */
-export function relayNote(fromName: string, fromText: string): string | undefined {
-  return charCount(fromText) > RELAY_EXCERPT ? `收到 @${fromName} 回复的前 ${RELAY_EXCERPT} 字` : undefined
 }
 
 // ── 阶段提示词（纯函数） ───────────────────────────────
@@ -315,8 +310,8 @@ export function recheckPrompt(p: RecheckPromptInput): string {
 export interface RelayPromptInput extends PromptBase {
   hop: number
   maxHops: number
-  /** 谁点了你、他回复的前 600 字；起点（hop 0）没有。 */
-  from?: { name: string; excerpt: string; total?: number }
+  /** 谁点了你、他的回复怎么交过来（relayMaterial.ts）；起点（hop 0）没有。 */
+  from?: { name: string; material: RelayMaterial }
   /** 已经发过言的人（不要再点）。 */
   visitedNames: string[]
 }
@@ -325,9 +320,7 @@ export function relayPrompt(p: RelayPromptInput): string {
   const canPass = p.hop < p.maxHops
   return [
     head(p, p.hop ? `接到第 ${p.hop} 棒接力` : '接力的第一棒'),
-    p.from && (p.from.total && p.from.total > RELAY_EXCERPT
-      ? `@${p.from.name} 把任务接力给你，他的回复（已截断：原文 ${p.from.total} 字，这里只有前 ${RELAY_EXCERPT} 字；缺的部分需要时请他补充）：\n${p.from.excerpt}`
-      : `@${p.from.name} 把任务接力给你，他的回复：\n${p.from.excerpt}`),
+    p.from && relayFromLine(p.from.name, p.from.material),
     canPass
       ? `完成你这部分后，如需别人接着做，在回复里写「@成员名 + 要他做的事」，最多点 ${RELAY_PER_HOP} 人；` +
         `已发过言的人不要再点${p.visitedNames.length ? `（${p.visitedNames.map((n) => '@' + n).join('、')}）` : ''}。不需要再接力时第一行写 [FINAL]。`

@@ -1,8 +1,9 @@
 import type { AttachmentMeta } from '@adapters/types'
+import { relayMaterial, relayNote, type RelayMaterial } from './relayMaterial'
 import { isFinal, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import {
   RELAY_HOPS_DEFAULT, REVIEW_REPAIR_MAX, briefText, recheckPrompt, repairPrompt, reviewVerdict, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
-  charCount, relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
+  relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
   type PromptBase, type RelayReply, type WorkflowStage
 } from './roomWorkflow'
 
@@ -182,7 +183,7 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
   if (!room) return
   const maxHops = clampRelayHops(room.relayHops) ?? RELAY_HOPS_DEFAULT
   const visited = new Set<string>()
-  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string; total?: number; note?: string } }> =
+  let wave: Array<{ member: RoomMember; from?: { name: string; material: RelayMaterial; note?: string } }> =
     relayStart(deps.trigger.text, room.members, deps.isOnline).map((member) => ({ member }))
   for (let hop = 0; wave.length; hop++) {
     for (const { member } of wave) visited.add(member.botId)
@@ -190,7 +191,7 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
     const fromOf = new Map(wave.map((w) => [w.member.botId, w.from]))
     const settled = await runBatch(deps, wave.map((w) => w.member), (member) => ({
       prompt: relayPrompt({ ...promptBase(room, member, deps.trigger), hop, maxHops, from: fromOf.get(member.botId), visitedNames }),
-      attachments: hop === 0 ? deps.trigger.attachments : undefined,
+      attachments: hop === 0 ? deps.trigger.attachments : fromOf.get(member.botId)?.material.attachments,
       stage: { kind: 'relay', index: hop, ...(fromOf.get(member.botId)?.note ? { note: fromOf.get(member.botId)!.note } : {}) }
     }))
     const replies: RelayReply[] = settled.flatMap(({ member, reply }) =>
@@ -198,7 +199,11 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
     if (settled.length < wave.length || settled.some(({ reply }) => reply && isFinal(reply.text))) return
     const roster = deps.room()?.members ?? room.members
     wave = relayNext(replies, roster, visited, hop, maxHops)
-      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt, total: charCount(t.from.text), note: relayNote(t.from.name, t.from.text) } }))
+      .map((t) => {
+        // GOXF #80: 长回复按下一棒的平台走附件，或只给开头 + 结尾。
+        const material = relayMaterial(t.from.text, hop + 1, t.member.platform, `relay-${t.from.botId}-${hop + 1}`)
+        return { member: t.member, from: { name: t.from.name, material, note: relayNote(t.from.name, material) } }
+      })
   }
 }
 
