@@ -24,6 +24,10 @@ import {
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
   type PairedMobileDeviceView
+  MOBILE_CAPS_HEADER,
+  MOBILE_CAP_OPEN_PLATFORMS,
+  hasMobileCap,
+  legacyMobileSnapshot,
 } from '@shared/mobileSync'
 import { readJsonFile, writeJsonAtomic } from '../jsonFile'
 import {
@@ -48,6 +52,7 @@ const WS_HEARTBEAT_PAYLOAD = 'botark'
 
 interface ClientSocket {
   deviceId: string
+  openPlatforms: boolean
   awaitingPong: boolean
   ready: boolean
 }
@@ -339,7 +344,7 @@ export class MobileSyncServer {
           return
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
-          void this.connectSocket(ws, device.deviceId)
+          void this.connectSocket(ws, device.deviceId, hasMobileCap(u.searchParams.get('caps'), MOBILE_CAP_OPEN_PLATFORMS))
         })
       } catch {
         socket.destroy()
@@ -454,15 +459,29 @@ export class MobileSyncServer {
     if (publish) this.broadcastLiveEvent({ type: 'snapshot', snapshot: this.latestSnapshot })
   }
 
+  /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS). */
+  private snapshotFor(openPlatforms: boolean): MobileWorkspaceSnapshot {
+    return openPlatforms ? this.latestSnapshot : legacyMobileSnapshot(this.latestSnapshot)
+  }
+
+  private snapshotForRequest(req: IncomingMessage): MobileWorkspaceSnapshot {
+    return this.snapshotFor(hasMobileCap(req.headers[MOBILE_CAPS_HEADER], MOBILE_CAP_OPEN_PLATFORMS))
+  }
+
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
-    let encoded: string | undefined
+    const encoded: Partial<Record<'open' | 'legacy', string>> = {}
     for (const [ws, client] of this.sockets) {
-      if (client.ready) this.sendWs(ws, encoded ??= JSON.stringify(event))
+      if (!client.ready) continue
+      const kind = client.openPlatforms ? 'open' : 'legacy'
+      encoded[kind] ??= JSON.stringify(
+        event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms) } : event
+      )
+      this.sendWs(ws, encoded[kind]!)
     }
   }
 
-  private async connectSocket(ws: WebSocket, deviceId: string): Promise<void> {
-    const client = { deviceId, ready: false, awaitingPong: false }
+  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false): Promise<void> {
+    const client = { deviceId, openPlatforms, ready: false, awaitingPong: false }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
       if (this.sockets.delete(ws)) this.emitState()
@@ -491,7 +510,7 @@ export class MobileSyncServer {
       await this.options.refreshSnapshot?.()
       if (this.sockets.get(ws) !== client) return
       client.ready = true
-      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.latestSnapshot }))
+      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms) }))
     } catch {
       this.dropSocket(ws)
     }
@@ -533,7 +552,7 @@ export class MobileSyncServer {
       version: 1,
       exportedAtMs: Date.now(),
       hostName: this.hostLabel,
-      snapshot: this.latestSnapshot,
+      snapshot: legacyMobileSnapshot(this.latestSnapshot),
       directCredentials
     })
     const ciphertext = encryptAesGcmCombined(innerPayload, transferKey)
@@ -651,7 +670,7 @@ export class MobileSyncServer {
           deviceToken,
           hostName: this.hostLabel,
           fp,
-          snapshot: this.latestSnapshot,
+          snapshot: this.snapshotForRequest(req),
           ...(directCredentialsEnc ? { directCredentialsEnc } : {})
         })
         return
@@ -666,7 +685,7 @@ export class MobileSyncServer {
       if (method === 'GET' && pathname === '/api/mobile/v1/snapshot') {
         await this.options.refreshSnapshot?.()
         if (this.devices.has(device.deviceId)) {
-          sendJson(res, 200, { ok: true, snapshot: this.latestSnapshot })
+          sendJson(res, 200, { ok: true, snapshot: this.snapshotForRequest(req) })
         } else {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
         }
@@ -732,6 +751,15 @@ export class MobileSyncServer {
       if (method === 'POST' && newSessionMatch) {
         const botId = decodeURIComponent(newSessionMatch[1]!)
         this.options.onCommand?.({ kind: 'newSession', botId })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
+      const retryMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/messages\/([^/]+)\/retry$/.exec(pathname)
+      if (method === 'POST' && retryMatch) {
+        const botId = decodeURIComponent(retryMatch[1]!)
+        const messageId = decodeURIComponent(retryMatch[2]!)
+        this.options.onCommand?.({ kind: 'retryMessage', botId, messageId })
         sendJson(res, 200, { ok: true })
         return
       }
