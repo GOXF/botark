@@ -68,8 +68,12 @@ export class MobileSessionsHub {
     })
   }
 
+  /** '*' forgets every device (all phones revoked). */
   forgetDevice(deviceId: string): void {
-    if (this.viewing.delete(deviceId)) this.deps.onChange(null)
+    const changed = deviceId === '*' ? this.viewing.size > 0 : this.viewing.has(deviceId)
+    if (deviceId === '*') this.viewing.clear()
+    else this.viewing.delete(deviceId)
+    if (changed) this.deps.onChange(null)
   }
 
   /** The snapshot a capable client gets: plus first answers and this desktop's caps. */

@@ -358,7 +358,7 @@ fun ChatScreen(
     }
 
     if (sheetOpen && sv != null && sessions != null) {
-        ChatSessionsSheet(sessions, sv, bot, canNew = canSend, onNew = { onNewSession(bot) }, onDismiss = { sheetOpen = false })
+        ChatSessionsSheet(sessions, sv, bot, canNew = canSend && bot.platformId.supportsQuickNewSession, onNew = { onNewSession(bot) }, onDismiss = { sheetOpen = false })
     }
 
     ChatMediaPreview(previewImage, previewVideoFile, { previewImage = null }, { previewVideoFile = null })

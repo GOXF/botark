@@ -499,6 +499,7 @@ export class MobileSyncServer {
       this.sockets.delete(ws)
       ws.close(4001, 'Revoked')
     }
+    this.sessions.forgetDevice(cleanId)
     this.persistDevicesToDisk()
     this.emitState()
     return this.getState()
