@@ -376,13 +376,14 @@ export function DotOrbitProfilesSection({
             text: string
             createdAtMs: number
             media?: ChatMessage['media']
+            richWidgets?: ChatMessage['richWidgets']
           }>
         }
         if (d.dot?.id !== dotId || !d.roomId || d.roomId !== d.dot.messagingRoomId) return
         setActiveDotId(dotId)
         if (Array.isArray(d.messages)) {
           const hydrated: ChatMessage[] = d.messages
-            .filter((m) => (m.text && m.text.trim()) || (m.media && m.media.length > 0))
+            .filter((m) => (m.text && m.text.trim()) || (m.media && m.media.length > 0) || (m.richWidgets && m.richWidgets.length > 0))
             .map((m) => {
               const cleanId = m.id.replace(/^(dot_u_|dot_)+/, '')
               return {
@@ -393,7 +394,8 @@ export function DotOrbitProfilesSection({
                 text: m.text || '',
                 createdAt: m.createdAtMs || Date.now(),
                 delivery: m.role === 'user' ? 'sent' : undefined,
-                ...(m.media && m.media.length > 0 ? { media: m.media } : {})
+                ...(m.media && m.media.length > 0 ? { media: m.media } : {}),
+                ...(m.richWidgets && m.richWidgets.length > 0 ? { richWidgets: m.richWidgets } : {})
               }
             })
           useBotStore.setState((s) => {

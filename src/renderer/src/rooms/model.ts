@@ -3,6 +3,12 @@ import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
 import type { RouteStep } from './roomCoordinator'
+import { topicStartIndex, type SharedSkill } from './roomContext'
+import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
+import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
+import type { FailureKind } from './failureKind'
+import { isTransientReply } from './transientReply'
+import { QUIET_LINE } from './quietReply'
 
 export interface RoomMember {
   botId: string
@@ -13,6 +19,8 @@ export interface RoomMember {
   sessionId?: string
   hermesSessionKey?: string
   cursor: number
+  /** GOXF 群共享背景：这位成员已收到的背景指纹（roomContext.ts）。 */
+  contextFingerprint?: string
 }
 
 export function freshRoomSession(platform: PlatformId) {
@@ -42,6 +50,8 @@ export interface RoomMessage {
   final?: boolean
   handoffBotIds?: string[]
   localOnly?: boolean
+  /** GOXF 群记忆（roomMemory.ts）：只给这位成员看的查询结果，不进其他成员的提示词。 */
+  privateTo?: string
   createdAt?: number
   /** Requirement handed over from another group's [FINAL]; points back to it. */
   handoff?: { roomId: string; messageId: string }
@@ -64,16 +74,26 @@ export interface RoomMessage {
     delivered?: boolean
     /** The 本轮… notice posted for this failure, removed with it. */
     noticeId?: string
+    /** GOXF #66: why it failed (failureKind.ts); older messages have none. */
+    kind?: FailureKind
   }>
   /** GOXF: the user's emoji reactions, kept locally. */
   reactions?: string[]
+  /** GOXF 工作流：这条回复在并行 / 评审 / 接力里的阶段（roomWorkflow.ts）。 */
+  stage?: WorkflowStage
   /** GOXF: a member's reply posted from another of its projects (not this room's session). */
   sourceConversationId?: string
   /** That project's title when it was posted. */
   sourceTitle?: string
 }
 
+/** GOXF #69: default and max of the bot-to-bot auto chat limit (new rooms and rooms saved without one). */
+export const DEFAULT_ROOM_LIMIT = 20
+export const MAX_ROOM_LIMIT = 30
+
 export interface CollabRoom {
+  /** GOXF #70: 'simple' = 简单派人 (@ / quote / else 总控); missing = score by expertise (old rooms). */
+  routeMode?: 'simple' | 'score'
   id: string
   title: string
   pinned?: boolean
@@ -98,6 +118,19 @@ export interface CollabRoom {
   handoffChain?: string[]
   /** A handed-over requirement arrived and has not been opened yet. */
   handoffUnread?: boolean
+  /** GOXF 群共享背景（roomContext.ts）：botId → 视角文字，如「安全审查」。 */
+  memberRoles?: Record<string, string>
+  sharedSkills?: SharedSkill[]
+  /** 群背景文字，上限 8000 字。 */
+  sharedContext?: string
+  /** 「新话题」分界消息的 id；提示词只带它之后的消息。 */
+  topicStartId?: string
+  /** GOXF 协作工作流；缺省 = 'default'（现有调度不变）。 */
+  workflow?: RoomWorkflow
+  /** GOXF 接力模式最多几跳（1–3），缺省 2。 */
+  relayHops?: number
+  /** GOXF 群记忆（roomMemory.ts）：状态卡、决定记录；成员按需用 room_memory.* 查。 */
+  memory?: RoomMemory
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
@@ -305,6 +338,42 @@ export interface SeatTurn {
   profiles?: Record<string, string>
 }
 
+/**
+ * GOXF #70: the person @-ed several members in one message; each answers only its own part
+ * (after w01fb0ss/pibot's mentionedRouting, Apache-2.0; own code).
+ */
+function sharedAsk(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): string | undefined {
+  if (!trigger || trigger.authorBotId || trigger.notice) return undefined
+  const named = mentions(trigger.text, room.members)
+  if (named.length < 2 || !named.some((m) => m.botId === member.botId)) return undefined
+  return 'This message names several members at once. Answer only the part that is for you; do not hand it on to anyone else, and do not post a bare acknowledgement such as "got it".'
+}
+
+const everyoneMention = new RegExp(`${mentionStartPattern}(?:全体成员|全体|所有人|大家|all|everyone)(?![\\p{Script=Latin}\\p{N}_])`, 'iu')
+const codeOrQuote = /```[\s\S]*?(?:```|$)|`[^`\n]*`|^[\p{Zs}\t]*>[^\n]*/gmu
+
+/** 「@全体 / @所有人 / @all / @everyone」（代码和引用里的不算）。 */
+export function mentionsEveryone(text: string): boolean {
+  return everyoneMention.test(text.replace(codeOrQuote, ' '))
+}
+
+/** GOXF 静默：用户这条消息直接点了这位成员（@ 了他，或引用了他的消息）。 */
+export function userAddressed(trigger: RoomMessage | undefined, member: Pick<RoomMember, 'botId'>, members: ReadonlyArray<RoomMember>): boolean {
+  if (!trigger || !isHumanRoomMessage(trigger)) return false
+  return mentions(trigger.text, members).some((m) => m.botId === member.botId) ||
+    Boolean(trigger.references?.some((ref) => ref.fromBotId === member.botId))
+}
+
+/**
+ * GOXF 静默：默认调度里这一轮能不能给「只回 [[NO_REPLY]]」这句。
+ * 默认调度一律不给（2026-12-06 假平台 quiet-default 发现）：默认调度里 @所有人 并不分发给全体，
+ * 只叫起一位成员；他若静默，整轮没人回答。真正分发给全体的是并行工作流，静默只在那里给
+ * （roomWorkflowRun.ts 的 quietFor）。保留这个函数是为了调用处不变、将来默认调度支持广播时再放开。
+ */
+export function quietAllowed(_room: CollabRoom, _member: RoomMember, _trigger?: RoomMessage): boolean {
+  return false
+}
+
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
@@ -314,13 +383,15 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
       ? stripFinalPrefix(message.text) : message.text
     return `[${message.author}] ${messageWithReferences(message, text)}`
   }
-  const start = Math.max(member.cursor, room.messages.length - 20)
+  const topicStart = topicStartIndex(room)
+  const from = Math.max(member.cursor, topicStart)
+  const start = budgetStart(room.messages, from, member.botId)
   const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
-  const missedBrief = briefIndex >= member.cursor && briefIndex < start ? room.messages[briefIndex] : undefined
+  const missedBrief = briefIndex >= Math.max(member.cursor, topicStart) && briefIndex < start ? room.messages[briefIndex] : undefined
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
-  const recent = room.messages.slice(start)
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId))
   const context = recent
-    .filter((m) => !m.authorBotId || !isToolRequest(m.text))
+    .filter((m) => !m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text)))
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
@@ -334,6 +405,9 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
   }
 
   const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
+  const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
+    freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
+  })
   return [
     `Collaboration room: ${room.title}. You are @${member.name}.`,
     `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
@@ -350,7 +424,10 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     (!room.coordinatorId || isCoordinator) &&
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
+    sharedAsk(room, member, trigger),
+    quietAllowed(room, member, trigger) && QUIET_LINE,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
+    memory,
     context
   ].filter(Boolean).join('\n\n')
 }
@@ -360,9 +437,15 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
  * workspace part is added by the caller per platform).
  */
 function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage | undefined, seat: SeatTurn): string {
-  const start = Math.max(member.cursor, room.messages.length - 20)
-  const recent = room.messages.slice(start).filter((m) => !m.authorBotId || !isToolRequest(m.text))
-  const brief = room.messages.findLast(isHumanRoomMessage)
+  const topicStart = topicStartIndex(room)
+  const from = Math.max(member.cursor, topicStart)
+  const start = budgetStart(room.messages, from, member.botId)
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text))))
+  // Hark 等不认 [TOOL] 协议的平台不给查询说明（它们走工作区门户）。
+  const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
+    freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
+  })
+  const brief = room.messages.slice(topicStart).findLast(isHumanRoomMessage)
   const others = room.members.filter((m) => m.botId !== member.botId)
   const roster = others.map((m) => {
     const about = seat.profiles?.[m.botId]?.replace(/\s+/g, ' ').trim().slice(0, 60)
@@ -377,6 +460,7 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
     '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
     `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
     triggerLine,
+    memory,
     recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n')
 }

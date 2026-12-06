@@ -11,11 +11,13 @@ import { app, autoUpdater, BrowserWindow, ipcMain, Menu, type Rectangle } from '
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { createSettingsRequestQueue, settingsMenuTemplate } from './settingsMenu'
 import { attachWebViewManager, registerWebViewIpc } from './webViewIpc'
+import { attachNoticeOverlay } from './goxfNoticeOverlay'
 import { attachMuseSessionManager, disposeAllMuseManagers, registerMuseIpc } from './muse/museIpc'
 // GOXF fork: fork-aware updater (upstream + portable prompts) instead of electron-updater.
 import { exitIfUpdating, registerUpdaterIpc, startAutoUpdater } from './goxfUpdater'
 import { startPerfLog } from './goxfPerf'
 import { registerDownloadIpc } from './goxfDownload'
+import { registerOpenFileIpc } from './goxfOpenFile'
 import { registerImageIpc } from './goxfImage'
 // GOXF: subscription proxies (registers the Mihomo pool runtime before applyAllStoredProxies).
 import { registerProxySubsIpc, stopProxySubs } from './goxfProxySubs'
@@ -36,6 +38,7 @@ import { findCueCallbackArg, handleCueDesktopCallbackUrl } from './cue/cueDeskto
 import { stopCueAccountWatch } from './cue/cueWatchManager'
 import { registerGeminiIpc, disposeGeminiIpc } from './gemini/geminiIpc'
 import { registerDsBotIpc } from './dsbot/dsBotIpc'
+import { registerExternalIpc, disposeExternalIpc } from './external/externalIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
 import { registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
 import { applyAllStoredProxies } from './muse/accountProxy'
@@ -46,6 +49,7 @@ import { hasPopouts, registerPopoutIpc, restorePopouts } from './goxfPopout'
 import { openInApp, registerInAppIpc } from './goxfInApp'
 import { allowHarkLiveViewFrames } from './goxfLiveView'
 import { hideToTray, registerTrayIpc, startTray } from './goxfTray'
+import { flushRoomsBeforeQuit, registerRoomsIpc } from './rooms/roomsIpc'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -198,6 +202,8 @@ function createMainWindow(): BrowserWindow {
   // Embedded platform web sessions (hidden until the renderer attaches one).
   const views = attachWebViewManager(win)
   attachMuseSessionManager(win, views)
+  // GOXF: update notices float above embedded pages instead of cutting them short.
+  attachNoticeOverlay(win, loadRenderer)
 
   const showMainWindow = (): void => {
     if (win.isDestroyed()) return
@@ -272,7 +278,7 @@ function createMainWindow(): BrowserWindow {
   return win
 }
 
-function loadRenderer(win: BrowserWindow, query?: Record<string, string>): void {
+function loadRenderer(win: Pick<BrowserWindow, 'loadURL' | 'loadFile'>, query?: Record<string, string>): void {
   const devUrl = process.env['ELECTRON_RENDERER_URL']
   if (!app.isPackaged && devUrl) {
     const search = query ? new URLSearchParams(query).toString() : ''
@@ -334,12 +340,15 @@ app.on('before-quit', (event) => {
   cancelAllHermesRuns('*')
   cancelAllAntigravityRuns('*')
   disposeGeminiIpc()
+  disposeExternalIpc()
   cancelAllDsBotRuns('*')
   stopCueAccountWatch('*')
   disposeAllMuseManagers()
   const cleanup = Promise.allSettled([
     // GOXF: write session cookies (Hark login) before quitting.
     flushSessionCookies(),
+    // GOXF: rooms file store — pull the renderer's debounced save, then finish writing.
+    flushRoomsBeforeQuit(),
     stopSlack(),
     stopWorkspaces(),
     stopWorkspacePortals(),
@@ -378,10 +387,12 @@ app.whenReady().then(async () => {
   await applyAllStoredProxies()
   // GOXF: put back session cookies Electron dropped at the last quit, before any page loads.
   await startSessionCookiePersistence().catch(() => undefined)
+  registerRoomsIpc() // GOXF: before any window loads (the renderer reads rooms synchronously)
   registerWebViewIpc()
   registerMuseIpc()
   registerUpdaterIpc()
   registerDownloadIpc()
+  registerOpenFileIpc()
   registerImageIpc()
   registerGrokIpc()
   registerHarkIpc()
@@ -391,6 +402,7 @@ app.whenReady().then(async () => {
   registerCueIpc()
   registerGeminiIpc(() => mainWindow)
   registerDsBotIpc()
+  registerExternalIpc(() => mainWindow) // GOXF 外部成员
   registerMobileSyncIpc()
   registerVaultIpc()
   registerWorkspaceIpc(() => mainWindow)

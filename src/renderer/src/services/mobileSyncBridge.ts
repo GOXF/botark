@@ -170,8 +170,6 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
   const s = useBotStore.getState()
   const accounts: Record<string, MobileSyncedAccount> = {}
   for (const [id, acc] of Object.entries(s.accounts)) {
-    // Version 1 companion clients decode platform IDs as closed enums.
-    if (acc.platformId === 'gemini') continue
     accounts[id] = {
       id: acc.id,
       platformId: acc.platformId,
@@ -182,9 +180,7 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
     }
   }
 
-  const desktopOnlyBots = new Set<string>()
-  const bots: MobileSyncedBot[] = s.bots.flatMap((b) => {
-    if (b.platformId === 'gemini') { desktopOnlyBots.add(b.id); return [] }
+  const bots: MobileSyncedBot[] = s.bots.map((b) => {
     const botMsgs = s.messages[b.id] ?? []
     const lastMsgAt = botMsgs.length ? botMsgs[botMsgs.length - 1]!.createdAt : b.createdAt
     return {
@@ -205,7 +201,6 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
 
   const messages: Record<string, MobileSyncedMessage[]> = {}
   for (const [botId, list] of Object.entries(s.messages)) {
-    if (desktopOnlyBots.has(botId)) continue
     const tail = list.slice(-MAX_MESSAGES_PER_BOT)
     messages[botId] = tail.map((m) => ({
       id: m.id,
@@ -225,7 +220,7 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
     version: 1,
     updatedAtMs: Date.now(),
     hostName: 'BotArk Desktop',
-    selectedBotId: s.selectedBotId && desktopOnlyBots.has(s.selectedBotId) ? null : s.selectedBotId,
+    selectedBotId: s.selectedBotId,
     groups: s.groups.map((g) => ({ id: g.id, name: g.name, collapsed: Boolean(s.collapsedGroups[g.id]) })),
     bots,
     accounts,
@@ -403,6 +398,8 @@ export function startMobileSyncBridge(): () => void {
     const store = useBotStore.getState()
     if (cmd.kind === 'stopGeneration') {
       void store.cancelGeneration(cmd.botId)
+    } else if (cmd.kind === 'retryMessage') {
+      void store.retryMessage(cmd.botId, cmd.messageId)
     } else if (cmd.kind === 'newSession') {
       const bot = store.bots.find((b) => b.id === cmd.botId)
       if (!bot) return

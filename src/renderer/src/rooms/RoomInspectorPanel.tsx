@@ -1,6 +1,6 @@
 import { RoomCoordinatorPick } from './RoomCoordinatorPicker'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
 import { adapterRegistry } from '@adapters/registry'
 import { ArrowRightLeft, ArrowUpRight, Pencil, Plus, RotateCcw, Trash2, UserMinus, X } from 'lucide-react'
@@ -19,6 +19,9 @@ import { NumberStepper } from '@/components/ui/Controls'
 import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
+import { RoomWorkflowSetting } from './RoomWorkflowSetting'
+import { MemberBriefHint, RoomRouteModeSetting } from './RoomRouteModeSetting'
+import { needsBrief } from './roomRouteMode'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -36,7 +39,8 @@ import {
   roomSlackDestination,
   setGroupAdministrator,
   updateRoomConfig,
-  useRooms
+  useRooms,
+  MAX_ROOM_LIMIT
 } from './roomStore'
 import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
@@ -44,6 +48,12 @@ import { HandoffPanel } from './HandoffViews'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
+import { RoomContextSections } from './RoomContextSections'
+import { RoomMemorySection } from './RoomMemoryUi'
+// GOXF #66: 成员最近一次失败
+import { latestMemberFailures } from './memberFailure'
+import { failureAdvice } from './failureKind'
+import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -55,6 +65,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const selectBot = useBotStore((s) => s.selectBot)
   const speaker = useRooms((s) => s.speakers[room.id])
   const statuses = useMemberStatuses(room.id, room.members, speaker)
+  const lastFailures = useMemo(() => latestMemberFailures(room.messages), [room.messages])
   const busyCount = Object.values(statuses).filter((st) => st.column === 'run').length
   const audience = useRooms((s) => s.externalAudiences[room.id])
   const slackDestination = roomSlackDestination(room)
@@ -174,6 +185,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       </>
                     )}
                     {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
+                    <RoomRouteModeSetting room={room} />
+                    <RoomWorkflowSetting room={room} />
                   </>}
 
                   <div className="flex items-center justify-between">
@@ -182,7 +195,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       value={room.limit}
                       onChange={(limit) => updateRoomConfig(room.id, { limit })}
                       min={1}
-                      max={24}
+                      max={MAX_ROOM_LIMIT}
                       suffix={desktopCopy("轮", " rounds")}
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />
@@ -221,6 +234,9 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                     const isSpeaking = speaker === m.name || statuses[m.botId]?.column === 'run'
                     const platform = getPlatform(m.platform)
                     const isMoving = movingBotId === m.botId
+                    // GOXF #66: 有建议的失败替换状态行（效果图 v39-room-failure）；成员在答时照常显示状态。
+                    const failure = lastFailures[m.botId]
+                    const failureShown = Boolean(failure && !isSpeaking && failureAdvice(failure.kind))
                     const cannotRemove = isGlobalAdmin(room) || room.members.length <= 1
                     const eligibleTargets = otherRooms.filter(
                       (r) =>
@@ -246,7 +262,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           isSpeaking ? 'bg-accent-50/70' : 'hover:bg-hover'
                         )}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className={cn('flex gap-2.5', failureShown ? 'items-start' : 'items-center')}>
                           <BotAvatar
                             emoji={bot?.emoji ?? '🤖'}
                             seed={bot?.id ?? m.botId}
@@ -260,9 +276,16 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                             ringClassName="ring-main"
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
-                            <MemberStatusLine status={statuses[m.botId]}
-                              fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
+                              {failure && <MemberFailureChip kind={failure.kind} />}
+                            </div>
+                            {failureShown ? (
+                              <div className="mt-0.5"><MemberFailureAdvice roomId={room.id} member={m} failure={failure!} /></div>
+                            ) : (
+                              <MemberStatusLine status={statuses[m.botId]}
+                                fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
+                            )}
                           </div>
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                             {bot && (
@@ -336,6 +359,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           </div>
                         </div>
 
+                        {bot && !isGlobalAdmin(room) && needsBrief(room, bot.description) && <MemberBriefHint member={m} />}
+
                         {isMoving && (
                           <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-2 text-[11.5px]">
                             {otherRooms.length === 0 ? (
@@ -400,6 +425,10 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                   })}
                 </ul>
               </Section>
+
+              {/* GOXF #71 群记忆 */}
+              {!isGlobalAdmin(room) && <RoomMemorySection room={room} />}
+              {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>
                 <div className="flex items-center gap-1.5">

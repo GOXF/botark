@@ -13,4 +13,7 @@
 - 剧本 route-by-description 需要「谁来答」（PR #48）。
 - 「谁来答」第 1 步剧本：coordinator-no-pick（选不出→总控，总控派给成员）、coordinator-quota-backup（总控额度不足→备用）、coordinator-error-best（总控、备用都报错→打分最高的在线成员）、mention-direct（@成员直达、@总控、成员答不上→总控）。
 - 剧本可选字段：`prefs`（并入 bothub-prefs-v1，如 `roomCoordinatorId`、`roomBackupCoordinatorId`）、`roomBots`（进群的 bot id，默认全部；总控可以不在群里，需要时自动加入）；`expect` 新增 `routeReasons`、`sentIncludes`、`members`（见 scripts/fixture/check.mjs）。
+- 2026-12-06 加：剧本 `config`（调 updateRoomConfig，如 `{"workflow":"relay"}`）；回合 `stopAfterMs`（发出后多久按停止）、`settleMs`（检查前多等，给迟到回复）；假平台步骤 `kind: late`（先报没回复，`lateMs` 后再发正文）；`expect` 新增 `sentExcludes`、`sentLastIncludes`、`sentLastExcludes`。剧本 relay-long（接力长稿头+尾）、quiet-everyone（并行 @所有人 静默）、quiet-default（默认调度不给静默）、relay-late / relay-stop（迟到回复照常接力 / 停止后不再派人）。
+- 驱动只连主窗口：更新浮层（#52）是第二个 file:// 页面（?noticeOverlay=1），连错会报「Desktop window required」，整套 0 条发出（2026-12-06 修）。
+- 「谁来答」五个剧本（coordinator-*、mention-direct、route-by-description）要按专长自动选，剧本里带 `"config": {"routeMode": "score"}`：#70 起新群默认「简单派人」，原因行名字不带 @，匹配写成「匹配「词、词」」（2026-12-06 跟进）。
 - 管不到的：真平台登录、网页结构变化、代理实网、Windows 自更新，这些仍要真机。

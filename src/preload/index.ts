@@ -1,5 +1,6 @@
 import { DISPLAY_LOCALE_CHANNEL, isDisplayLocale } from '@shared/displayLocale'
 import type { GeminiEvent } from '@shared/gemini'
+import { EXTERNAL_CHANNELS, type ExternalEvent } from '@shared/externalAgents'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { SLACK_CHANNEL, SLACK_INBOUND, type SlackInbound } from '@shared/slack'
 import { WORKSPACE_CHANNEL } from '@shared/workspace'
@@ -8,7 +9,9 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { BotHubBridge } from '@shared/bridge'
 import { GOXF_UPDATE_CHANNELS, type GoxfUpdateEvent } from '@shared/goxfUpdate'
 import { GOXF_DOWNLOAD_CHANNELS, type GoxfDownloadEvent } from '@shared/goxfDownload'
+import { GOXF_OPEN_FILE_CHANNELS } from '@shared/goxfOpenFile'
 import { GOXF_POPOUT_CHANNELS, type PopoutPatch } from '@shared/goxfPopout'
+import { GOXF_NOTICE_CHANNELS } from '@shared/goxfNotice'
 import { GOXF_INAPP_CHANNELS } from '@shared/goxfInApp'
 import { GOXF_TRAY_CHANNELS } from '@shared/goxfTray'
 import { GOXF_IMAGE_CHANNELS } from '@shared/goxfImage'
@@ -23,6 +26,7 @@ import {
   HARK_CHANNELS,
   HERMES_CHANNELS,
   MUSE_CHANNELS,
+  ROOMS_CHANNELS,
   UPDATE_CHANNELS,
   VAULT_CHANNELS,
   WEB_VIEW_CHANNELS,
@@ -165,6 +169,9 @@ const bridge: BotHubBridge = {
       return () => ipcRenderer.removeListener(GOXF_DOWNLOAD_CHANNELS.event, handler)
     }
   },
+  goxfOpenFile: {
+    open: (req) => ipcRenderer.invoke(GOXF_OPEN_FILE_CHANNELS.open, req)
+  },
   goxfInApp: {
     open: (req) => ipcRenderer.invoke(GOXF_INAPP_CHANNELS.open, req)
   },
@@ -195,6 +202,15 @@ const bridge: BotHubBridge = {
   goxfTray: {
     get: () => ipcRenderer.invoke(GOXF_TRAY_CHANNELS.get),
     set: (behavior) => ipcRenderer.invoke(GOXF_TRAY_CHANNELS.set, behavior)
+  },
+  goxfNotice: {
+    reportHeight: (height) => ipcRenderer.send(GOXF_NOTICE_CHANNELS.size, height),
+    setBusy: (busy) => ipcRenderer.send(GOXF_NOTICE_CHANNELS.busy, busy),
+    onBusy: (listener) => {
+      const handler = (_event: unknown, busy: boolean) => listener(busy)
+      ipcRenderer.on(GOXF_NOTICE_CHANNELS.busy, handler)
+      return () => ipcRenderer.removeListener(GOXF_NOTICE_CHANNELS.busy, handler)
+    }
   },
   goxfPopout: {
     open: (botId) => ipcRenderer.invoke(GOXF_POPOUT_CHANNELS.open, botId),
@@ -340,6 +356,22 @@ const bridge: BotHubBridge = {
       return () => ipcRenderer.removeListener(GEMINI_CHANNELS.event, handler)
     }
   },
+  // GOXF 外部成员: the API key only goes in (configure), never comes back.
+  external: {
+    listAccounts: () => ipcRenderer.invoke(EXTERNAL_CHANNELS.listAccounts),
+    config: (accountId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.config, accountId),
+    configure: (accountId, draft) => ipcRenderer.invoke(EXTERNAL_CHANNELS.configure, accountId, draft),
+    confirmCommand: (accountId, fingerprint) => ipcRenderer.invoke(EXTERNAL_CHANNELS.confirmCommand, accountId, fingerprint),
+    remove: (accountId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.remove, accountId),
+    chat: (request) => ipcRenderer.invoke(EXTERNAL_CHANNELS.chat, request),
+    cancel: (accountId, requestId) => ipcRenderer.invoke(EXTERNAL_CHANNELS.cancel, accountId, requestId),
+    pickDirectory: () => ipcRenderer.invoke(EXTERNAL_CHANNELS.pickDirectory),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: ExternalEvent) => listener(payload)
+      ipcRenderer.on(EXTERNAL_CHANNELS.event, handler)
+      return () => ipcRenderer.removeListener(EXTERNAL_CHANNELS.event, handler)
+    }
+  },
   dsBot: {
     configure: (request) => ipcRenderer.invoke(DS_BOT_CHANNELS.configure, request),
     detectLocal: () => ipcRenderer.invoke(DS_BOT_CHANNELS.detectLocal),
@@ -401,6 +433,22 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
+    }
+  },
+  rooms: {
+    load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),
+    save: (payload) => ipcRenderer.invoke(ROOMS_CHANNELS.save, payload),
+    clear: () => ipcRenderer.invoke(ROOMS_CHANNELS.clear),
+    onFlushRequest: (listener) => {
+      const handler = (_event: unknown, requestId: string) => {
+        try {
+          listener()
+        } finally {
+          ipcRenderer.send(ROOMS_CHANNELS.flushDone, requestId)
+        }
+      }
+      ipcRenderer.on(ROOMS_CHANNELS.flushRequest, handler)
+      return () => ipcRenderer.removeListener(ROOMS_CHANNELS.flushRequest, handler)
     }
   },
   vault: {

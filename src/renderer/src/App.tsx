@@ -12,9 +12,11 @@ import { AppShell } from '@/components/layout/AppShell'
 import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
+import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
+import { getBridge } from '@/lib/bridge'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
-import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
+import { addRoom, stopRoom, submitBrief, updateRoomConfig, useRooms } from '@/rooms/roomStore'
 import { retryRoomMember } from '@/rooms/roomRetry'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
@@ -23,6 +25,7 @@ import { useBotStore } from '@/store/botStore'
 import { startPrefsSync, usePrefsStore } from '@/store/prefsStore'
 import { ChatArea } from '@/components/chat/ChatArea'
 import { usePromptStore } from '@/store/promptStore'
+import { ExternalConfirmHost } from '@/components/external/ExternalConfirmHost'
 
 const PromptLibraryDialog = lazy(() => import('@/components/chat/PromptLibraryDialog').then(({ PromptLibraryDialog }) => ({ default: PromptLibraryDialog })))
 const SettingsView = lazy(() => import('@/components/settings/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })))
@@ -51,6 +54,7 @@ function OnDemandMount({ open, children }: { open: boolean; children: ReactNode 
 
 export default function App() {
   usePrefsStore((s) => s.locale)
+  useNoticeBusySync()
   const settingsOpen = useBotStore((s) => s.settingsOpen)
   const addBotOpen = useBotStore((s) => s.addBotOpen)
   const onboardingOpen = useBotStore((s) => s.onboardingOpen)
@@ -256,7 +260,7 @@ export default function App() {
         adapterRegistry,
         // GOXF: room actions for scripts/goxf-fixture.mjs.
         panes: usePanes,
-        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember }
+        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember, updateRoomConfig }
       }
     })
   }, [])
@@ -264,7 +268,8 @@ export default function App() {
   return (
     <>
       <div className="relative isolate h-full">
-        <GoxfUpdateBanner />
+        {/* GOXF: in Electron the notices render in their own overlay view (NoticeOverlayApp). */}
+        {!getBridge()?.goxfNotice && <GoxfUpdateBanner />}
         <AppShell
           asideOpen={infoOpen || boardAside}
           sidebar={<Sidebar onAddBot={() => setAddBotOpen(true)} />}
@@ -302,6 +307,8 @@ export default function App() {
       <OnDemandMount open={addBotOpen}>
         <AddBotDialog />
       </OnDemandMount>
+      {/* GOXF 外部成员: first-run approval of a local command, asked whenever a member is called. */}
+      <ExternalConfirmHost />
       <OnDemandMount open={onboardingOpen}>
         <OnboardingDialog />
       </OnDemandMount>

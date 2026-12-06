@@ -14,9 +14,24 @@ import { V26MuseCardsMock } from './mocks/v26-muse-cards'
 import { V29ProxyAssignOpenMock, V29ProxyAssignPageMock, V29ProxyRemoveConfirmMock } from './mocks/v29-proxy-assign'
 import { V28ProxyPoolEmptyMock, V28ProxyPoolStepsMock } from './mocks/v28-proxy-pool-steps'
 import { V30RoomRoutedMock } from './mocks/v30-room-routed'
+import { V31ProjectRowMock } from './mocks/v31-project-row'
+import { V33ExternalConfirmMock, V33ExternalFormsMock } from './mocks/v33-external-agents'
+import { V33bExternalRealMock } from './mocks/v33b-external-real'
+import { V32RoomContextMock } from './mocks/v32-room-context'
+import { V32bRoomContextLiveMock } from './mocks/v32b-room-context-live'
+import { V32RoomWorkflowMock } from './mocks/v32-room-workflow'
+import { V32RoomWorkflowRealMock } from './mocks/v32-room-workflow-real'
+import { V34ReskinAfterMock, V34ReskinBeforeMock } from './mocks/v34-reskin-room'
+import { V36ReskinMeasuredMock } from './mocks/v36-reskin-measured'
+import { V37UiKitMock } from './mocks/v37-ui-kit'
+import { V37AppRoomMock, V37AppSettingsMock } from './mocks/v37-app'
+import { V38FileCardsMock } from './mocks/v38-file-cards'
+import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
+import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
+  'v31-project-row': V31ProjectRowMock,
   'v17-tray': V17TrayMock,
   'v19-status-dot': V19StatusDotMock,
   'v20-proxy-sub': V20ProxySubMock,
@@ -34,5 +49,22 @@ export const MOCKS: Record<string, ComponentType> = {
   'v29-proxy-assign-page': V29ProxyAssignPageMock,
   'v29-proxy-assign-open': V29ProxyAssignOpenMock,
   'v29-proxy-remove-confirm': V29ProxyRemoveConfirmMock,
-  'v30-room-routed': V30RoomRoutedMock
+  'v30-room-routed': V30RoomRoutedMock,
+  'v33-external-forms': V33ExternalFormsMock,
+  'v33-external-confirm': V33ExternalConfirmMock,
+  'v33b-external-real': V33bExternalRealMock,
+  'v32-room-context': V32RoomContextMock,
+  'v32b-room-context-live': V32bRoomContextLiveMock,
+  'v32-room-workflow': V32RoomWorkflowMock,
+  'v32-room-workflow-real': V32RoomWorkflowRealMock,
+  'v34-reskin-before': V34ReskinBeforeMock,
+  'v34-reskin-after': V34ReskinAfterMock,
+  'v35-thinking-loader': V35ThinkingLoaderMock,
+  'v35-token-notify': V35TokenNotifyMock,
+  'v36-reskin-measured': V36ReskinMeasuredMock,
+  'v37-ui-kit': V37UiKitMock,
+  'v37-app-room': V37AppRoomMock,
+  'v37-app-settings': V37AppSettingsMock,
+  'v38-file-cards': V38FileCardsMock,
+  'v38b-file-cards-real': V38bFileCardsRealMock
 }

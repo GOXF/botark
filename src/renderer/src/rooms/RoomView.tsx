@@ -1,5 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { RoomLiveBubble } from './RoomLiveBubble'
+import { NewTopicButton, RoomContextFlash } from './RoomContextUi'
+import { RoomTurnLive } from './RoomParallelLive'
 import { RoomMemberStreams } from './RoomMemberStreams'
 import { useRoomLive } from './roomLive'
 import { livePhrase } from './roomReading'
@@ -45,8 +46,9 @@ import { HandoffBreadcrumb } from './HandoffViews'
 import { CreateRoom, ROOM_SCENARIOS } from './RoomCreate'
 import { RoomTranscript } from './RoomTranscript'
 import { RoomComposer } from './RoomComposer'
+import { RoomRunButtons } from './RoomRunControls'
 import { RoomShareDialog } from './RoomShareDialog'
-import type { RoomMessage } from './model'
+import { isGlobalAdmin, type RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
 
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
@@ -64,12 +66,10 @@ function RoomConversation({ id }: { id: string }) {
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
-  const progress = useRooms((s) => s.turnProgress[id])
   const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
-  const bots = useBotStore((s) => s.bots)
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
@@ -89,10 +89,6 @@ function RoomConversation({ id }: { id: string }) {
 
   if (!room) return <CreateRoom />
 
-  const speakingMember = speaker ? room.members.find((m) => m.name === speaker) : undefined
-  const speakingBot = speakingMember
-    ? bots.find((b) => b.id === speakingMember.botId)
-    : undefined
   const slackDestination = roomSlackDestination(room)
   const slackLabel = (slackDestination?.channel ?? room.slackChannel ?? audience?.replace(/^Slack\s+/, ''))?.trim()
 
@@ -106,7 +102,7 @@ function RoomConversation({ id }: { id: string }) {
               role="status"
               className="hidden min-w-0 truncate text-[12px] shimmer-text sm:inline"
             >
-              {progress ? `${progress.turn}/${progress.limit} · ` : ''}@{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
+              @{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
           ) : slackLabel ? (
             <span
               title={desktopCopy("已映射 Slack {0}", "Linked Slack: {0}", [(slackLabel)])}
@@ -156,6 +152,9 @@ function RoomConversation({ id }: { id: string }) {
 
         {/* Quiet Icon-Only Right Actions */}
         <div className="no-drag flex min-w-0 flex-1 items-center justify-end gap-1">
+          {/* GOXF #75: 「停止」拆成「暂停 / 继续」和「停止」 */}
+          <RoomRunButtons roomId={room.id} />
+          {!isGlobalAdmin(room) && <NewTopicButton roomId={room.id} disabled={room.messages.length === 0} />}
           <TranscriptSearchButton />
           {room.messages.length > 0 && (
             <Menu>
@@ -192,6 +191,7 @@ function RoomConversation({ id }: { id: string }) {
       </PaneHeader>
 
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
+      <RoomContextFlash roomId={room.id} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
           <p role="alert" className="text-[12.5px] text-status-error">
@@ -252,7 +252,7 @@ function RoomConversation({ id }: { id: string }) {
               />
 
               {speaker && (
-                <RoomLiveBubble roomId={id} speaker={speaker} member={speakingMember} bot={speakingBot}
+                <RoomTurnLive roomId={id} members={room.members} speaker={speaker}
                   tools={liveTools} onStop={() => stopRoom(id)} />
               )}
               <RoomMemberStreams roomId={id} members={room.members} speaker={speaker} />

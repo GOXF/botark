@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.PlatformId
+import com.qybaihe.botark.ui.components.GoxfUpdatePrompt
 import com.qybaihe.botark.ui.screens.AddBotPickerSheet
 import com.qybaihe.botark.ui.screens.AddHermesDialog
 import com.qybaihe.botark.ui.screens.AddStandaloneWebBotSheet
@@ -190,7 +191,9 @@ private fun BotArkRoot(
                     onSend = { bot, text, attachments -> viewModel.sendMessage(bot, text, attachments) },
                     onStop = { bot -> viewModel.stopGeneration(bot) },
                     onNewSession = { bot -> viewModel.startNewSession(bot) },
-                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) },
+                    canRetry = viewModel::canRetry,
+                    onRetry = { bot, msg -> viewModel.retryMessage(bot, msg) }
                 )
             }
         } else {
@@ -242,6 +245,8 @@ private fun BotArkRoot(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (activeBotId == null) 72.dp else 0.dp)
         )
     }
+
+    GoxfUpdatePrompt()
 
     if (showScanner) {
         QRScannerSheet(

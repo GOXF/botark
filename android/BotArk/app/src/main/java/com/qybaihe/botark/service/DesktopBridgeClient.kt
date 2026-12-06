@@ -57,6 +57,12 @@ private data class ApprovalDecisionBody(
 private data class DesktopCommandResponse(val messageId: String? = null, val message: String? = null)
 
 class DesktopBridgeClient internal constructor(private val client: OkHttpClient) {
+    private companion object {
+        /** Tells the desktop this app decodes any platform id (PlatformIdSerializer), so it may send gemini/external. */
+        const val CAPS_HEADER = "X-BotArk-Caps"
+        const val CAPS = "open-platforms"
+    }
+
     constructor() : this(
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -119,6 +125,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
 
         val req = Request.Builder()
             .url("http://$activeHost:${payload.port}/api/mobile/v1/pair")
+            .header(CAPS_HEADER, CAPS)
             .post(bodyJson.toRequestBody(jsonMedia))
             .build()
 
@@ -156,6 +163,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         val req = Request.Builder()
             .url("http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot")
             .header("Authorization", "Bearer ${desktop.deviceToken}")
+            .header(CAPS_HEADER, CAPS)
             .get()
             .build()
 
@@ -189,6 +197,11 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
 
     suspend fun stopGeneration(desktop: PairedDesktopInfo, botId: String) {
         postCommand(desktop, "bots", botId, "stop", failure = "停止生成失败")
+    }
+
+    /** Desktop re-delivers a failed / unanswered message in place (no duplicate bubble). */
+    suspend fun retryMessage(desktop: PairedDesktopInfo, botId: String, messageId: String) {
+        postCommand(desktop, "bots", botId, "messages", messageId, "retry", failure = "重发失败")
     }
 
     suspend fun startNewSession(desktop: PairedDesktopInfo, botId: String) {
@@ -244,7 +257,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     ) {
         disconnectWebSocket()
         val req = Request.Builder()
-            .url("ws://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}")
+            .url("ws://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}&caps=$CAPS")
             .build()
         activeSocket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {

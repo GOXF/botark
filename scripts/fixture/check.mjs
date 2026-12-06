@@ -10,6 +10,8 @@
  *   routeReasons  「谁来答」 steps on the last human message, as reason codes in order (roomCoordinator.ts)
  *   sentIncludes  per fake account, texts its first message must contain (e.g. the 总控 prompt)
  *   members    the room's member names afterwards (e.g. the 总控 joined)
+ *   sentExcludes      per fake account, texts its first message must not contain (e.g. the middle of a long relay)
+ *   sentLastIncludes / sentLastExcludes  the same for the last message it got (e.g. no 静默 line once @'d)
  *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
  */
 export function checkRoom(expect, room, sent) {
@@ -40,6 +42,16 @@ export function checkRoom(expect, room, sent) {
   for (const [account, texts] of Object.entries(expect.sentIncludes ?? {})) {
     const first = sent.find((s) => s.accountId === account)?.text ?? ''
     for (const t of texts) if (!first.includes(t)) problems.push(`${account} 收到的第一条应含「${t}」`)
+  }
+  for (const [account, texts] of Object.entries(expect.sentExcludes ?? {})) {
+    const first = sent.find((s) => s.accountId === account)?.text ?? ''
+    for (const t of texts) if (first.includes(t)) problems.push(`${account} 收到的第一条不该含「${t}」`)
+  }
+  for (const [key, want] of [['sentLastIncludes', true], ['sentLastExcludes', false]]) {
+    for (const [account, texts] of Object.entries(expect[key] ?? {})) {
+      const last = sent.findLast((s) => s.accountId === account)?.text ?? ''
+      for (const t of texts) if (last.includes(t) !== want) problems.push(`${account} 收到的最后一条${want ? '应' : '不该'}含「${t}」`)
+    }
   }
   if (expect.members) {
     const got = (room?.members ?? []).map((m) => m.name)

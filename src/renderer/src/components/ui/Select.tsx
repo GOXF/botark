@@ -35,10 +35,10 @@ export interface SelectProps<T extends string = string> {
 }
 
 const TRIGGER_VARIANTS = {
-  pill: 'rounded-full border-[0.5px] border-line-strong bg-surface text-ink shadow-soft hover:bg-hover data-[state=open]:bg-hover',
+  pill: 'rounded-full border border-line-strong bg-surface text-ink shadow-soft hover:border-line-hover hover:bg-surface-hover data-[state=open]:border-line-active',
   field:
-    'w-full rounded-lg border border-line-strong bg-surface text-ink shadow-soft hover:border-ink/20 data-[state=open]:border-accent-300 data-[state=open]:ring-3 data-[state=open]:ring-accent-100',
-  ghost: 'rounded-full bg-transparent text-ink-secondary hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink'
+    'w-full rounded-xl border border-line-strong bg-surface text-ink shadow-soft hover:border-line-hover hover:bg-surface-hover data-[state=open]:border-line-active',
+  ghost: 'rounded-lg bg-transparent text-ink-secondary hover:bg-hover hover:text-ink data-[state=open]:bg-hover data-[state=open]:text-ink'
 } as const
 
 const TRIGGER_SIZES = {
@@ -85,7 +85,7 @@ export function Select<T extends string = string>({
         title={title ?? selected?.label}
         className={cn(
           'no-drag group press inline-flex min-w-0 items-center justify-between font-medium outline-none select-none',
-          'disabled:pointer-events-none disabled:opacity-40',
+          'disabled:pointer-events-none disabled:text-ink-disabled disabled:shadow-none',
           TRIGGER_VARIANTS[variant],
           TRIGGER_SIZES[size],
           className
@@ -104,7 +104,7 @@ export function Select<T extends string = string>({
         </span>
         <ChevronDown
           aria-hidden
-          className="size-3.5 shrink-0 text-ink-muted transition-transform duration-200 ease-spring-tap group-data-[state=open]:rotate-180"
+          className="size-3.5 shrink-0 text-ink-muted transition-transform duration-200 ease-standard group-data-[state=open]:rotate-180"
         />
       </DropdownMenu.Trigger>
 
@@ -130,9 +130,9 @@ export function Select<T extends string = string>({
                   disabled={opt.disabled}
                   onSelect={() => onValueChange(opt.value)}
                   className={cn(
-                    'flex min-h-[30px] cursor-default items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] leading-[18px] text-ink outline-none select-none',
-                    'transition-colors duration-100 data-[disabled]:opacity-35 data-[highlighted]:bg-hover',
-                    active && 'bg-accent-50/70 font-medium text-ink'
+                    'flex min-h-8 cursor-default items-center gap-2 rounded-lg p-2 text-[13px] leading-[18px] text-ink outline-none select-none',
+                    'transition-colors duration-150 data-[disabled]:text-ink-disabled data-[highlighted]:bg-surface-hover',
+                    active && 'bg-surface-hover font-medium text-ink'
                   )}
                 >
                   {opt.icon && (

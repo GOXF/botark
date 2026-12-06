@@ -79,7 +79,14 @@ async function purgeCredentials() {
     hermes: bridge?.hermes,
     antigravity: bridge?.antigravity,
     cue: bridge?.cue,
-    'ds-bot': bridge?.dsBot
+    'ds-bot': bridge?.dsBot,
+    // GOXF 外部成员: removing the member deletes its stored config and API key.
+    external: bridge?.external && {
+      clearAuth: async (id: string) => {
+        await bridge.external!.remove(id)
+        return { signedIn: false as const }
+      }
+    }
   }
   const grokSessionIds = listGrokAuthAccountIds()
   for (const id of grokSessionIds) {

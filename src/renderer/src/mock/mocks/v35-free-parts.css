@@ -1,0 +1,49 @@
+/*
+ * v35 效果图：BoardUI 免费件（MIT）按 goxf 档位重写后的样式。
+ * 动效节奏取自 BoardUI styles/globals.css（Copyright 2026 BoardUI，MIT）。
+ * 开工后搬进 goxf-scale.css；新增 token 在这里先定义。
+ */
+:root {
+  --color-glow-1: #5eead4;
+  --color-glow-2: #46baec;
+  --color-glow-3: #e633a4;
+  --color-glow-4: #00faa7;
+}
+
+@keyframes goxf-thinking-shimmer {
+  from { background-position: 200% center; }
+  to { background-position: -100% center; }
+}
+.goxf-thinking-label {
+  color: transparent;
+  background-image: linear-gradient(100deg,
+    color-mix(in oklab, var(--goxf-thinking-tone) 55%, transparent) 30%,
+    var(--goxf-thinking-tone) 50%,
+    color-mix(in oklab, var(--goxf-thinking-tone) 55%, transparent) 70%);
+  background-position: 200% center;
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: goxf-thinking-shimmer 2.6s linear infinite;
+}
+@keyframes goxf-thinking-star {
+  0%, 100% { transform: scale(0); opacity: 0; }
+  40% { transform: scale(1); opacity: 1; }
+  60% { transform: scale(0.8); opacity: 0.9; }
+}
+.goxf-thinking-star {
+  animation-name: goxf-thinking-star;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+@keyframes goxf-dash { to { stroke-dashoffset: -100; } }
+.goxf-thinking-comet,
+.goxf-loader-rect {
+  animation-name: goxf-dash;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .goxf-thinking-label { color: var(--goxf-thinking-tone); background-image: none; animation: none; }
+  .goxf-thinking-star, .goxf-thinking-comet, .goxf-loader-rect { animation: none; }
+}

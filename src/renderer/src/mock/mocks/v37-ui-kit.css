@@ -1,0 +1,13 @@
+/* v37 UI kit：把弹窗遮罩和弹窗收进右下角区域，免得盖住状态总表（只影响这张效果图）。 */
+body:has(#v37-kit) .fixed.inset-0.z-40 {
+  inset: auto;
+  left: 664px;
+  top: 1040px;
+  width: 680px;
+  height: 340px;
+  border-radius: 16px;
+}
+body:has(#v37-kit) [role='dialog'] {
+  left: 1004px;
+  top: 1210px;
+}

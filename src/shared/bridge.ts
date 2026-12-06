@@ -1,10 +1,13 @@
 import type { GoxfUpdateBridge } from './goxfUpdate'
 import type { GoxfDownloadBridge } from './goxfDownload'
+import type { GoxfOpenFileBridge } from './goxfOpenFile'
 import type { GoxfPopoutBridge } from './goxfPopout'
+import type { GoxfNoticeBridge } from './goxfNotice'
 import type { GoxfInAppBridge } from './goxfInApp'
 import type { GoxfTrayBridge } from './goxfTray'
 import type { GoxfImageBridge } from './goxfImage'
 import type { GoxfProxySubsBridge } from './goxfProxySubs'
+import type { RoomsBridge } from './ipc'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -312,6 +315,8 @@ export interface VaultBridge {
 
 export interface BotHubBridge {
   readonly gemini?: import('./gemini').GeminiBridge
+  /** GOXF 外部成员 (OpenAI-compatible API / local command). */
+  readonly external?: import('./externalAgents').ExternalBridge
   /** Node-style platform string, e.g. "darwin", "win32", "linux". */
   readonly platform: string
   readonly setDisplayLocale?: (locale: import('./displayLocale').DisplayLocale) => void
@@ -340,8 +345,11 @@ export interface BotHubBridge {
   readonly goxfUpdates?: GoxfUpdateBridge
   /** GOXF fork: streamed file downloads with progress. */
   readonly goxfDownloads?: GoxfDownloadBridge
+  /** GOXF fork: open a chat file with the system (browser for HTML). */
+  readonly goxfOpenFile?: GoxfOpenFileBridge
   /** GOXF fork: session panes popped out into their own windows. */
   readonly goxfPopout?: GoxfPopoutBridge
+  readonly goxfNotice?: GoxfNoticeBridge
   /** GOXF fork: web pages in a BotArk window first, system browser on request. */
   readonly goxfInApp?: GoxfInAppBridge
   /** GOXF fork: close button hides to the tray (Windows/Linux). */
@@ -349,4 +357,6 @@ export interface BotHubBridge {
   readonly goxfImage?: GoxfImageBridge
   /** GOXF fork: proxy-pool subscriptions on a user-installed Mihomo kernel. */
   readonly goxfProxySubs?: GoxfProxySubsBridge
+  /** GOXF: 群聊存储在主进程文件里（旧版本没有这个桥时退回 localStorage）。 */
+  readonly rooms?: RoomsBridge
 }

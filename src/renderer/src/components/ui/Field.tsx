@@ -38,9 +38,11 @@ export function TextInput({ className, invalid, ...props }: TextInputProps) {
     <input
       aria-invalid={invalid || undefined}
       className={cn(
-        'h-9 w-full rounded-lg border border-line-strong bg-surface px-3 text-ui text-ink shadow-soft outline-none transition-[border-color,box-shadow]',
-        'placeholder:text-ink-muted focus:border-accent-300 focus:ring-3 focus:ring-accent-100',
-        invalid && 'border-status-error/60 focus:border-status-error/60 focus:ring-status-error/15',
+        'h-9 w-full rounded-xl bg-sunken px-2.5 text-ui text-ink outline-none ring-2 ring-transparent ring-inset transition-[box-shadow,background-color] duration-150',
+        'placeholder:text-ink-faint hover:ring-line-hover focus:ring-line-active focus:placeholder:text-ink',
+        'disabled:bg-main disabled:text-ink-disabled disabled:placeholder:text-ink-disabled disabled:hover:ring-transparent',
+        invalid &&
+          'bg-status-error/10 placeholder:text-status-error/60 hover:ring-status-error/30 focus:ring-status-error/50',
         className
       )}
       {...props}

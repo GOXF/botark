@@ -56,10 +56,11 @@ describe('GOXF: secure_screen key asks (2026-11-30)', () => {
   it('an api_key screen gets the inline one-field form, its hint and its field label', () => {
     const [ask] = pendingHarkAsks([screenAsk({ type: 'api_key', scope: 'bridge-dev.example.com' }, [
       { type: 'text', text: '只填链接 /mcp/ 后面那 40 位' },
-      { type: 'input', id: 'apiKey', label: 'API Key' }
+      { type: 'text_input', id: 'value', label: 'API Key', secret: true }
     ])])
     expect(ask!.kind).toBe('credential')
-    expect(ask!.secret).toEqual({ scope: 'bridge-dev.example.com', label: 'bridge-dev 钥匙（40 位）', placeholder: 'API Key' })
+    // Real shape (user's frame log 2026-12-04): POST /secrets rejects any field but the form's own id "value".
+    expect(ask!.secret).toEqual({ scope: 'bridge-dev.example.com', label: 'bridge-dev 钥匙（40 位）', placeholder: 'API Key', type: 'api_key', field: 'value' })
     expect(ask!.login).toBeUndefined()
     expect(ask!.hint).toBe('只填链接 /mcp/ 后面那 40 位')
   })

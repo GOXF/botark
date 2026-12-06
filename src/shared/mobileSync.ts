@@ -1,6 +1,32 @@
 import type { HermesApprovalView, MuseMediaPartView, MuseToolCallView } from './ipc'
 
-export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot'
+export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external'
+
+/** Clients that decode unknown platform ids send this capability (HTTP header / `caps` WS query). */
+export const MOBILE_CAPS_HEADER = 'x-botark-caps'
+export const MOBILE_CAP_OPEN_PLATFORMS = 'open-platforms'
+/** Older companions (and iOS) decode platform ids as closed enums; they never see these. */
+const LEGACY_HIDDEN_PLATFORMS: ReadonlySet<MobilePlatformId> = new Set(['gemini', 'external'])
+
+export function hasMobileCap(raw: string | string[] | null | undefined, cap: string): boolean {
+  const list = Array.isArray(raw) ? raw.join(',') : raw ?? ''
+  return list.split(',').some((c) => c.trim() === cap)
+}
+
+export function legacyMobileSnapshot(snapshot: MobileWorkspaceSnapshot): MobileWorkspaceSnapshot {
+  const hidden = new Set(snapshot.bots.filter((b) => LEGACY_HIDDEN_PLATFORMS.has(b.platformId)).map((b) => b.id))
+  const accounts = Object.fromEntries(
+    Object.entries(snapshot.accounts).filter(([, a]) => !LEGACY_HIDDEN_PLATFORMS.has(a.platformId))
+  )
+  if (hidden.size === 0 && Object.keys(accounts).length === Object.keys(snapshot.accounts).length) return snapshot
+  return {
+    ...snapshot,
+    selectedBotId: snapshot.selectedBotId && hidden.has(snapshot.selectedBotId) ? null : snapshot.selectedBotId,
+    bots: snapshot.bots.filter((b) => !hidden.has(b.id)),
+    accounts,
+    messages: Object.fromEntries(Object.entries(snapshot.messages).filter(([id]) => !hidden.has(id)))
+  }
+}
 export type MobileConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'
 
 export const MOBILE_SYNC_CHANNELS = {
@@ -176,6 +202,11 @@ export type MobileRelayCommand =
   | {
       kind: 'newSession'
       botId: string
+    }
+  | {
+      kind: 'retryMessage'
+      botId: string
+      messageId: string
     }
   | {
       kind: 'decideApproval'

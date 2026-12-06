@@ -39,7 +39,7 @@ export const ALLOWED_RADIUS = new Set(['none', 'sm', 'md', 'lg', 'xl', '2xl', 'f
  * check so someone decides whether it maps to a token.
  */
 export const ALLOWED_RADIUS_ARBITRARY = new Set(['3px', '4px', '9px', '10px', '11px', '12px', '14px', '18px', '20px', '22px'])
-export const ALLOWED_SHADOW = new Set(['soft', 'float', 'hairline', 'card', 'pop', 'toast', 'dialog', 'none'])
+export const ALLOWED_SHADOW = new Set(['soft', 'float', 'hairline', 'card', 'pop', 'toast', 'dialog', 'none', 'primary', 'nav-selected', 'control-selected'])
 /** Neutral palette colors tolerated anywhere (media overlays, on-dark text). */
 export const ALLOWED_PALETTE = new Set(['black', 'white'])
 /** Individually reviewed exceptions (exact class, any variant). */
@@ -79,9 +79,10 @@ export const MAPPING = {
   rounded: radius('md'),
   'rounded-3xl': radius('2xl'),
   'rounded-xs': radius('sm'),
+  'rounded-[10px]': radius('xl'), // BoardUI 2lg(10) -> xl(12), user 2026-12-03
   // shadows (only --tw-shadow is swapped, so rings etc. still compose)
   shadow: SOFT,
-  'shadow-2xs': SOFT,
+  'shadow-2xs': { '--tw-shadow': 'var(--shadow-hairline)' }, // BoardUI shadow-2xs
   'shadow-xs': SOFT,
   'shadow-sm': SOFT,
   // palette colors -> status tokens

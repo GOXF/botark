@@ -38,7 +38,8 @@ const LOGIN_CTA_LABEL: Record<PlatformId, string> = {
   hermes: 'Configure Hermes connection',
   antigravity: 'Sign in with Antigravity',
   cue: 'Sign in with Cue',
-  'ds-bot': 'Configure DS Bot connection'
+  'ds-bot': 'Configure DS Bot connection',
+  external: 'Configure external member'
 }
 
 /**

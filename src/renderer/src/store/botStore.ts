@@ -683,6 +683,8 @@ export const useBotStore = create<BotHubState>()(
               : platformId === 'cue' ? bridge?.cue
               : platformId === 'ds-bot' ? bridge?.dsBot : undefined
             await platformBridge?.clearAuth?.(accountId)
+            // GOXF 外部成员: deleting the bot drops its stored config and API key.
+            if (platformId === 'external') await bridge?.external?.remove(accountId)
           } finally {
             if (platformId === 'grok') (adapter as { clearAuth?: (id: string) => void })?.clearAuth?.(accountId)
             if (platformId !== 'hermes' && platformId !== 'ds-bot') {

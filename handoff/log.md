@@ -489,3 +489,29 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-01 16:00 北京 · Hark/GOXF · 合并 #43–#48（1085c2d、beb3902、2dd05d4、ec5f827、c4a9a93、23ea400），每个合并前 merge-check 通过。#47、#48 因前序合并冲突重整到新主线后重跑门槛：#47 typecheck 0、vitest 1236 过、design:check 0、fixture 4/4；#48 typecheck 0、vitest 1244 过、design:check 0、fixture 5/5。ci.yml PR 检查只打 Windows。未真机。
 
 - 2026-12-01 17:35 北京 · Hark/GOXF · 合并 #49（93671a6，squash）：群聊「谁来答」总控、备用总控与原因行。门槛：typecheck 0；vitest 1259 过 3 跳过；design:check 0；build 0；fixture 9/9。未真机。下一步第 2 步简短回复、第 3 步界面先出效果图。
+- 2026-12-02 12:00 北京 · Hark/fulsome_smile.3b · 合并 #52（f18c639）更新卡透明浮层、#53（98fbb12）项目行悬停图标浮层；merge-check 全绿，未真机验证。
+- 2026-12-03 北京 · #54 合并（9d6c160）：Hark 额度面板每分钟及每次回复后刷新，失败显示「刷新失败」。未真机。
+
+- 2026-12-03 11:21 北京 · 合并 #59 fix(proxy-pool)：修复代理池页 React #310（提前 return 后调用 hook），新增 hooksOrder 守卫测试。测试版 dev.dbe74c1（CI 出包中，未真机验）。
+
+- 2026-12-03 12:35 北京 · 按序合并 #57（存储下沉主进程）、#55（并行/评审/接力+界面）、#58（群背景/角色/技能/新话题+界面）。#55、#58 合并前各自合进新主线解冲突，全量 vitest 通过、CI 两项绿。测试版 dev.34d2dd9（出包中，未真机验）。
+
+- 2026-12-03 14:29 北京 · 合并 #56（外部 API/本地 CLI 成员+界面）。测试版 dev.564d765（出包中，未真机验）。群聊五项升级全部合完。
+
+- 2026-12-03 16:56 北京 · 合并 #60（更新检查：代理池选节点 4s 超时、直连兜底、检查写 update.log）。测试版 dev.4db2f8f（CI success）。98fbb12 自身卡在检查，需手动解压补丁升级。
+
+- 2026-12-04 10:45 北京 · #63 合并（bf95e84）：Hark 钥匙卡片按表单字段名（value）存保险库，接口 GET /secrets/screen、POST /secrets。vitest 11 过、typecheck 0，未真机。下一步：测试版里保存一次 Server酱 SendKey 确认。
+
+- 2026-12-04 13:35 北京 · 合并 #64（v38 方案 A 文件卡按类型 + 全屏/系统打开 + 回复去气泡；补 CSV/JSON/程序类型）。门槛全过，测试版 dev.1508f86（出包中，未真机验）。
+
+- 2026-12-04 14:40 北京 · 合并 #65（32458ab）：检查更新没反应——更新器只发给 BrowserWindow，#52 的浮层收不到。门槛全过。#52 之后的版本需手动覆盖一次补丁。
+
+- 2026-12-06 14:10 北京 · 合并 #87（Hark）：安卓 P0，CI 出 APK + 包名 com.goxf.botark + App 内检查更新。PR 检查 Android 3m4s、Typecheck、Windows 打包全绿。未真机。
+
+- 2026-12-06 14:20 北京 · 合并 #80、#81、#82（Hark/snidest.onerous.1n）：CodexHost 借鉴第一批（接力打包、静默+谁在忙、代次作废迟到回复）。#81 rebase 解 roomWorkflow.ts / roomWorkflowRun.ts 冲突后重跑门槛：typecheck 0、vitest 0（206 文件 1547 过）、build 0；#82 rebase 后 vitest 0（207 文件 1555 过）、build 0；三个 PR CI 全绿后经 merge.py 合并。未真机。
+
+- 2026-12-06 14:58 北京 #89 合并 5392873：假平台验收 #80–#82 通过；修驱动连错窗口、默认调度静默会让整轮无人答。
+
+- 2026-12-06 15:15 北京 #90 合并 0c3c6d1：修 network 错误吞掉额度原话；谁来答 5 剧本跟上 #70，fixture 14/14。
+
+- 2026-12-06 17:50 北京 #88 合并 277a144：安卓手机端补齐桌面功能（P1）。用户说合。未真机。
