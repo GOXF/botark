@@ -226,6 +226,8 @@ export type MuseRichWidget =
       body?: string
       url?: string
       buttonLabel?: string
+      /** GOXF: a preview picture (Dot's browser screenshot, …); hidden when it fails to load. */
+      imageUrl?: string
     }
   | {
       kind: 'voice_options'

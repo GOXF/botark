@@ -193,11 +193,11 @@ function normalizeDotMsgId(rawId: string, role: ChatMessage['role']): string {
   return role === 'user' ? `dot_u_${clean}` : `dot_${clean}`
 }
 
-type DotHistoryRow = Pick<ChatMessage, 'id' | 'role' | 'text' | 'media'> & { createdAtMs: number }
+type DotHistoryRow = Pick<ChatMessage, 'id' | 'role' | 'text' | 'media' | 'richWidgets'> & { createdAtMs: number }
 
 export function dotHistory(data: unknown, botId: string, accountId: string): ChatMessage[] {
   return (asArray(data) as DotHistoryRow[])
-    .filter((row) => (row.text && row.text.trim()) || (row.media && row.media.length > 0))
+    .filter((row) => (row.text && row.text.trim()) || (row.media && row.media.length > 0) || (row.richWidgets && row.richWidgets.length > 0))
     .map((row) => ({
       id: normalizeDotMsgId(row.id, row.role),
       botId,
@@ -206,7 +206,8 @@ export function dotHistory(data: unknown, botId: string, accountId: string): Cha
       text: (row.text || '').trim(),
       createdAt: row.createdAtMs || Date.now(),
       delivery: row.role === 'user' ? 'sent' : undefined,
-      ...(row.media && row.media.length > 0 ? { media: row.media } : {})
+      ...(row.media && row.media.length > 0 ? { media: row.media } : {}),
+      ...(row.richWidgets && row.richWidgets.length > 0 ? { richWidgets: row.richWidgets } : {})
     }))
 }
 

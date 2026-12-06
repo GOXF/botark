@@ -1,4 +1,6 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { logDotWidgets } from './dotWidgetLog'
+import type { DotRoomAttachment } from './dotNormalizers'
 import {
   DOT_CHANNELS,
   type DotImportCredentialsRequest,
@@ -18,6 +20,7 @@ import {
   disconnectDotAccount,
   DotApiError,
   dotAttachmentsToMedia,
+  dotAttachmentsToWidgets,
   downloadDotFile,
   exportDotMemorySnapshot,
   getDot,
@@ -47,6 +50,12 @@ import {
 } from './dotClient'
 import { cancelDotLogin, onDotLoginEvent, openDotLoginWindow } from './dotLogin'
 import type { DotTurnEvent, DotTurnRequest } from '@shared/dotTarget'
+
+/** GOXF: Dot's reply cards as info cards (and a scrubbed local copy of their raw shape). */
+function dotWidgets(attachments: DotRoomAttachment[] | undefined, messageId: string) {
+  logDotWidgets(messageId, attachments)
+  return dotAttachmentsToWidgets(attachments, messageId)
+}
 
 function ownerWindow(event: IpcMainInvokeEvent): BrowserWindow | undefined {
   return BrowserWindow.fromWebContents(event.sender) ?? undefined
@@ -105,7 +114,8 @@ export async function runDotRpc(req: DotTurnRequest): Promise<DotRpcResponse> {
             ...history,
             messages: history.messages.map((m) => ({
               ...m,
-              media: dotAttachmentsToMedia(m.attachments)
+              media: dotAttachmentsToMedia(m.attachments),
+              richWidgets: dotWidgets(m.attachments, m.id)
             }))
           }
         }
@@ -141,7 +151,8 @@ export async function runDotRpc(req: DotTurnRequest): Promise<DotRpcResponse> {
             ...listed,
             messages: listed.messages.map((m) => ({
               ...m,
-              media: dotAttachmentsToMedia(m.attachments)
+              media: dotAttachmentsToMedia(m.attachments),
+              richWidgets: dotWidgets(m.attachments, m.id)
             }))
           }
         }
@@ -233,6 +244,7 @@ export async function runDotRpc(req: DotTurnRequest): Promise<DotRpcResponse> {
           },
           onMessage: (msg, done, stillBusy, target) => {
             const media = dotAttachmentsToMedia(msg.attachments)
+            const richWidgets = dotWidgets(msg.attachments, msg.id)
             const msgId = msg.id.startsWith('dot_') ? msg.id : `dot_${msg.id}`
             broadcast({
               type: 'stream',
@@ -245,7 +257,8 @@ export async function runDotRpc(req: DotTurnRequest): Promise<DotRpcResponse> {
               text: msg.text,
               done,
               ...(stillBusy ? { stillBusy: true } : {}),
-              ...(media ? { media } : {})
+              ...(media ? { media } : {}),
+              ...(richWidgets ? { richWidgets } : {})
             })
           }
         })
@@ -253,7 +266,8 @@ export async function runDotRpc(req: DotTurnRequest): Promise<DotRpcResponse> {
         const hydratedReplies = result.replies.map((r) => ({
           ...r,
           id: r.id.startsWith('dot_') ? r.id : `dot_${r.id}`,
-          media: dotAttachmentsToMedia(r.attachments)
+          media: dotAttachmentsToMedia(r.attachments),
+          richWidgets: dotWidgets(r.attachments, r.id)
         }))
         const lastReply = hydratedReplies[hydratedReplies.length - 1] ?? null
         return {
@@ -432,6 +446,7 @@ export function registerDotIpc(): void {
       (ev.message.text || (ev.message.attachments && ev.message.attachments.length > 0))
     ) {
       const media = dotAttachmentsToMedia(ev.message.attachments)
+      const richWidgets = dotWidgets(ev.message.attachments, ev.message.id)
       const stillBusy = isDotAckMessage(ev.message)
       const msgId = ev.message.id.startsWith('dot_') ? ev.message.id : `dot_${ev.message.id}`
       broadcast({
@@ -444,7 +459,8 @@ export function registerDotIpc(): void {
         text: ev.message.text,
         done: ev.done,
         ...(stillBusy ? { stillBusy: true } : {}),
-        ...(media ? { media } : {})
+        ...(media ? { media } : {}),
+        ...(richWidgets ? { richWidgets } : {})
       })
     } else if (ev.type === 'activity') {
       broadcast({
