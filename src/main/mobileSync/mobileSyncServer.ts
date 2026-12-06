@@ -22,6 +22,7 @@ import {
   type MobileSendCommand,
   type MobileSendResult,
   type MobileHostEntry,
+  type MobileRelayStatusView,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
   type PairedMobileDeviceView,
@@ -100,6 +101,8 @@ export interface MobileSyncServerOptions {
   discoverHosts?: () => MobileHostEntry[]
   /** Interval for re-scanning addresses (default 30s). */
   hostRescanIntervalMs?: number
+  /** #95 方案 B: relay tunnel status shown in settings. */
+  getRelay?: () => MobileRelayStatusView
 }
 
 export const MOBILE_SEND_UNCONFIRMED = {
@@ -301,7 +304,8 @@ export class MobileSyncServer {
       pairUri,
       pairExpiresAtMs: this.pairExpiresAtMs,
       includeDirectCredentials: this.includeDirectCredentials,
-      devices
+      devices,
+      ...(this.options.getRelay ? { relay: this.options.getRelay() } : {})
     }
   }
 

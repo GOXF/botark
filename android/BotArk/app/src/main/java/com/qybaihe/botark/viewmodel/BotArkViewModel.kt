@@ -120,6 +120,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     private val directJobs = mutableMapOf<String, Job>()
     private val pendingDesktopApprovals = mutableSetOf<Pair<String, String>>()
     private var networkProbeJob: Job? = null
+    private var directProbeJob: Job? = null
     private val networkWatcher = NetworkWatcher(application) { onNetworkChanged() }
 
     init {
@@ -148,6 +149,27 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         networkProbeJob = viewModelScope.launch {
             delay(800)
             if (_uiState.value.pairedDesktop != null) reconnectDesktop()
+        }
+    }
+
+    /**
+     * #95 方案 B: while connected through the relay, check the direct addresses every minute and
+     * move back (reconnect picks Wi-Fi > Tailscale > relay) as soon as one answers.
+     */
+    private fun watchForDirectRoute(desktop: PairedDesktopInfo) {
+        directProbeJob?.cancel()
+        if (!HostRouting.isRelay(desktop.activeHost)) return
+        directProbeJob = viewModelScope.launch {
+            while (true) {
+                delay(HostRouting.DIRECT_PROBE_INTERVAL_MS)
+                val current = _uiState.value.pairedDesktop ?: return@launch
+                if (!HostRouting.isRelay(current.activeHost)) return@launch
+                val direct = HostRouting.directProbeOrder(current)
+                if (direct.isNotEmpty() && bridge.probeBestHost(direct, current.port) != null) {
+                    reconnectDesktop()
+                    return@launch
+                }
+            }
         }
     }
 
@@ -631,6 +653,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun openLiveSocket(desktop: PairedDesktopInfo) {
         reconnectJob?.cancel()
+        watchForDirectRoute(desktop)
         bridge.connectWebSocket(
             desktop = desktop,
             onEvent = { env -> handleWsEnvelope(env) },

@@ -14,6 +14,7 @@ import { SwitchPill } from '@/components/ui/Controls'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { MobileSyncHostRows } from './MobileSyncHostRows'
+import { MobileSyncRelayRow } from './MobileSyncRelayRow'
 
 function formatTime(ms: number): string {
   try {
@@ -226,6 +227,8 @@ export function MobileSyncSettingsPanel() {
             </div>
 
             {state?.running && state.hostEntries.length > 0 && <MobileSyncHostRows state={state} />}
+
+            <MobileSyncRelayRow state={state} onState={setState} />
 
             <div className="flex items-center justify-between gap-3 rounded-xl bg-main px-3.5 py-2.5 ring-1 ring-line/50">
               <div className="min-w-0">

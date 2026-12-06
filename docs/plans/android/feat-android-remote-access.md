@@ -24,3 +24,4 @@
 - 负责：Hark/GOXF · 预计方案 A 代码 2026-12-06 19:30 北京，方案 B 代码 21:00 北京（服务器部分等用户同意）
 - 2026-12-06 方案 A 代码完成（依赖 #88，已 merge 进本分支）：电脑端地址带类型（wifi/tailscale/other）、30 秒重扫、变化时 WS 推 `hosts`（连上时也推一次；旧客户端忽略未知类型）；设置页分行显示 Wi-Fi / Tailscale 地址，无 Tailscale 时一行提示；安卓存 `hosts` 进 candidateHosts（新地址在前、旧地址保留、最多 8 个）、状态文案显示 Wi-Fi / Tailscale、切网络 0.8 秒后重新 probeBestHost（探测顺序 Wi-Fi 优先）。
 - 等真机：手机关 Wi-Fi 用流量，经 Tailscale 收发消息；电脑运行中新装 Tailscale，30 秒内手机免重新配对拿到新地址。
+- 2026-12-06 方案 B 客户端代码：电脑端手机同步开着且填了「中转口令」时跑 frpc（tcp，服务器 18792 → 本机同步端口，TLS 连 frps:7000，口令只经环境变量交给 frpc、本机用 safeStorage 加密存）；frpc 按需下载官方 frp 0.72.0（Windows amd64/arm64，SHA-256 固定校验）到 userData/frpc/0.72.0/，不进仓库；设置页「服务器中转」显示 已连/连接中/未填口令/失败原因 和口令输入框；配对码和 hosts 推送多一项 `wss://botark-m.haisiku.com`（kind: relay）；安卓认 relay（文案「中转」、https/wss 地址、排在 Wi-Fi/Tailscale 之后），走中转时每分钟查一次直连、能连就切回。测试：mobileSyncRelayConfig.test.ts、mobileSyncServer.relay.test.ts（未配对请求一律 401）、RelayRoutingTest.kt。

@@ -186,7 +186,7 @@ fun SyncSettingsScreen(
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                                 Text(
-                                    text = "${HostRouting.routeOf(desktop.activeHost).label} · ${desktop.activeHost}:${desktop.port} · ${desktop.fingerprint}",
+                                    text = "${HostRouting.routeOf(desktop.activeHost).label} · ${HostRouting.displayAddress(desktop.activeHost, desktop.port)} · ${desktop.fingerprint}",
                                     fontSize = 11.sp,
                                     fontFamily = ArkMonoFamily,
                                     color = Color.White.copy(alpha = 0.62f),
