@@ -1,4 +1,5 @@
 import { isHumanRoomMessage, type CollabRoom, type RoomMember, type RoomMessage } from './model'
+import { failureKind } from './roomDeliveryKind'
 import { NO_REPLY_ERROR, removeMessages, submitBrief, useRooms } from './roomStore'
 
 /** GOXF: one member to ask again about one message. */
@@ -10,7 +11,7 @@ export interface RetryTarget {
 }
 
 // The notice texts roomFailureNotice writes, plus the older 未取得回复 wording.
-const NOTICE_NAME = /^(.+?) (?:已收到消息，本轮还没有回复|本轮未送达|本轮未取得回复)。$/u
+const NOTICE_NAME = /^(.+?) (?:已收到消息，本轮还没有回复|本轮未送达|本轮未取得回复|本轮可能已送达，未确认)。$/u
 
 /** Which member a 「X 本轮…」 notice is about, and which message it should answer again. */
 export function findRetryTarget(room: Pick<CollabRoom, 'members' | 'messages'>, noticeId: string): RetryTarget | undefined {
@@ -60,7 +61,7 @@ function withoutFailure(message: RoomMessage, botId: string): RoomMessage {
 }
 
 /** GOXF: the state shown under a human message, like a one-to-one bubble's DeliveryState. */
-export type RoomDelivery = 'replying' | 'sent' | 'failed' | 'no-reply' | 'partial' | undefined
+export type RoomDelivery = 'replying' | 'sent' | 'failed' | 'uncertain' | 'no-reply' | 'partial' | undefined
 
 export function roomDeliveryState(
   messages: ReadonlyArray<RoomMessage>,
@@ -76,8 +77,9 @@ export function roomDeliveryState(
   const failures = message.failures ?? []
   if (failures.length) {
     if (replied) return 'partial'
-    const delivered = failures.every((f) => f.delivered ?? (f.error === NO_REPLY_ERROR || /送达|已收到/.test(f.error)))
-    return delivered ? 'no-reply' : 'failed'
+    const kinds = failures.map((f) => failureKind(f, NO_REPLY_ERROR))
+    if (kinds.every((k) => k === 'received')) return 'no-reply'
+    return kinds.includes('not-sent') ? 'failed' : 'uncertain'
   }
   if (isLatest && speaking) return 'replying'
   return replied ? 'sent' : undefined

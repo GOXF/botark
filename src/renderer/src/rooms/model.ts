@@ -72,6 +72,8 @@ export interface RoomMessage {
     error: string
     /** The platform took the message; only the reply is missing, so this is not "not delivered". */
     delivered?: boolean
+    /** It went out but the platform never confirmed it: it may have arrived (roomDeliveryKind.ts). */
+    uncertain?: boolean
     /** The 本轮… notice posted for this failure, removed with it. */
     noticeId?: string
     /** GOXF #66: why it failed (failureKind.ts); older messages have none. */
