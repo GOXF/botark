@@ -104,7 +104,7 @@ export interface MobileSyncServerOptions {
   hostRescanIntervalMs?: number
   /** #95 方案 B: relay tunnel status shown in settings. */
   getRelay?: () => MobileRelayStatusView
-  /** Failed pairing/token checks → 429 lockout (defaults in mobileSyncAuthLimiter.ts). */
+  /** Failed pairing/token checks → /pair 429 lockout (defaults in mobileSyncAuthLimiter.ts). */
   authLimit?: Partial<AuthLimiterOptions>
 }
 
@@ -359,13 +359,8 @@ export class MobileSyncServer {
           socket.destroy()
           return
         }
+        // Lockout only blocks pairing; a bad token here still counts toward it.
         const ip = req.socket.remoteAddress
-        const retryAfter = this.authLimiter.retryAfterSec(ip)
-        if (retryAfter > 0) {
-          socket.write(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfter}\r\n\r\n`)
-          socket.destroy()
-          return
-        }
         const tokenFromQuery = u.searchParams.get('token')
         const device = this.authenticateRequest(req) ?? this.authenticateToken(tokenFromQuery)
         if (!device) {
@@ -644,16 +639,17 @@ export class MobileSyncServer {
         return
       }
 
-      // Everything below checks a pairing code or device token: refuse while locked out.
+      // Failed pairing-code / device-token checks count toward a lockout that only blocks /pair;
+      // paired devices with a valid token keep working while it is active.
       const ip = req.socket.remoteAddress
-      const retryAfter = this.authLimiter.retryAfterSec(ip)
-      if (retryAfter > 0) {
-        res.setHeader('Retry-After', String(retryAfter))
-        sendJson(res, 429, { ok: false, message: AUTH_LOCKED_MESSAGE })
-        return
-      }
 
       if (method === 'POST' && pathname === '/api/mobile/v1/pair') {
+        const retryAfter = this.authLimiter.retryAfterSec(ip)
+        if (retryAfter > 0) {
+          res.setHeader('Retry-After', String(retryAfter))
+          sendJson(res, 429, { ok: false, message: AUTH_LOCKED_MESSAGE })
+          return
+        }
         const body = await readJsonBody(req)
         const token = typeof body['pairToken'] === 'string' ? body['pairToken'].trim() : ''
         if (

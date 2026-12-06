@@ -4,7 +4,8 @@
  * attacker coming through the relay domain. Successes are not counted.
  *
  * Numbers (PR #95 正文): per IP 10 failures / 60 s → locked 5 min; all sources 30 failures / 60 s →
- * locked 5 min. While locked, auth-checked requests get 429 with Retry-After.
+ * locked 5 min. While locked, only pairing (POST /api/mobile/v1/pair) gets 429 with Retry-After;
+ * paired devices with a valid token (Bearer / query / WebSocket) keep working, bad tokens get 401.
  */
 export interface AuthLimiterOptions {
   windowMs: number
