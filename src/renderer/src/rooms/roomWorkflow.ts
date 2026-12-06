@@ -1,7 +1,8 @@
 import type { AttachmentMeta, PlatformId } from '@adapters/types'
-import { mentionStartPattern, mentions, type CollabRoom, type RoomMember, type RoomMessage } from './model'
+import { mentions, mentionsEveryone, type CollabRoom, type RoomMember, type RoomMessage } from './model'
 import { attachmentLabel, sendableAttachments } from './roomAttachments'
 import { relayFromLine, type RelayMaterial } from './relayMaterial'
+import { QUIET_LINE } from './quietReply'
 
 /**
  * GOXF 群聊协作工作流（纯函数，不依赖 zustand / IPC）。
@@ -63,13 +64,7 @@ export function stageLabel(stage: WorkflowStage): string {
 
 // ── @全体 ─────────────────────────────────────────────
 
-const everyone = new RegExp(`${mentionStartPattern}(?:全体成员|全体|所有人|大家|all|everyone)(?![\\p{Script=Latin}\\p{N}_])`, 'iu')
-const codeOrQuote = /```[\s\S]*?(?:```|$)|`[^`\n]*`|^[\p{Zs}\t]*>[^\n]*/gmu
-
-/** 「@全体 / @所有人 / @all / @everyone」（代码和引用里的不算）。 */
-export function mentionsEveryone(text: string): boolean {
-  return everyone.test(text.replace(codeOrQuote, ' '))
-}
+export { mentionsEveryone }
 
 // ── 目标选择 ─────────────────────────────────────────
 
@@ -201,6 +196,8 @@ export interface PromptBase {
   roster: Array<Pick<RoomMember, 'name'>>
   /** 用户的需求原文（含附件名、引用）。 */
   brief: string
+  /** GOXF 静默：给不给「只回 [[NO_REPLY]]」这句（只有并行、接力非最后一棒会用）。 */
+  quiet?: boolean
 }
 
 const head = (p: PromptBase, role: string) =>
@@ -219,8 +216,9 @@ export function parallelPrompt(p: PromptBase): string {
   return [
     head(p, '本轮所有成员同时、各自独立回答同一个需求'),
     '直接给出你自己的完整回答，先给结论。不要等别人、不要 @ 别人派活，也不要写 [FINAL]。',
+    p.quiet && QUIET_LINE,
     `用户的需求：\n${p.brief}`
-  ].join('\n\n')
+  ].filter(Boolean).join('\n\n')
 }
 
 export interface ReviewPromptInput extends PromptBase {
@@ -325,6 +323,7 @@ export function relayPrompt(p: RelayPromptInput): string {
       ? `完成你这部分后，如需别人接着做，在回复里写「@成员名 + 要他做的事」，最多点 ${RELAY_PER_HOP} 人；` +
         `已发过言的人不要再点${p.visitedNames.length ? `（${p.visitedNames.map((n) => '@' + n).join('、')}）` : ''}。不需要再接力时第一行写 [FINAL]。`
       : '这是最后一棒，不要再 @ 别人，直接给出完整结果，第一行写 [FINAL]。',
+    // GOXF 静默：最后一棒必须交结果，不给这句。
     `用户的需求：\n${p.brief}`
   ].filter(Boolean).join('\n\n')
 }
