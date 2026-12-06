@@ -125,10 +125,20 @@ export interface PairedMobileDeviceView {
   connected: boolean
 }
 
+/** How a desktop address is reached: same Wi-Fi/LAN, Tailscale (100.64.0.0/10), or anything else. */
+export type MobileHostKind = 'wifi' | 'tailscale' | 'other'
+
+export interface MobileHostEntry {
+  host: string
+  kind: MobileHostKind
+}
+
 export interface MobileSyncStateView {
   running: boolean
   port: number | null
   hosts: string[]
+  /** Same order as `hosts`, each with its kind. */
+  hostEntries: MobileHostEntry[]
   primaryHost: string | null
   hostName: string
   fingerprint: string
@@ -144,6 +154,13 @@ export type MobileBridgeLiveEvent =
   | {
       type: 'snapshot'
       snapshot: MobileWorkspaceSnapshot
+    }
+  | {
+      /** Desktop addresses changed (e.g. Tailscale installed); paired phones store them as candidates. Older clients ignore unknown types. */
+      type: 'hosts'
+      hosts: string[]
+      entries: MobileHostEntry[]
+      port: number | null
     }
   | {
       type: 'message_delta'

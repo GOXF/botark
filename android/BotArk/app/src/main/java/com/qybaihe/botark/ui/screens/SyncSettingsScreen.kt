@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qybaihe.botark.model.HostRouting
 import com.qybaihe.botark.model.PlatformId
 import com.qybaihe.botark.ui.components.PlatformIcon
 import com.qybaihe.botark.ui.theme.ArkColors
@@ -185,7 +186,7 @@ fun SyncSettingsScreen(
                                     modifier = Modifier.padding(top = 2.dp)
                                 )
                                 Text(
-                                    text = "${desktop.activeHost}:${desktop.port} · ${desktop.fingerprint}",
+                                    text = "${HostRouting.routeOf(desktop.activeHost).label} · ${desktop.activeHost}:${desktop.port} · ${desktop.fingerprint}",
                                     fontSize = 11.sp,
                                     fontFamily = ArkMonoFamily,
                                     color = Color.White.copy(alpha = 0.62f),

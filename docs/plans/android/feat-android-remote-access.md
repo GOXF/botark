@@ -22,3 +22,5 @@
 
 ## 进度与交接
 - 负责：Hark/GOXF · 预计方案 A 代码 2026-12-06 19:30 北京，方案 B 代码 21:00 北京（服务器部分等用户同意）
+- 2026-12-06 方案 A 代码完成（依赖 #88，已 merge 进本分支）：电脑端地址带类型（wifi/tailscale/other）、30 秒重扫、变化时 WS 推 `hosts`（连上时也推一次；旧客户端忽略未知类型）；设置页分行显示 Wi-Fi / Tailscale 地址，无 Tailscale 时一行提示；安卓存 `hosts` 进 candidateHosts（新地址在前、旧地址保留、最多 8 个）、状态文案显示 Wi-Fi / Tailscale、切网络 0.8 秒后重新 probeBestHost（探测顺序 Wi-Fi 优先）。
+- 等真机：手机关 Wi-Fi 用流量，经 Tailscale 收发消息；电脑运行中新装 Tailscale，30 秒内手机免重新配对拿到新地址。

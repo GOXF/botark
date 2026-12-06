@@ -10,7 +10,7 @@
  * - Optionally exports AES-256-GCM encrypted Hermes direct-connect credentials (or standalone `.botark-sync` AirDrop bundle)
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { hostname, networkInterfaces } from 'node:os'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -21,6 +21,7 @@ import {
   type MobileRelayCommand,
   type MobileSendCommand,
   type MobileSendResult,
+  type MobileHostEntry,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
   type PairedMobileDeviceView,
@@ -38,6 +39,9 @@ import {
   safeEqualText,
   sha256Hex
 } from './mobileSyncCrypto'
+import { HOST_RESCAN_INTERVAL_MS, discoverReachableHostEntries, sameHostSet } from './mobileSyncHosts'
+
+export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
 
 const DEFAULT_PORT = 19472
 const PAIR_TTL_MS = 10 * 60 * 1000
@@ -89,6 +93,10 @@ export interface MobileSyncServerOptions {
   heartbeatIntervalMs?: number
   refreshSnapshot?: () => Promise<void>
   onStateChange?: (state: MobileSyncStateView) => void
+  /** Test hook: replaces network-interface discovery. */
+  discoverHosts?: () => MobileHostEntry[]
+  /** Interval for re-scanning addresses (default 30s). */
+  hostRescanIntervalMs?: number
 }
 
 export const MOBILE_SEND_UNCONFIRMED = {
@@ -96,39 +104,6 @@ export const MOBILE_SEND_UNCONFIRMED = {
   status: 503,
   message: 'Desktop did not confirm that it queued the message'
 } as const
-
-/**
- * Rank local IPv4 addresses for iPhone reachability:
- * 1. Primary LAN Wi-Fi (`en0` / `192.168.*` / `10.*` / `172.16-31.*`)
- * 2. Tailscale / CGNAT overlay (`100.64.0.0/10`)
- * Excludes loopback (`127.*`) and link-local (`169.254.*`).
- */
-export function discoverReachableLanHosts(): string[] {
-  const ifaces = networkInterfaces()
-  const scored: Array<{ ip: string; score: number }> = []
-  const seen = new Set<string>()
-
-  for (const [name, entries] of Object.entries(ifaces)) {
-    if (!entries) continue
-    for (const entry of entries) {
-      if (entry.family !== 'IPv4' || entry.internal) continue
-      const ip = entry.address
-      if (!ip || seen.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) continue
-      seen.add(ip)
-
-      let score = 50
-      if (name === 'en0' || name === 'Wi-Fi' || name === 'wlan0') score = 10
-      else if (ip.startsWith('192.168.')) score = 20
-      else if (ip.startsWith('10.')) score = 25
-      else if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) score = 30
-      else if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(ip)) score = 35 // Tailscale CGNAT
-      scored.push({ ip, score })
-    }
-  }
-
-  scored.sort((a, b) => a.score - b.score || a.ip.localeCompare(b.ip))
-  return scored.length > 0 ? scored.map((s) => s.ip) : ['127.0.0.1']
-}
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload)
@@ -163,7 +138,8 @@ export class MobileSyncServer {
   private lifecycle = Promise.resolve<unknown>(undefined)
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private port: number | null = null
-  private hosts: string[] = []
+  private hostEntries: MobileHostEntry[] = []
+  private hostRescan: ReturnType<typeof setInterval> | null = null
   private pairToken: string | null = null
   private pairKey: string | null = null
   private pairExpiresAtMs: number | null = null
@@ -249,6 +225,32 @@ export class MobileSyncServer {
     this.pairExpiresAtMs = Date.now() + PAIR_TTL_MS
   }
 
+  private get hosts(): string[] {
+    return this.hostEntries.map((e) => e.host)
+  }
+
+  private discoverHosts(): MobileHostEntry[] {
+    return this.options.discoverHosts?.() ?? discoverReachableHostEntries()
+  }
+
+  /**
+   * Re-scan addresses; when the set changed (e.g. Tailscale came up), update the pairing state and
+   * push a `hosts` event so paired phones learn the new address without re-pairing.
+   */
+  rescanHosts(): boolean {
+    if (!this.server || !this.port) return false
+    const next = this.discoverHosts()
+    if (sameHostSet(this.hostEntries, next)) return false
+    this.hostEntries = next
+    this.broadcastLiveEvent(this.hostsEvent())
+    this.emitState()
+    return true
+  }
+
+  private hostsEvent(): MobileBridgeLiveEvent {
+    return { type: 'hosts', hosts: this.hosts, entries: this.hostEntries.map((e) => ({ ...e })), port: this.port }
+  }
+
   getState(): MobileSyncStateView {
     const connectedIds = new Set([...this.sockets.values()].map((client) => client.deviceId))
     const devices: PairedMobileDeviceView[] = [...this.devices.values()]
@@ -265,7 +267,7 @@ export class MobileSyncServer {
     const running = Boolean(this.server && this.port)
     const fp = this.pairKey ? fingerprintFromKey(this.pairKey) : '--------'
     const pairUri =
-      running && this.port && this.pairToken && this.pairKey && this.hosts.length > 0
+      running && this.port && this.pairToken && this.pairKey && this.hostEntries.length > 0
         ? buildPairingUri({
             version: 1,
             hosts: this.hosts,
@@ -280,8 +282,9 @@ export class MobileSyncServer {
     return {
       running,
       port: this.port,
-      hosts: [...this.hosts],
-      primaryHost: this.hosts[0] ?? null,
+      hosts: this.hosts,
+      hostEntries: this.hostEntries.map((e) => ({ ...e })),
+      primaryHost: this.hostEntries[0]?.host ?? null,
       hostName: this.hostLabel,
       fingerprint: fp,
       pairUri,
@@ -307,7 +310,7 @@ export class MobileSyncServer {
 
   private async startListening(): Promise<MobileSyncStateView> {
     if (this.server && this.port) {
-      this.hosts = discoverReachableLanHosts()
+      this.hostEntries = this.discoverHosts()
       if (!this.pairToken || !this.pairExpiresAtMs || Date.now() > this.pairExpiresAtMs) {
         this.rotatePairingSecretsInternal()
       }
@@ -315,7 +318,7 @@ export class MobileSyncServer {
       return this.getState()
     }
 
-    this.hosts = discoverReachableLanHosts()
+    this.hostEntries = this.discoverHosts()
     this.rotatePairingSecretsInternal()
 
     const preferredPort = this.options.defaultPort ?? DEFAULT_PORT
@@ -391,6 +394,8 @@ export class MobileSyncServer {
       }
     }, this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS)
     this.heartbeat.unref()
+    this.hostRescan = setInterval(() => this.rescanHosts(), this.options.hostRescanIntervalMs ?? HOST_RESCAN_INTERVAL_MS)
+    this.hostRescan.unref()
     this.emitState()
     return this.getState()
   }
@@ -398,6 +403,8 @@ export class MobileSyncServer {
   private async stopListening(): Promise<MobileSyncStateView> {
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
+    if (this.hostRescan) clearInterval(this.hostRescan)
+    this.hostRescan = null
     this.sockets.clear()
     if (this.wss) {
       for (const ws of this.wss.clients) ws.terminate()
@@ -421,7 +428,7 @@ export class MobileSyncServer {
   }
 
   rotatePairing(): MobileSyncStateView {
-    this.hosts = discoverReachableLanHosts()
+    this.hostEntries = this.discoverHosts()
     this.rotatePairingSecretsInternal()
     this.emitState()
     return this.getState()
@@ -511,6 +518,7 @@ export class MobileSyncServer {
       if (this.sockets.get(ws) !== client) return
       client.ready = true
       this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms) }))
+      this.sendWs(ws, JSON.stringify(this.hostsEvent()))
     } catch {
       this.dropSocket(ws)
     }
