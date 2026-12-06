@@ -204,7 +204,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 17
       - uses: gradle/actions/setup-gradle@v6
       - name: Release tag for this build (same rule as the desktop jobs)
         id: tag
