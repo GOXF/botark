@@ -27,6 +27,8 @@ describe('desktop localization', () => {
     usePrefsStore.getState().setLocale('en')
     expect(desktopNotice('已达 1 轮上限，待回复：@成员 A')).toBe('Round limit reached (1). Still awaiting: @成员 A')
     expect(desktopNotice('成员 A 本轮未送达。')).toBe('The message wasn’t delivered to 成员 A.')
+    expect(desktopNotice('成员 A 本轮可能已送达，未确认。')).toBe('成员 A may have received the message, but it wasn’t confirmed.')
+    expect(desktopNotice('可能已送达，未确认（超时）')).toBe('May have been delivered, not confirmed (超时).')
     expect(desktopNotice('目录：项目 A')).toBe('目录：项目 A')
     const unknown = "Error invoking remote method 'bothub:grok:rpc': Error: 自定义错误"
     expect(desktopNotice(unknown)).toBe(unknown)

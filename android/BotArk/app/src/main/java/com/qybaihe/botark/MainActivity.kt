@@ -188,10 +188,16 @@ private fun BotArkRoot(
                     state = state,
                     botId = activeBotId!!,
                     onBack = { activeBotId = null },
-                    onSend = { bot, text, attachments -> viewModel.sendMessage(bot, text, attachments) },
+                    onSend = { bot, text, attachments, reply -> viewModel.sendMessage(bot, text, attachments, reply) },
                     onStop = { bot -> viewModel.stopGeneration(bot) },
                     onNewSession = { bot -> viewModel.startNewSession(bot) },
-                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) },
+                    canRetry = viewModel::canRetry,
+                    onRetry = { bot, msg -> viewModel.retryMessage(bot, msg) },
+                    canResend = viewModel::canResend,
+                    onResend = { bot, msg -> viewModel.resendMessage(bot, msg) },
+                    canRecall = viewModel::canRecall,
+                    onRecall = { bot, msg -> viewModel.recallMessage(bot, msg) }
                 )
             }
         } else {

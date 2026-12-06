@@ -43,6 +43,9 @@ fun PlatformId.drawableRes(): Int = when (this) {
     PlatformId.HERMES -> R.drawable.ic_platform_hermes
     PlatformId.ANTIGRAVITY -> R.drawable.ic_platform_antigravity
     PlatformId.CUE -> R.drawable.ic_platform_cue
+    PlatformId.DS_BOT -> R.drawable.ic_platform_ds_bot
+    PlatformId.GEMINI -> R.drawable.ic_platform_gemini
+    PlatformId.EXTERNAL, PlatformId.UNKNOWN -> R.drawable.ic_botark_logo
 }
 
 @Composable

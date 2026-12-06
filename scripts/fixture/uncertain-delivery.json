@@ -1,0 +1,54 @@
+{
+  "title": "确认前超时：可能已送达，不算未送达",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "kind": "lost",
+            "delayMs": 800
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": []
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "@甲 在吗",
+      "expect": {
+        "order": [],
+        "includes": [
+          "甲 本轮可能已送达，未确认。"
+        ],
+        "excludes": [
+          "甲 本轮未送达。"
+        ],
+        "sentTo": {
+          "fa": 1
+        }
+      }
+    }
+  ]
+}
