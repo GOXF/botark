@@ -71,18 +71,19 @@ class ReadingMock {
 }
 
 private val LONG_LINES: List<String> = buildList {
-    val items = listOf(
-        "确认版本号已升到 1.4.2", "跑完 typecheck 和单测", "检查更新日志有没有漏项", "打 Windows 便携包并解压试跑",
-        "看 update.log 有没有报错", "核对安卓包能扫码连上电脑", "群聊轮转跑一遍假平台", "检查附件 72MB 上限提示",
-        "确认撤回后原文回到输入框", "深色模式过一遍主要页面", "截图发给测试群确认", "备份上一版安装包"
+    val sections = listOf(
+        "一、构建" to listOf("确认版本号已升到 1.4.2", "跑完 typecheck 和单测", "electron-vite build 通过", "检查更新日志有没有漏项", "安卓 CI 编译通过", "测试包解压到单独目录"),
+        "二、真机" to listOf("Windows 便携包解压试跑", "看 update.log 有没有报错", "安卓包扫码连上电脑", "断网重连后消息不丢", "深色模式过一遍主要页面", "perf.log 没有长卡顿"),
+        "三、功能" to listOf("群聊轮转跑一遍假平台", "附件 72MB 上限有提示", "撤回后原文回到输入框", "引用回复带上引用块", "Markdown 表格能横滑", "再发一次不重复"),
+        "四、收尾" to listOf("截图发给测试群确认", "备份上一版安装包", "写好交接 state.md", "追加 log.md 一行", "打 tag 前问用户", "发版后报版本号")
     )
-    add("上线前检查清单（共 4 节）")
-    listOf("一、构建", "二、真机", "三、功能", "四、收尾").forEachIndexed { s, head ->
-        add(head)
-        items.forEachIndexed { i, t -> if (i % 4 == s) add("${i / 4 + 1}. $t") }
-        add("小结：本节 ${items.size / 4} 项全部打勾后再进入下一节。")
-        add("")
+    add("上线前检查清单（共 4 节，24 项）")
+    sections.forEach { (head, items) ->
+        add(""); add(head)
+        items.forEachIndexed { i, t -> add("${i + 1}. $t") }
+        add("小结：本节 6 项全部打勾再进下一节。")
     }
+    add("")
     add("有任何一项不过，先停下来记到交接里，不要硬发版。")
     add("需要的话我可以把这份清单导出成表格。")
 }
@@ -107,7 +108,7 @@ private fun UnfoldMock() {
             }
             MaTextBubble("好，先看第一节", isUser = true)
         }
-        Box(Modifier.align(Alignment.TopCenter).padding(top = 92.dp)) {
+        Box(Modifier.align(Alignment.TopCenter).padding(top = 114.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.clip(CircleShape).background(p.surface).border(0.8.dp, p.hairline, CircleShape)
