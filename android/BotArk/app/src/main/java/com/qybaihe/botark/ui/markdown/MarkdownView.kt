@@ -76,18 +76,31 @@ fun MarkdownBody(
     text: String,
     onOpenLink: (String) -> Unit,
     onCopyCode: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** #93 in-chat search tint; null when not searching. */
+    highlight: Highlight? = null
 ) {
     val blocks = remember(text) { parseMarkdown(text) }
+    val starts = remember(blocks, highlight?.query) { highlight?.let { segmentStarts(blocks, it.query) } }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = modifier) {
-        blocks.forEach { MdBlockView(it, onOpenLink, onCopyCode) }
+        blocks.forEachIndexed { i, b -> MdBlockView(b, onOpenLink, onCopyCode, highlight, starts?.getOrNull(i).orEmpty()) }
     }
 }
 
 @Composable
-private fun MdBlockView(block: MdBlock, onOpenLink: (String) -> Unit, onCopyCode: (String) -> Unit) {
+private fun MdBlockView(
+    block: MdBlock,
+    onOpenLink: (String) -> Unit,
+    onCopyCode: (String) -> Unit,
+    hl: Highlight? = null,
+    starts: List<Int> = emptyList()
+) {
     val p = ArkColors.current
-    val fmt: (String) -> AnnotatedString = { raw -> inlineAnnotated(raw, p.accent, p.subtleFill, onOpenLink) }
+    val tint: (AnnotatedString, Int) -> AnnotatedString = { s, seg ->
+        if (hl == null) s else s.highlighted(hl.query, hl.strong - starts.getOrElse(seg) { 0 }, hl.weak, hl.strongStyle)
+    }
+    val fmtAt: (String, Int) -> AnnotatedString = { raw, seg -> tint(inlineAnnotated(raw, p.accent, p.subtleFill, onOpenLink), seg) }
+    val fmt: (String) -> AnnotatedString = { raw -> fmtAt(raw, 0) }
     when (block) {
         is MdBlock.Heading -> {
             // Same steps as the approved mock: top heading 15 SemiBold, lower ones 14 SemiBold.
@@ -106,8 +119,8 @@ private fun MdBlockView(block: MdBlock, onOpenLink: (String) -> Unit, onCopyCode
             )
             BodyText(fmt(block.text), p.textPrimary)
         }
-        is MdBlock.Code -> CodeBlock(block, onCopyCode)
-        is MdBlock.Table -> MdTable(block, fmt)
+        is MdBlock.Code -> CodeBlock(block, onCopyCode, tint(AnnotatedString(block.code), 0))
+        is MdBlock.Table -> MdTable(block, fmtAt)
         is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(p.textTertiary))
             Text(
@@ -125,13 +138,13 @@ private fun BodyText(text: AnnotatedString, color: Color) {
 }
 
 @Composable
-private fun CodeBlock(block: MdBlock.Code, onCopyCode: (String) -> Unit) {
+private fun CodeBlock(block: MdBlock.Code, onCopyCode: (String) -> Unit, shown: AnnotatedString) {
     val p = ArkColors.current
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.subtleFill)) {
         Column(Modifier.padding(start = 12.dp, top = 8.dp, end = 44.dp, bottom = 10.dp)) {
             if (block.lang.isNotEmpty()) Text(block.lang, fontSize = 11.sp, fontFamily = ArkMonoFamily, color = p.textTertiary)
             Text(
-                block.code, fontSize = 12.sp, lineHeight = 18.sp, fontFamily = ArkMonoFamily, color = p.textPrimary,
+                shown, fontSize = 12.sp, lineHeight = 18.sp, fontFamily = ArkMonoFamily, color = p.textPrimary,
                 softWrap = false, modifier = Modifier.horizontalScroll(rememberScrollState())
             )
         }
@@ -155,7 +168,7 @@ internal fun tableColumnWidths(rows: List<List<String>>): List<Int> {
 }
 
 @Composable
-private fun MdTable(block: MdBlock.Table, fmt: (String) -> AnnotatedString) {
+private fun MdTable(block: MdBlock.Table, fmtAt: (String, Int) -> AnnotatedString) {
     val p = ArkColors.current
     val widths = remember(block) { tableColumnWidths(block.rows) }
     Column {
@@ -168,7 +181,7 @@ private fun MdTable(block: MdBlock.Table, fmt: (String) -> AnnotatedString) {
                     Row(Modifier.background(if (i == 0) p.subtleFill else p.surface)) {
                         row.forEachIndexed { j, cell ->
                             Text(
-                                fmt(cell), fontSize = 13.sp, fontFamily = ArkSansFamily, maxLines = 1, softWrap = false,
+                                fmtAt(cell, i * row.size + j), fontSize = 13.sp, fontFamily = ArkSansFamily, maxLines = 1, softWrap = false,
                                 fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
                                 color = if (i == 0) p.textSecondary else p.textPrimary,
                                 modifier = Modifier.width(widths[j].dp).padding(horizontal = 10.dp, vertical = 7.dp)
