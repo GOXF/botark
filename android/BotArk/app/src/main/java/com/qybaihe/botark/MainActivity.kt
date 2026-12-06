@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.PlatformId
+import com.qybaihe.botark.ui.components.GoxfUpdatePrompt
 import com.qybaihe.botark.ui.screens.AddBotPickerSheet
 import com.qybaihe.botark.ui.screens.AddHermesDialog
 import com.qybaihe.botark.ui.screens.AddStandaloneWebBotSheet
@@ -242,6 +243,8 @@ private fun BotArkRoot(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (activeBotId == null) 72.dp else 0.dp)
         )
     }
+
+    GoxfUpdatePrompt()
 
     if (showScanner) {
         QRScannerSheet(

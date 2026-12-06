@@ -29,6 +29,28 @@ jobs:
       - run: npm run build
       - run: npm run build:site
 
+  android:
+    # GOXF: the Android app (android/BotArk) — unit tests + a debug APK, kept 3 days for a quick install test.
+    name: Android (test & debug APK)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android/BotArk
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: botark-android-debug
+          retention-days: 3
+          if-no-files-found: error
+          path: android/BotArk/app/build/outputs/apk/debug/*.apk
+
   package:
     name: Package (${{ matrix.os }})
     needs: verify
