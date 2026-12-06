@@ -1,0 +1,24 @@
+> 基线：goxf/portable `f22dc26`（2026-12-06）。用户 2026-12-06 17:07 北京：Tailscale 和服务器中转两种都要做。参考 BytePioneer-AI/codex-host docs/product/web-remote-access.md（LGPL-3.0，只借思路）。
+
+# 手机出门也能连电脑
+
+## 现状
+局域网 http + WebSocket 直连（`mobileSyncServer.ts`），配对二维码里列出 Wi-Fi 地址和 Tailscale 100.x 地址；安卓重连时 `probeBestHost` 逐个试。连不上时只显示缓存的最后一份快照。
+
+## 参考项目怎么做（CodexHost）
+同一 Wi-Fi（HTTP 明文）、Tailscale IP / Tailscale HTTPS（推荐，只有自己设备）、加密中转（电脑主动连中转，TLS 在电脑上解开）、Cloudflare Tunnel、frp + nginx。都要访问令牌；连接设备页可选方式、二维码带令牌、可重新生成令牌、可一键停止远程访问。
+
+## 方案 A：Tailscale（先做）
+1. 电脑设置页「手机连接」显示当前可用方式：Wi-Fi 地址、Tailscale 地址（没装时提示去装）。
+2. 电脑新增 Tailscale 地址后提示「重新配对」或自动把新地址推给已配对手机。
+3. 安卓连接状态显示当前走的是 Wi-Fi 还是 Tailscale。
+4. 真机验证：手机关 Wi-Fi 用流量，经 Tailscale 收发消息。
+
+## 方案 B：服务器中转
+1. 服务器（香港，已有 frps + Caddy）新加一个站点，如 `botark-m.haisiku.com`：Caddy 自动 HTTPS → frp → 开发机/用户电脑的同步端口。需要 DNS 记录和服务器改动，**动之前要用户同意并备份 Caddyfile、frps.toml**。
+2. 电脑端：配置「公网地址」，配对二维码加入 `https://` 地址；只接受带令牌的请求，失败限速。
+3. 安卓：支持 https/wss 地址（现在写死 http/ws），探测顺序 Wi-Fi → Tailscale → 公网。
+4. 信任边界：TLS 在服务器 Caddy 解开，服务器能看到内容（服务器是用户自己的）。以后可改成 TLS 在电脑上解开。
+
+## 进度与交接
+- 负责：Hark/GOXF · 预计方案 A 代码 2026-12-06 19:30 北京，方案 B 代码 21:00 北京（服务器部分等用户同意）
