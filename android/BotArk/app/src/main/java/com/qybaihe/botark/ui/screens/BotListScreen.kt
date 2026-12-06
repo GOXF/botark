@@ -654,7 +654,7 @@ private fun EditorialBotGroupCard(
 }
 
 @Composable
-private fun EditorialBotRow(
+internal fun EditorialBotRow(
     bot: SyncedBot,
     state: BotArkUiState,
     onClick: () -> Unit

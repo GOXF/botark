@@ -93,6 +93,8 @@ import com.qybaihe.botark.ui.components.BotAvatar
 import com.qybaihe.botark.ui.components.PlatformBadgePill
 import com.qybaihe.botark.ui.components.PlatformIcon
 import com.qybaihe.botark.ui.components.decodeBase64Image
+import com.qybaihe.botark.ui.components.openChatFile
+import com.qybaihe.botark.ui.components.openChatLink
 import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.ui.theme.ArkMonoFamily
 import com.qybaihe.botark.ui.theme.ArkSansFamily
@@ -116,7 +118,9 @@ fun ChatScreen(
     onSend: (SyncedBot, String, List<MobileOutboundAttachment>) -> Unit,
     onStop: (SyncedBot) -> Unit,
     onNewSession: (SyncedBot) -> Unit,
-    onDecideApproval: (PendingApprovalItem, String) -> Unit
+    onDecideApproval: (PendingApprovalItem, String) -> Unit,
+    canRetry: (SyncedMessage) -> Boolean = { false },
+    onRetry: (SyncedBot, SyncedMessage) -> Unit = { _, _ -> }
 ) {
     val palette = ArkColors.current
     val context = LocalContext.current
@@ -297,7 +301,14 @@ fun ChatScreen(
                                     attachError = "视频正在同步，请稍候重试"
                                 }
                             }
-                        }
+                        },
+                        onOpenFile = { part ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) { openChatFile(context, part) }?.let { attachError = it }
+                            }
+                        },
+                        onOpenLink = { url -> if (!openChatLink(context, url)) attachError = "打不开这个链接" },
+                        onRetry = if (canRetry(msg)) ({ onRetry(bot, msg) }) else null
                     )
                 }
             }
@@ -592,193 +603,6 @@ private fun PendingAttachmentChip(
     }
 }
 
-@Composable
-private fun MessageBubbleRow(
-    message: SyncedMessage,
-    onOpenImage: (ImageBitmap) -> Unit,
-    onOpenVideo: (SyncedMediaPart) -> Unit
-) {
-    val palette = ArkColors.current
-    Row(
-        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.widthIn(max = 314.dp)
-        ) {
-            if (!message.tools.isNullOrEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    message.tools.forEach { ToolCallPill(it) }
-                }
-            }
-
-            if (!message.media.isNullOrEmpty()) {
-                message.media.forEach { part ->
-                    val lowerPath = part.path.lowercase()
-                    val isVideoPart = part.kind == "video" ||
-                        part.mimeType?.startsWith("video/") == true ||
-                        lowerPath.startsWith("data:video/") ||
-                        lowerPath.endsWith(".mp4") ||
-                        lowerPath.endsWith(".mov") ||
-                        lowerPath.endsWith(".webm")
-                    when {
-                        part.kind == "image" || (!isVideoPart && lowerPath.startsWith("data:image/")) -> {
-                            val bmp = remember(part.path) { decodeBase64Image(part.path) }
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = part.name,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .widthIn(max = 232.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .border(0.8.dp, palette.hairline, RoundedCornerShape(14.dp))
-                                        .clickable { onOpenImage(bmp) }
-                                )
-                            } else {
-                                val syncing = !part.path.startsWith("data:")
-                                MediaCardPill(
-                                    title = part.name ?: part.path.substringAfterLast('/'),
-                                    subtitle = if (syncing) "正在从工作区同步图片..." else "图片附件",
-                                    isSyncing = syncing,
-                                    isVideo = false,
-                                    onClick = null
-                                )
-                            }
-                        }
-                        isVideoPart -> {
-                            val ready = part.path.startsWith("data:video/")
-                            MediaCardPill(
-                                title = part.name ?: part.path.substringAfterLast('/'),
-                                subtitle = if (ready) "点击播放视频" else "正在同步视频...",
-                                isSyncing = !ready,
-                                isVideo = true,
-                                onClick = if (ready) ({ onOpenVideo(part) }) else null
-                            )
-                        }
-                        else -> {
-                            MediaCardPill(
-                                title = part.name ?: part.path.substringAfterLast('/'),
-                                subtitle = part.mimeType ?: "文件附件",
-                                isSyncing = false,
-                                isVideo = false,
-                                onClick = null
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (message.text.isNotEmpty()) {
-                val bubbleShape = RoundedCornerShape(
-                    topStart = 18.dp,
-                    topEnd = 18.dp,
-                    bottomStart = if (message.isUser) 18.dp else 6.dp,
-                    bottomEnd = if (message.isUser) 6.dp else 18.dp
-                )
-                val formatted = remember(message.text) { renderInlineBold(message.text) }
-                Text(
-                    text = formatted,
-                    fontSize = 13.8.sp,
-                    fontFamily = ArkSansFamily,
-                    lineHeight = 20.5.sp,
-                    color = if (message.isUser) palette.onInk else palette.textPrimary,
-                    modifier = Modifier
-                        .shadow(4.dp, bubbleShape, ambientColor = Color.Black.copy(alpha = 0.06f))
-                        .clip(bubbleShape)
-                        .background(if (message.isUser) palette.ink else palette.surface)
-                        .then(
-                            if (message.isUser) Modifier else Modifier.border(0.8.dp, palette.hairline, bubbleShape)
-                        )
-                        .padding(horizontal = 13.dp, vertical = 10.dp)
-                )
-            }
-
-            if (!message.error.isNullOrEmpty()) {
-                Text(text = message.error, fontSize = 11.sp, color = palette.rose)
-            } else if (message.isUser && message.delivery == "sending") {
-                Text("发送中", fontSize = 10.sp, fontFamily = ArkMonoFamily, color = palette.textTertiary)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaCardPill(
-    title: String,
-    subtitle: String,
-    isSyncing: Boolean,
-    isVideo: Boolean,
-    onClick: (() -> Unit)?
-) {
-    val palette = ArkColors.current
-    val shape = RoundedCornerShape(14.dp)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-        modifier = Modifier
-            .widthIn(max = 240.dp)
-            .clip(shape)
-            .background(palette.surface)
-            .border(0.8.dp, palette.hairline, shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 11.dp, vertical = 8.5.dp)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(if (isVideo) palette.ink else palette.subtleFill)
-        ) {
-            when {
-                isSyncing -> CircularProgressIndicator(
-                    strokeWidth = 1.6.dp,
-                    color = if (isVideo) palette.onInk else palette.accent,
-                    modifier = Modifier.size(14.dp)
-                )
-                isVideo -> Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = palette.onInk,
-                    modifier = Modifier.size(17.dp)
-                )
-                subtitle.contains("图片") -> Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(15.dp)
-                )
-                else -> Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = title.ifBlank { "媒体附件" },
-                fontSize = 12.sp,
-                fontFamily = ArkSansFamily,
-                fontWeight = FontWeight.Medium,
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                fontSize = 10.5.sp,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 private fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
     val cr = context.contentResolver
@@ -883,71 +707,6 @@ private fun materializeVideoFile(context: Context, part: SyncedMediaPart): File?
     }.getOrNull()
 }
 
-private fun renderInlineBold(raw: String): AnnotatedString = buildAnnotatedString {
-    val parts = raw.split("**")
-    parts.forEachIndexed { index, part ->
-        if (index % 2 == 1) {
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(part) }
-        } else {
-            append(part)
-        }
-    }
-}
-
-@Composable
-private fun ToolCallPill(tool: SyncedToolCall) {
-    val palette = ArkColors.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(palette.surface)
-            .border(0.8.dp, palette.hairline, CircleShape)
-            .padding(horizontal = 9.dp, vertical = 4.5.dp)
-    ) {
-        when (tool.status) {
-            "running" -> CircularProgressIndicator(
-                strokeWidth = 1.6.dp,
-                color = palette.accent,
-                modifier = Modifier.size(11.dp)
-            )
-            "completed" -> Icon(
-                Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = palette.emerald,
-                modifier = Modifier.size(12.dp)
-            )
-            "errored", "failed" -> Icon(
-                Icons.Rounded.Close,
-                contentDescription = null,
-                tint = palette.rose,
-                modifier = Modifier.size(12.dp)
-            )
-            else -> Icon(
-                Icons.Rounded.Terminal,
-                contentDescription = null,
-                tint = palette.textSecondary,
-                modifier = Modifier.size(11.dp)
-            )
-        }
-        Text(
-            text = tool.name,
-            fontSize = 10.5.sp,
-            fontFamily = ArkMonoFamily,
-            color = palette.textPrimary
-        )
-        if (!tool.summary.isNullOrBlank()) {
-            Text(
-                text = tool.summary,
-                fontSize = 11.sp,
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @Composable
 private fun InlineApprovalCard(
