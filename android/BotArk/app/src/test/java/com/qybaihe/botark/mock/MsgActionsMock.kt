@@ -80,12 +80,8 @@ private val botMenu = ownMenu.take(3)
 
 @Composable
 private fun MenuMock() {
-    val p = ArkColors.current
     Box(Modifier.fillMaxSize()) {
-        MaScreen("#92 · 长按气泡：自己的消息 4 项，Bot 的消息没有撤回", composer = { MaComposerRow("") }) {
-            MaTextBubble("把周报整理成网页和 PDF", isUser = true)
-            MaTextBubble("好的，正在整理。", isUser = false)
-        }
+        MaScreen("#92 · 长按气泡：自己的消息 4 项，Bot 的消息没有撤回", composer = { MaComposerRow("") }) {}
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxSize().background(MaScrim).padding(horizontal = 14.dp, vertical = 64.dp)
