@@ -21,6 +21,11 @@ describe('classifyFailure', () => {
   })
   it('AdapterError 按 code 判定，不看文字', () => {
     expect(failureKindOf(new AdapterError('timeout', '额度不足'))).toBe('transient')
+    // network 错误里包着平台原话（Cue、Antigravity 等）：额度、限流、登录、受限照原话认，其余算临时错误
+    expect(failureKindOf(new AdapterError('network', 'You have reached your usage limit'))).toBe('quota')
+    expect(failureKindOf(new AdapterError('network', '请求过于频繁，请稍后再试'))).toBe('rate-limit')
+    expect(failureKindOf(new AdapterError('network', 'Aborted'))).toBe('transient')
+    expect(failureKindOf(new AdapterError('network', '服务器错误 500'))).toBe('transient')
     expect(failureKindOf(new AdapterError('no-reply', 'quota'))).toBe('app')
     expect(failureKindOf(new AdapterError('not-connected', 'x'))).toBe('auth')
     expect(failureKindOf(new Error('Session expired'))).toBe('auth')
