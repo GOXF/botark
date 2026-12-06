@@ -8,6 +8,7 @@ import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
 import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
 import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
+import { QUIET_LINE } from './quietReply'
 
 export interface RoomMember {
   botId: string
@@ -348,6 +349,31 @@ function sharedAsk(room: CollabRoom, member: RoomMember, trigger?: RoomMessage):
   return 'This message names several members at once. Answer only the part that is for you; do not hand it on to anyone else, and do not post a bare acknowledgement such as "got it".'
 }
 
+const everyoneMention = new RegExp(`${mentionStartPattern}(?:全体成员|全体|所有人|大家|all|everyone)(?![\\p{Script=Latin}\\p{N}_])`, 'iu')
+const codeOrQuote = /```[\s\S]*?(?:```|$)|`[^`\n]*`|^[\p{Zs}\t]*>[^\n]*/gmu
+
+/** 「@全体 / @所有人 / @all / @everyone」（代码和引用里的不算）。 */
+export function mentionsEveryone(text: string): boolean {
+  return everyoneMention.test(text.replace(codeOrQuote, ' '))
+}
+
+/** GOXF 静默：用户这条消息直接点了这位成员（@ 了他，或引用了他的消息）。 */
+export function userAddressed(trigger: RoomMessage | undefined, member: Pick<RoomMember, 'botId'>, members: ReadonlyArray<RoomMember>): boolean {
+  if (!trigger || !isHumanRoomMessage(trigger)) return false
+  return mentions(trigger.text, members).some((m) => m.botId === member.botId) ||
+    Boolean(trigger.references?.some((ref) => ref.fromBotId === member.botId))
+}
+
+/**
+ * GOXF 静默：默认调度里这一轮能不能给「只回 [[NO_REPLY]]」这句。
+ * 只在用户 @全体 / @所有人 广播、又没单独点这位时给（PR #81 收窄：被单独派活、被选中作唯一回答者的都必须回）。
+ * 总控、Hark、工具结果、成员之间转来的都不给。
+ */
+export function quietAllowed(room: CollabRoom, member: RoomMember, trigger?: RoomMessage): boolean {
+  if (!trigger || trigger.notice || member.botId === room.coordinatorId || refusesRoomFrame(member.platform)) return false
+  return isHumanRoomMessage(trigger) && mentionsEveryone(trigger.text) && !userAddressed(trigger, member, room.members)
+}
+
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
@@ -399,6 +425,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
     sharedAsk(room, member, trigger),
+    quietAllowed(room, member, trigger) && QUIET_LINE,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
     memory,
     context

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
+import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
 import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
@@ -456,6 +457,8 @@ type RoomRun = {
   /** The running turn queue and who is answering now, so a follow-up can join this round. */
   queue?: RoomQueueItem[]
   speaker?: RoomMember
+  /** GOXF 谁在忙：工作流这一批同时发言的成员（并行 / 接力同一跳）。 */
+  batch?: RoomMember[]
   /** GOXF #75: set while paused; the run waits on it before sending the next turn. */
   pause?: { promise: Promise<void>; release: () => void; at: number; posts: RoomMessage[] }
 }
@@ -480,6 +483,29 @@ export function roomSlackDestination(room: CollabRoom): SlackDestination | undef
 
 function update(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
+}
+
+/** GOXF 谁在忙：本轮回复中 / 排队的其他成员（quietReply.ts）。 */
+function busyNow(roomId: string, member: RoomMember) {
+  const run = runs.get(roomId)
+  if (!run) return []
+  return busyMembers(member, run.batch ?? (run.speaker ? [run.speaker] : []), (run.queue ?? []).map((q) => q.member))
+}
+
+/** GOXF 静默：成员只回了 [[NO_REPLY]]——不发进群，游标照常前进，在本轮的消息下记「@X 没有补充」。 */
+function markQuiet(id: string, member: RoomMember, reply: { sessionId?: string; hermesSessionKey?: string; contextFingerprint?: string }, routeMessageId: string) {
+  const step: RouteStep = { botId: member.botId, name: member.name, seat: 'member', reason: 'quiet' }
+  useRooms.setState((s) => ({
+    rooms: s.rooms.map((r) => r.id === id ? {
+      ...r,
+      messages: r.messages.map((m) => m.id === routeMessageId ? withRoute(m, step) : m),
+      members: r.members.map((m) => m.botId === member.botId ? {
+        ...m, cursor: reply.sessionId || reply.hermesSessionKey ? r.messages.length : 0,
+        sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+      } : m)
+    } : r),
+    liveReplies: { ...s.liveReplies, [id]: undefined }
+  }))
 }
 
 function recordHandoff(roomId: string, post: RoomMessage, botId: string) {
@@ -901,7 +927,8 @@ function watchLateReply(
     stop()
     const room = roomById(roomId)
     if (!room) return
-    const joined = joinReplyParts([...texts.values()].filter((t) => !isTransientReply(t)), postedBodies(room.messages, member.botId))
+    // GOXF 静默：迟到的 [[NO_REPLY]] 不发；夹带的标记去掉。
+    const joined = stripQuietMarker(joinReplyParts([...texts.values()].filter((t) => !isTransientReply(t)), postedBodies(room.messages, member.botId)))
     const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
     const text = classified?.text.trim()
     const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
@@ -1099,6 +1126,9 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
       const team = teamStatusBlock(snapshotMembers(room.members, member.botId))
       if (team) prompt += '\n\n' + team
     }
+    // GOXF 谁在忙：Hark 走普通助手框架，不加。
+    const busy = refusesRoomFrame(member.platform) ? '' : busyLine(busyNow(room.id, member))
+    if (busy) prompt += '\n\n' + busy
     if (refusesRoomFrame(member.platform)) {
       // Hark refuses another app's tool protocol: upstream's plain-language frame (in turnPrompt)
       // plus the hardened workspace portal it can reach with its own web tools.
@@ -1158,7 +1188,10 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     // GOXF #67: placeholder bubbles (正在思考… / Thinking…) are not the reply; a reply that is only placeholders is unfinished.
     const parts = [...replies.values()]
     const settled = parts.filter((part) => !isTransientReply(part))
-    const text = joinReplyParts(settled, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    const joined = joinReplyParts(settled, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    // GOXF 静默：整条只有 [[NO_REPLY]] 不算「没收到回复」；夹带的标记去掉后照常发。
+    const quiet = isQuietReply(joined) && !media.length && widgets.empty
+    const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
     if (!text && !media.length && widgets.empty) {
       watchLateReply(room.id, member, adapter, conversationId, trigger.id)
       // Delivered either way: never resend, the platform may still be writing.
@@ -1169,7 +1202,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     const tail = [...incoming.values()].findLast((m) => m.text.trim())?.text
     const finalBubble = member.platform === 'grok' && tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {
-      text, finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
+      text, quiet, finalBubble: quiet ? undefined : finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
       contextFingerprint: roomContextFingerprint(room, member.botId, resolvedSessionId ?? hermesSessionKey) || undefined,
       mediaSource: roomMediaSource([...incoming.values()], member, resolvedSessionId),
       tools: [...tools.values()], media, widgets: widgets.snapshot()
@@ -1299,6 +1332,8 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
         return false
       }
       turns += batch.length
+      const run = runs.get(id)
+      if (run) run.batch = batch
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: batch.map((m) => m.name).join('、') },
         turnProgress: { ...s.turnProgress, [id]: undefined }
@@ -1361,6 +1396,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
       }))
     },
     setError: (text) => setError(id, text),
+    quiet: (member, reply) => markQuiet(id, member, reply as Awaited<ReturnType<typeof memberReply>>, trigger.id),
     notice: (text) => update(id, (r) => ({
       ...r, messages: [...r.messages, { id: createId('post'), author: 'BotArk', notice: true, text, createdAt: Date.now() }]
     }))
@@ -1601,6 +1637,11 @@ export async function submitBrief(
         if (pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
       }
       signal.throwIfAborted()
+      // GOXF 静默：只回了 [[NO_REPLY]]，不发、不算失败，记在本轮「谁来答」那行。
+      if (reply.quiet) {
+        markQuiet(id, member, reply, routeId)
+        continue
+      }
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
