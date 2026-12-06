@@ -90,10 +90,11 @@ private fun MdBlockView(block: MdBlock, onOpenLink: (String) -> Unit, onCopyCode
     val fmt: (String) -> AnnotatedString = { raw -> inlineAnnotated(raw, p.accent, p.subtleFill, onOpenLink) }
     when (block) {
         is MdBlock.Heading -> {
-            val size = when (block.level) { 1 -> 16; 2 -> 15; else -> 14 }
+            // Same steps as the approved mock: top heading 15 SemiBold, lower ones 14 SemiBold.
+            val size = when (block.level) { 1 -> 16; 2, 3 -> 15; else -> 14 }
             Text(
                 fmt(block.text), fontSize = size.sp, lineHeight = (size + 6).sp,
-                fontWeight = if (block.level <= 2) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontFamily = ArkSansFamily, color = p.textPrimary
             )
         }
