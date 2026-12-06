@@ -23,7 +23,7 @@ import {
   type MobileSendResult,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
-  type PairedMobileDeviceView
+  type PairedMobileDeviceView,
   MOBILE_CAPS_HEADER,
   MOBILE_CAP_OPEN_PLATFORMS,
   hasMobileCap,
