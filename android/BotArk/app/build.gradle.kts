@@ -16,8 +16,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI stamps these (goxf-portable.yml); local builds keep the defaults and skip the update check.
-        versionCode = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 19
-        versionName = (findProperty("goxfVersionName") as String?) ?: "0.18.0"
+        versionCode = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 20
+        versionName = (findProperty("goxfVersionName") as String?) ?: "0.19.0"
         buildConfigField("String", "GOXF_TAG", "\"${findProperty("goxfTag") ?: ""}\"")
         buildConfigField("String", "GOXF_BUILT_AT", "\"${findProperty("goxfBuiltAt") ?: ""}\"")
 
