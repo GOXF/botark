@@ -34,12 +34,17 @@ export function classifyFailure(detail: string, source: FailureSource = 'platfor
   return 'unknown'
 }
 
-/** 从抛出的错误判定：AdapterError 按 code，不看文字。 */
+/** 从抛出的错误判定：AdapterError 按 code；network 里带平台原话的，先看原话是不是额度、限流、登录、受限。 */
 export function failureKindOf(error: unknown): FailureKind {
   if (error instanceof AdapterError) {
     switch (error.code) {
-      case 'network':
       case 'timeout': return 'transient'
+      case 'network': {
+        // 不少适配器把平台原话包在 network 错误里抛（Cue、Antigravity…），额度/限流/登录/受限要从原话认出来，
+        // 否则会被当成临时错误自动重发（2026-12-06 假平台 coordinator-quota-backup 发现）。
+        const said = classifyFailure(error.message)
+        return said === 'quota' || said === 'rate-limit' || said === 'auth' || said === 'restricted' ? said : 'transient'
+      }
       case 'not-connected': return 'auth'
       case 'unknown-account':
       case 'unsupported':
