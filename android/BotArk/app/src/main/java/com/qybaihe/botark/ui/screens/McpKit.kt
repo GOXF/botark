@@ -92,14 +92,17 @@ internal fun MxChevron() {
     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ArkColors.current.textTertiary, modifier = Modifier.size(20.dp))
 }
 
-/** Switch: on-state green like the desktop SwitchPill; [enabled] = false is drawn flat and ignores taps. */
+/**
+ * Switch: on-state green like the desktop SwitchPill; [enabled] = false is drawn flat and ignores taps.
+ * [locked]: the phone may not flip it (e.g. 每条先问我 on) — keeps showing its state, faded, and ignores taps.
+ */
 @Composable
-internal fun MxSwitch(on: Boolean, enabled: Boolean = true, onToggle: () -> Unit = {}) {
+internal fun MxSwitch(on: Boolean, enabled: Boolean = true, locked: Boolean = false, onToggle: () -> Unit = {}) {
     val p = ArkColors.current
-    val track = when { !enabled -> p.subtleFill; on -> p.emerald; else -> p.hairline }
+    val track = when { !enabled -> p.subtleFill; on && locked -> p.emerald.copy(alpha = 0.45f); on -> p.emerald; else -> p.hairline }
     Box(
         Modifier.size(42.dp, 24.dp).clip(CircleShape).background(track)
-            .then(if (enabled) Modifier.clickable(onClick = onToggle) else Modifier).padding(2.dp)
+            .then(if (enabled && !locked) Modifier.clickable(onClick = onToggle) else Modifier).padding(2.dp)
     ) {
         Box(Modifier.align(if (on) Alignment.CenterEnd else Alignment.CenterStart).size(20.dp).clip(CircleShape).background(if (enabled) p.porcelain else p.surface))
     }
@@ -116,7 +119,7 @@ internal fun MxSwitchRow(title: String, sub: String?, on: Boolean, enabled: Bool
             if (locked != null) Text(locked, fontSize = 12.sp, fontFamily = ArkSansFamily, color = p.textTertiary)
         }
         Spacer(Modifier.width(10.dp))
-        MxSwitch(on, enabled && locked == null, onToggle)
+        MxSwitch(on, enabled, locked = locked != null, onToggle = onToggle)
     }
 }
 
