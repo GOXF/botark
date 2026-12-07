@@ -6,6 +6,7 @@ import type { ChatMessage } from '@/types'
 import type { MobileSendCommand, MobileSendResult, MobileSyncedMessage } from '@shared/mobileSync'
 import { createId } from '@shared/id'
 import { useBotStore } from '@/store/botStore'
+import { rememberVia, viaFor } from './mcpVia'
 import { clearIgnoreNote, IGNORE_NOTE, isRecalled, recallMessage, stripIgnoreNote, useRecall } from '@/components/chat/goxfRecall'
 
 /** Same id the desktop's 引用回复 stores (Grok entries lose their local prefix). */
@@ -28,6 +29,7 @@ export function queueFromMobile(command: MobileSendCommand): MobileSendResult {
     ...(replyToId ? { replyToId } : {})
   })
   if (result.ok && pending) clearIgnoreNote(command.botId)
+  if (result.ok && command.via) rememberVia(command.botId, result.messageId, command.text, command.via)
   return result
 }
 
@@ -83,11 +85,13 @@ export function recallFromMobile(botId: string, messageId: string): boolean {
 }
 
 /** Snapshot fields for #92: quote, recall flag, and the text without the 撤回 note. */
-export function mobileMessageExtras(m: ChatMessage): Pick<MobileSyncedMessage, 'text' | 'replyToId' | 'replyQuote' | 'recalled'> {
+export function mobileMessageExtras(m: ChatMessage): Pick<MobileSyncedMessage, 'text' | 'replyToId' | 'replyQuote' | 'recalled' | 'via'> {
   const recalled = m.role === 'user' && isRecalled(useRecall.getState().recalled[m.botId], m)
+  const via = viaFor(m) // #96
   return {
     text: m.role === 'user' ? stripIgnoreNote(m.text) : m.text,
     ...(m.replyQuote ? { replyQuote: m.replyQuote, ...(m.replyToId ? { replyToId: m.replyToId } : {}) } : {}),
-    ...(recalled ? { recalled: true as const } : {})
+    ...(recalled ? { recalled: true as const } : {}),
+    ...(via ? { via } : {})
   }
 }

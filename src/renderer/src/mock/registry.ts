@@ -32,6 +32,7 @@ import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
 import { P94D1SessionsMock, P94D3OptionsMock, P94D4CardsMock } from './mocks/p94-phone-sessions-widgets'
 import { P94RDesktopMock } from './mocks/p94r-desktop-real'
 import { P96D1SettingsMock, P96D2OffMock, P96D3ChatMock } from './mocks/p96-mcp-control'
+import { P96RChatMock, P96ROffMock, P96RSettingsMock, P96RSwitchMock } from './mocks/p96r-mcp-real'
 import { V39CanvasBriefPickerMock } from './mocks/v39-canvas-brief-picker'
 import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
@@ -82,5 +83,9 @@ export const MOCKS: Record<string, ComponentType> = {
   'p96-d1-settings': P96D1SettingsMock,
   'p96-d2-off': P96D2OffMock,
   'p96-d3-chat': P96D3ChatMock,
+  'p96r-d-settings': P96RSettingsMock,
+  'p96r-d-off': P96ROffMock,
+  'p96r-d-chat': P96RChatMock,
+  'p96r-d-switch': P96RSwitchMock,
   'v39-canvas-brief-picker': V39CanvasBriefPickerMock
 }

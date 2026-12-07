@@ -1,6 +1,7 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { desktopPickOption } from '@/services/mobileSyncSessions'
 import { PhonePickNote } from './PhoneSyncNotes'
+import { McpViaNote } from './McpChatNotes'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { copyImageSrc } from '@/lib/goxfCopyImage'
@@ -1447,6 +1448,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
             )}
           </div>
         ))}
+      {mine && <McpViaNote message={message} />}
 
       {/* 3b. Inline shortcut pill when assistant mentions in-page Secure Vault / Cloud Browser (#34) */}
       {needsInlineSessionShortcut && (

@@ -185,7 +185,7 @@ export class McpHttp {
     // Settings may have been lowered while waiting.
     const now = control.getSettings()
     if (!now.enabled || now.access !== 'send') return toolText('权限已在等待时被降为只读', true)
-    const tag = outcome.approvedBy === 'auto' ? '无需确认' : '已允许'
+    const tag = outcome.approvedBy === 'auto' ? '无需确认' : outcome.approvedBy === 'phone' ? '手机上允许' : '电脑上允许'
     if (kind !== 'send') {
       this.deps.command({ kind: kind === 'retry' ? 'retryMessage' : 'recallMessage', botId: bot.id, messageId })
       log(`${verb} ${bot.name}`, tag, 'ok')

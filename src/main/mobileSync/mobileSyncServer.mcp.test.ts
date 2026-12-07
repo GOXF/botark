@@ -87,7 +87,7 @@ describe('MobileSyncServer #96 MCP', () => {
       expect(await call).not.toHaveProperty('isError')
       expect(sends).toHaveLength(1)
       expect(sends[0]!.via).toMatchObject({ client: 'Claude', approvedBy: 'phone' })
-      expect(server.getState().mcp?.log[0]).toMatchObject({ text: '发消息给 Gemini 研究员', tag: '已允许' })
+      expect(server.getState().mcp?.log[0]).toMatchObject({ text: '发消息给 Gemini 研究员', tag: '手机上允许' })
     } finally { await server.stop() }
   })
 
