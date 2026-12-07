@@ -78,6 +78,31 @@ describe('GOXF: secure_screen key asks (2026-11-30)', () => {
     }
   })
 
+  it('a card screen gets its own fields, in order, cvv hidden (2026-12-07)', () => {
+    const [ask] = pendingHarkAsks([screenAsk({ type: 'card', scope: 'oracle.com', label: '甲骨文绑定用卡' }, [
+      { type: 'text', text: '绑卡时会预授权' },
+      { type: 'text_input', id: 'name', placeholder: '全名' },
+      { type: 'text_input', id: 'number', placeholder: '卡号' },
+      { type: 'text_input', id: 'expiry', placeholder: '有效期 MM/YY' },
+      { type: 'text_input', id: 'cvv', placeholder: 'CVV' },
+      { type: 'text_input', id: 'zip', placeholder: '邮政编码' },
+      { type: 'button', id: 'submit' }
+    ])])
+    expect(ask!.card).toEqual({ scope: 'oracle.com', label: '甲骨文绑定用卡', type: 'card', fields: [
+      { id: 'name', label: '全名', secret: false }, { id: 'number', label: '卡号', secret: false },
+      { id: 'expiry', label: '有效期 MM/YY', secret: false }, { id: 'cvv', label: 'CVV', secret: true },
+      { id: 'zip', label: '邮政编码', secret: false }
+    ] })
+    expect(ask!.secret).toBeUndefined()
+    expect(ask!.login).toBeUndefined()
+    expect(ask!.hint).toBe('绑卡时会预授权')
+  })
+
+  it('a card screen with no inputs, or a key screen, gets no card form', () => {
+    expect(pendingHarkAsks([screenAsk({ type: 'card' }, [{ type: 'text', text: 'x' }])])[0]!.card).toBeUndefined()
+    expect(pendingHarkAsks([screenAsk({ type: 'api_key' }, [{ type: 'input', id: 'value' }])])[0]!.card).toBeUndefined()
+  })
+
   it('a legacy 钥匙 ask is a key, not an approval', () => {
     const [ask] = pendingHarkAsks([{ id: 'a', requestId: 'r', prompt: 'bridge-prod 钥匙', domain: 'example.com', status: 'pending' }])
     expect(ask!.kind).toBe('credential')
