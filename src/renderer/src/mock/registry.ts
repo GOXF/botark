@@ -29,6 +29,7 @@ import { V37UiKitMock } from './mocks/v37-ui-kit'
 import { V37AppRoomMock, V37AppSettingsMock } from './mocks/v37-app'
 import { V38FileCardsMock } from './mocks/v38-file-cards'
 import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
+import { V39RoomCourtesyMock } from './mocks/v39-room-courtesy'
 import { P94D1SessionsMock, P94D3OptionsMock, P94D4CardsMock } from './mocks/p94-phone-sessions-widgets'
 import { P94RDesktopMock } from './mocks/p94r-desktop-real'
 import { V39CanvasBriefPickerMock } from './mocks/v39-canvas-brief-picker'
@@ -36,6 +37,7 @@ import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-part
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
 export const MOCKS: Record<string, ComponentType> = {
+  'v39-room-courtesy': V39RoomCourtesyMock,
   'v31-project-row': V31ProjectRowMock,
   'v17-tray': V17TrayMock,
   'v19-status-dot': V19StatusDotMock,

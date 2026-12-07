@@ -53,3 +53,11 @@ describe('fixture check: 发给平台的原文', () => {
     expect(checkRoom({ sentLastExcludes: { fb: ['第二条'] } }, { messages: [] }, sent)).toHaveLength(1)
   })
 })
+
+describe('fixture check: 客套行（#98）', () => {
+  it('courtesy 按顺序列出折成客套行的成员', () => {
+    const room = { messages: [{ author: '甲', authorBotId: 'a', text: '初稿' }, { author: '乙', authorBotId: 'b', text: '收到', courtesy: true }] }
+    expect(checkRoom({ courtesy: ['乙'] }, room, [])).toEqual([])
+    expect(checkRoom({ courtesy: [] }, room, [])).toHaveLength(1)
+  })
+})

@@ -12,6 +12,7 @@
  *   members    the room's member names afterwards (e.g. the 总控 joined)
  *   sentExcludes      per fake account, texts its first message must not contain (e.g. the middle of a long relay)
  *   sentLastIncludes / sentLastExcludes  the same for the last message it got (e.g. no 静默 line once @'d)
+ *   courtesy   names of the members whose replies were folded as courtesy lines (#98), in order
  *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
  */
 export function checkRoom(expect, room, sent) {
@@ -52,6 +53,10 @@ export function checkRoom(expect, room, sent) {
       const last = sent.findLast((s) => s.accountId === account)?.text ?? ''
       for (const t of texts) if (last.includes(t) !== want) problems.push(`${account} 收到的最后一条${want ? '应' : '不该'}含「${t}」`)
     }
+  }
+  if (expect.courtesy) {
+    const got = messages.filter((m) => m.courtesy).map((m) => m.author)
+    if (JSON.stringify(got) !== JSON.stringify(expect.courtesy)) problems.push(`客套行应为 ${expect.courtesy.join('、') || '（无）'}，实际 ${got.join('、') || '（无）'}`)
   }
   if (expect.members) {
     const got = (room?.members ?? []).map((m) => m.name)

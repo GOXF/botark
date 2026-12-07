@@ -47,6 +47,8 @@ export interface RoomMessage {
   attachments?: AttachmentMeta[]
   authorBotId?: string
   notice?: boolean
+  /** GOXF #98: only courtesy (收到 / 好的谢谢 / 👍) to another member — shown as one grey line, kept out of prompts. */
+  courtesy?: boolean
   final?: boolean
   handoffBotIds?: string[]
   localOnly?: boolean
@@ -393,7 +395,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
   const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
   const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId))
   const context = recent
-    .filter((m) => !m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text)))
+    .filter((m) => !m.authorBotId || (!m.courtesy && !isToolRequest(m.text) && !isTransientReply(m.text)))
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
@@ -418,7 +420,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
         ? 'Coordinate the human brief and assign work as needed. Teammates’ replies come back to you.'
         : 'Answer the administrator’s request. Your reply returns to the administrator for review.'
       : canDelegate ? 'Review, revise and choose a writer as needed.' : 'Reply to the human brief.',
-    SHORT_REPLY_RULE + CREDIT_RULE,
+    SHORT_REPLY_RULE + CREDIT_RULE + COURTESY_RULE,
     canDelegate && (
       'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
       'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
@@ -442,6 +444,8 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
 export const SHORT_REPLY_RULE =
   '请像在群里聊天一样简短回复：第一句直接给结论，全文不超过 5 句；如果需要长内容（报告、代码、表格），只写结论，并注明「详见附件」。'
 export const CREDIT_RULE = '别人做的事要点名是谁做的，不要说成是你做的。'
+/** GOXF #98（Tigerose / Orca「禁止客套回信」）：普通成员和总控座位都带；plainAssistant 照 #97 不加。 */
+export const COURTESY_RULE = '不要发只有「收到」「好的」「谢谢」这类没有内容的回复；也不要先发「我先查一下」这种进度说明，做完再一次性回复。'
 
 /**
  * The 总控 seat's frame: plain Chinese, the same on every platform (no tool protocol here; the
@@ -451,7 +455,7 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
   const topicStart = topicStartIndex(room)
   const from = Math.max(member.cursor, topicStart)
   const start = budgetStart(room.messages, from, member.botId)
-  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || (!isToolRequest(m.text) && !isTransientReply(m.text))))
+  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId) && (!m.authorBotId || (!m.courtesy && !isToolRequest(m.text) && !isTransientReply(m.text))))
   // Hark 等不认 [TOOL] 协议的平台不给查询说明（它们走工作区门户）。
   const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
     freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
@@ -469,6 +473,7 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
     `这条消息交给你：${seat.why}。你可以自己直接回答；需要成员做事时，在回复里写「@成员名 + 要他做的事」派给他，可以派给几位。`,
     '别人做的事要点名是谁做的（例如「@成员名 已完成……」），不要说成是你自己做的。',
     '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
+    COURTESY_RULE,
     `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
     triggerLine,
     memory,
