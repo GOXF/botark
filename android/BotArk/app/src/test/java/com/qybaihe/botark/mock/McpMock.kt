@@ -144,10 +144,10 @@ private fun AccessMock() {
         }
         McSection("最近操作")
         McCard {
-            McLogRow("12:21", "Claude 给「Gemini 研究员」发了一条", "你允许了", p.emerald)
+            McLogRow("12:21", "Claude 发消息给 Gemini 研究员", "已允许", p.emerald)
             McLogRow("12:20", "Claude 读了「周报第 48 周」最近 20 条")
             McLogRow("12:18", "Claude 列出了 Bot（6 个）")
-            McLogRow("12:05", "Hark 想撤回一条", "你拒绝了", p.rose)
+            McLogRow("12:05", "Hark 想撤回一条", "已拒绝", p.rose)
         }
     }
 }
@@ -156,7 +156,7 @@ private fun AccessMock() {
 private fun ConfirmMock() {
     val p = ArkColors.current
     Box(Modifier.fillMaxSize()) {
-        RdChatScreen("#96 · 确认：外部 AI 要发消息时弹底部卡片，不点 2 分钟后自动拒绝", top = { SsTopBar() }) {
+        RdChatScreen("#96 · 确认：外部 AI 要发消息时弹底部卡片", top = { SsTopBar() }) {
             MaTextBubble("把周报整理成网页和 PDF", isUser = true)
             MaTextBubble("整理好了，网页和 PDF 都在附件里。", isUser = false)
         }
@@ -234,7 +234,7 @@ private fun OfflineMock() {
 @Composable
 private fun ErrorsMock() {
     val p = ArkColors.current
-    McPage("#96 · 其它状态：电脑版本不支持 / 中转不通 / 口令被拒", "MCP 控制") {
+    McPage("#96 · 其它状态：电脑不支持 / 中转不通 / 口令被拒 / 发送失败", "MCP 控制") {
         McBanner(Icons.Rounded.SystemUpdate, p.amber, "电脑端还不支持 MCP 控制", "电脑上的 BotArk 版本较旧。更新电脑端后，这里自动出现开关。", action = "怎么更新")
         McBanner(Icons.Rounded.CloudOff, p.amber, "出门地址暂时不能用", "中转没连上，只能在同一 Wi-Fi 或 Tailscale 下用直连地址。")
         McBanner(Icons.Rounded.Key, p.rose, "有 AI 用旧口令连了 3 次被拒", "最近一次 12:05。如果是你自己的 AI，请重新复制口令；不认识就换新口令。", action = "换新口令")
