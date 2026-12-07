@@ -9,6 +9,8 @@ import {
   Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
+import { collabChain } from './collabChain'
+import { RoomChainDone } from './RoomCollabChain'
 import { ToolChips } from '@/components/chat/MessageBubble'
 import { MediaParts } from '@/components/chat/MediaPreview'
 import { formatClock } from '@/lib/format'
@@ -309,6 +311,8 @@ export const RoomTranscript = memo(function RoomTranscript({
 }) {
   const lastHumanId = messages.findLast((m) => isHumanRoomMessage(m) && !m.handoff)?.id
   const breaks = dayBreaks(messages)
+  // GOXF #103：一轮结束后，用户消息下收起成一行「本轮 N 棒」；进行中的那一轮在运行条上显示。
+  const running = useRooms((s) => Boolean(s.speakers[roomId]))
   return messages.map((message) => (
     <Fragment key={message.id}>
     {message.createdAt && breaks.has(message.id) && <RoomDayDivider at={message.createdAt} />}
@@ -324,6 +328,9 @@ export const RoomTranscript = memo(function RoomTranscript({
         onExport={onExport}
       />
     </RoomMessageShell>
+    {isHumanRoomMessage(message) && !message.handoff && !(running && message.id === lastHumanId) && (
+      <div className="mx-auto -mt-3 flex w-full max-w-[780px] justify-end"><RoomChainDone hops={collabChain(messages, message.id)} /></div>
+    )}
     {/* GOXF #69: the auto chat limit card sits under the message where the round stopped. */}
     <RoomRoundCapCard roomId={roomId} afterId={message.id} />
     </Fragment>
