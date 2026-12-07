@@ -25,6 +25,7 @@ import { DocumentCanvasPane } from './NativeDocumentDialog'
 import { ShareConversationDialog } from './ShareConversationDialog'
 import { t } from '@/lib/i18n'
 import { ChatApprovals } from './ApprovalCard'
+import { McpConfirmCards } from './McpChatNotes'
 
 const NO_MESSAGES: ChatMessage[] = []
 const NO_ACCOUNTS: BotAccount[] = []
@@ -285,6 +286,7 @@ export function ChatArea({
             {/* GOXF: browser card, approvals and asks share one dock under the messages. It is capped and
                 scrolls on its own, so however many piled up the composer always stays on screen. */}
             <div className="max-h-[45%] shrink-0 overflow-y-auto overscroll-contain">
+              <McpConfirmCards />
               {/* GOXF v10: Hark's browser sits at the end of the conversation, like hark.com. */}
               {bot.platformId === 'hark' && activeAccount && canSend && (
                 <HarkBrowserCard key={JSON.stringify([activeAccount.id, bot.activeSessionId])}

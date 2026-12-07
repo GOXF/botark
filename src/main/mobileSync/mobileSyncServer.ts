@@ -43,6 +43,8 @@ import {
 import { AUTH_LOCKED_MESSAGE, AuthFailureLimiter, type AuthLimiterOptions } from './mobileSyncAuthLimiter'
 import { HOST_RESCAN_INTERVAL_MS, discoverReachableHostEntries, sameHostSet } from './mobileSyncHosts'
 import { MobileSessionsHub } from './mobileSyncSessionsHub'
+import { MOBILE_CAP_MCP } from '@shared/mobileSyncMcp'
+import { McpHub, type McpHubDeps } from './mcp/mcpHub'
 import { MOBILE_CAP_SESSIONS, approvalKey, withoutSessionsWidgets, type InteractionRecord, type MobileQuery, type MobileQueryResult } from '@shared/mobileSyncSessions'
 
 export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
@@ -66,6 +68,8 @@ interface ClientSocket {
   openPlatforms: boolean
   /** #94: decodes sessions / options / cards / interactions. */
   sessions: boolean
+  /** #96: gets `mcp` events (pending confirmations). */
+  mcp: boolean
   awaitingPong: boolean
   ready: boolean
 }
@@ -112,6 +116,9 @@ export interface MobileSyncServerOptions {
   getRelay?: () => MobileRelayStatusView
   /** Failed pairing/token checks → /pair 429 lockout (defaults in mobileSyncAuthLimiter.ts). */
   authLimit?: Partial<AuthLimiterOptions>
+  /** #96 MCP 控制: where settings / the sealed token live (tests pass in-memory ones). */
+  mcpStore?: McpHubDeps['store']
+  mcpConfirmTtlMs?: number
 }
 
 export const MOBILE_SEND_UNCONFIRMED = {
@@ -176,6 +183,7 @@ export class MobileSyncServer {
   private readonly appVersion: string
   private readonly authLimiter: AuthFailureLimiter
   private readonly sessions: MobileSessionsHub
+  readonly mcp: McpHub
 
   constructor(options: MobileSyncServerOptions = {}) {
     this.options = options
@@ -199,6 +207,23 @@ export class MobileSyncServer {
       snapshot: () => this.latestSnapshot,
       onChange: (change) => {
         if (change) this.broadcastLiveEvent({ type: 'interaction', ...change })
+        this.emitState()
+      }
+    })
+    this.mcp = new McpHub({
+      store: options.mcpStore,
+      confirmTtlMs: options.mcpConfirmTtlMs,
+      limiter: new AuthFailureLimiter(options.authLimit),
+      appVersion: this.appVersion,
+      snapshot: () => this.latestSnapshot,
+      query: (q) => this.options.onQuery?.(q) ?? Promise.resolve({ ok: false, status: 501, message: '电脑端不支持' }),
+      send: (command) => this.queueSend('mcp', command),
+      command: (command) => this.options.onCommand?.(command),
+      hostEntries: () => this.hostEntries,
+      port: () => (this.server ? this.port : null),
+      relay: () => this.options.getRelay?.(),
+      onChange: () => {
+        this.broadcastLiveEvent({ type: 'mcp', mcp: this.mcp.view() })
         this.emitState()
       }
     })
@@ -333,6 +358,7 @@ export class MobileSyncServer {
       devices,
       phoneViewing: this.sessions.phoneViewing(),
       interactions: this.sessions.ledger.view(),
+      mcp: this.mcp.view(),
       ...(this.options.getRelay ? { relay: this.options.getRelay() } : {})
     }
   }
@@ -394,7 +420,7 @@ export class MobileSyncServer {
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
           const caps = u.searchParams.get('caps')
-          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS))
+          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS), hasMobileCap(caps, MOBILE_CAP_MCP))
         })
       } catch {
         socket.destroy()
@@ -528,7 +554,7 @@ export class MobileSyncServer {
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
     const encoded: Record<string, string> = {}
     for (const [ws, client] of this.sockets) {
-      if (!client.ready || (event.type === 'interaction' && !client.sessions)) continue
+      if (!client.ready || (event.type === 'interaction' && !client.sessions) || (event.type === 'mcp' && !client.mcp)) continue
       const kind = `${client.openPlatforms}/${client.sessions}`
       encoded[kind] ??= JSON.stringify(
         event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms, client.sessions) } : event
@@ -537,8 +563,8 @@ export class MobileSyncServer {
     }
   }
 
-  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false, sessions = false): Promise<void> {
-    const client = { deviceId, openPlatforms, sessions, ready: false, awaitingPong: false }
+  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false, sessions = false, mcp = false): Promise<void> {
+    const client = { deviceId, openPlatforms, sessions, mcp, ready: false, awaitingPong: false }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
       if (!this.sockets.delete(ws)) return
@@ -571,6 +597,7 @@ export class MobileSyncServer {
       client.ready = true
       this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
       this.sendWs(ws, JSON.stringify(this.hostsEvent()))
+      if (mcp) this.sendWs(ws, JSON.stringify({ type: 'mcp', mcp: this.mcp.view() }))
     } catch {
       this.dropSocket(ws)
     }
@@ -642,6 +669,7 @@ export class MobileSyncServer {
     }
 
     try {
+      if (this.mcp.isMcpPath(pathname)) return await this.mcp.handleMcp(req, res)
       if (method === 'GET' && (pathname === '/' || pathname === '/pair')) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -874,11 +902,12 @@ export class MobileSyncServer {
         return
       }
 
-      const routed = await this.sessions.handle({
+      const hubReq = {
         method, pathname, deviceId: device.deviceId,
         search: new URL(req.url || '/', 'http://localhost').searchParams,
         readBody: () => readJsonBody(req)
-      })
+      }
+      const routed = (await this.mcp.handlePhone(hubReq)) ?? (await this.sessions.handle(hubReq))
       if (routed) {
         sendJson(res, routed.status, routed.body)
         return

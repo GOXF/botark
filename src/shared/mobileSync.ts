@@ -1,5 +1,6 @@
 import type { HermesApprovalView, MuseMediaPartView, MuseToolCallView } from './ipc'
 import type { InteractionRecord, MobileSyncedCard, MobileSyncedOption, PhoneViewing } from './mobileSyncSessions'
+import type { McpVia, McpView } from './mobileSyncMcp'
 
 export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external'
 
@@ -49,7 +50,13 @@ export const MOBILE_SYNC_CHANNELS = {
   query: 'bothub:mobile-sync:query',
   queryResult: 'bothub:mobile-sync:query-result',
   /** #94: the desktop claims an option / approval before running it (first click wins). */
-  claim: 'bothub:mobile-sync:claim'
+  claim: 'bothub:mobile-sync:claim',
+  /** #96 MCP 控制 (desktop side: any change; phones are checked in the server). */
+  mcpUpdate: 'bothub:mobile-sync:mcp-update',
+  mcpRotate: 'bothub:mobile-sync:mcp-rotate',
+  mcpCopyToken: 'bothub:mobile-sync:mcp-copy-token',
+  mcpDisconnect: 'bothub:mobile-sync:mcp-disconnect',
+  mcpDecide: 'bothub:mobile-sync:mcp-decide'
 } as const
 
 export interface MobileSyncedAccount {
@@ -101,6 +108,8 @@ export interface MobileSyncedMessage {
   /** GOXF #94 (cap sessions-widgets only): option buttons and read-only progress cards. */
   options?: MobileSyncedOption[]
   cards?: MobileSyncedCard[]
+  /** GOXF #96: sent by an external AI over MCP (older clients ignore it). */
+  via?: McpVia
 }
 
 export interface MobileWorkspaceSnapshot {
@@ -182,6 +191,8 @@ export interface MobileSyncStateView {
   /** GOXF #94: sessions phones are looking at (desktop does not follow), and first answers. */
   phoneViewing?: PhoneViewing[]
   interactions?: Record<string, InteractionRecord>
+  /** GOXF #96 MCP 控制 (absent on older builds). */
+  mcp?: McpView
   snapshotRequestId?: string
   error?: string
 }
@@ -234,6 +245,11 @@ export type MobileBridgeLiveEvent =
       key: string
       record: InteractionRecord
     }
+  | {
+      /** GOXF #96 (cap mcp-control only): MCP state, incl. sends waiting for 允许. */
+      type: 'mcp'
+      mcp: McpView
+    }
 
 export interface MobileOutboundAttachment {
   name: string
@@ -250,6 +266,8 @@ export interface MobileSendCommand {
   /** GOXF #92: quote reply. Optional: older phones leave both out and send as before. */
   replyToId?: string
   replyQuote?: string
+  /** GOXF #96: set when an external AI sent it over MCP. */
+  via?: McpVia
 }
 
 export type MobileSendResult =

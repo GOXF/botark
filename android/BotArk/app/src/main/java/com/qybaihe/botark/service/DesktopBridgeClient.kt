@@ -5,6 +5,7 @@ import com.qybaihe.botark.model.DirectHermesCredential
 import com.qybaihe.botark.model.HistoryPage
 import com.qybaihe.botark.model.HostRouting
 import com.qybaihe.botark.model.InteractionResponse
+import com.qybaihe.botark.model.McpResponse
 import com.qybaihe.botark.model.SessionsPage
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.MobileSendCommand
@@ -24,6 +25,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -62,7 +64,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     private companion object {
         /** Tells the desktop this app decodes any platform id (PlatformIdSerializer), so it may send gemini/external. */
         const val CAPS_HEADER = "X-BotArk-Caps"
-        const val CAPS = "open-platforms,sessions-widgets"
+        const val CAPS = "open-platforms,sessions-widgets,mcp-control"
     }
 
     constructor() : this(
@@ -249,6 +251,24 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     suspend fun pickOption(desktop: PairedDesktopInfo, botId: String, messageId: String, widgetId: String, text: String, index: Int): InteractionResponse =
         call(desktop, "POST", listOf("bots", botId, "messages", messageId, "options", widgetId), failure = "选择没有送到电脑",
             body = json.encodeToString(OptionPickBody(text, index)))
+
+    /** #96 MCP 控制. The desktop refuses (403) any change a phone may not make. */
+    suspend fun mcpState(desktop: PairedDesktopInfo): McpResponse = call(desktop, "GET", listOf("mcp"), failure = "读取 MCP 状态失败")
+
+    suspend fun mcpToken(desktop: PairedDesktopInfo): String =
+        call<McpResponse>(desktop, "GET", listOf("mcp", "token"), failure = "读取口令失败").token ?: throw DesktopBridgeException("读取口令失败")
+
+    suspend fun mcpSettings(desktop: PairedDesktopInfo, patch: Map<String, JsonPrimitive>): McpResponse =
+        call(desktop, "POST", listOf("mcp", "settings"), failure = "改设置失败", body = json.encodeToString(JsonObject(patch)))
+
+    suspend fun mcpRotate(desktop: PairedDesktopInfo): McpResponse = call(desktop, "POST", listOf("mcp", "token", "rotate"), failure = "换口令失败")
+
+    suspend fun mcpDisconnect(desktop: PairedDesktopInfo, clientId: String): McpResponse =
+        call(desktop, "POST", listOf("mcp", "clients", clientId, "disconnect"), failure = "断开失败")
+
+    suspend fun mcpConfirm(desktop: PairedDesktopInfo, id: String, allow: Boolean, quiet: Boolean): McpResponse =
+        call(desktop, "POST", listOf("mcp", "confirm", id), failure = "确认没有送到电脑",
+            body = json.encodeToString(JsonObject(mapOf("allow" to JsonPrimitive(allow), "quiet" to JsonPrimitive(quiet)))))
 
     private suspend inline fun <reified T> call(
         desktop: PairedDesktopInfo,

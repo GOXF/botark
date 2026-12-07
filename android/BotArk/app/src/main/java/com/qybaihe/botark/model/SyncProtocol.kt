@@ -200,6 +200,8 @@ data class SyncedMessage(
     /** #94: option buttons and read-only progress cards (cap sessions-widgets). */
     val options: List<SyncedOption>? = null,
     val cards: List<SyncedCard>? = null,
+    /** #96: sent by an external AI over MCP. */
+    val via: McpVia? = null,
     @Transient val isLocalRelayMessage: Boolean = false
 ) {
     val isUser: Boolean get() = role == "user"
@@ -233,6 +235,7 @@ data class WorkspaceSnapshot(
     val caps: List<String> = emptyList()
 ) {
     val supportsSessions: Boolean get() = CAP_SESSIONS in caps
+    val supportsMcp: Boolean get() = CAP_MCP in caps
 
     companion object {
         val EMPTY = WorkspaceSnapshot()
@@ -369,7 +372,9 @@ data class MobileWsEnvelope(
     val hosts: List<String>? = null,
     /** #94 `interaction` frame: an option / approval got its first answer. */
     val key: String? = null,
-    val record: InteractionRecord? = null
+    val record: InteractionRecord? = null,
+    /** #96 `mcp` frame (cap mcp-control): MCP state incl. sends waiting for 允许. */
+    val mcp: McpState? = null
 )
 
 data class PendingApprovalItem(

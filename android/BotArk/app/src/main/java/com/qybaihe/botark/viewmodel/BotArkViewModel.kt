@@ -117,6 +117,10 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     val sessions = SessionsController(viewModelScope, bridge) {
         _uiState.value.let { s -> s.pairedDesktop?.takeIf { s.connectionState.isBridgeConnected } }
     }
+    /** #96 MCP 控制 (own file). */
+    val mcp = McpController(viewModelScope, bridge) {
+        _uiState.value.let { s -> s.pairedDesktop?.takeIf { s.connectionState.isBridgeConnected } }
+    }
     private val commandErrorChannel = Channel<String>(Channel.BUFFERED)
     val commandErrors = commandErrorChannel.receiveAsFlow()
 
@@ -682,6 +686,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
         when (env.type) {
             "hosts" -> env.hosts?.let { applyHostsUpdate(it) }
             "interaction" -> if (env.key != null && env.record != null) sessions.noteRecord(env.key, env.record)
+            "mcp" -> env.mcp?.let { mcp.note(it) }
             "snapshot" -> env.snapshot?.let { snap ->
                 _uiState.update { it.copy(snapshot = mergeWithLocalStandalone(it.snapshot, snap)) }
                 vault.saveSnapshotCache(_uiState.value.snapshot)

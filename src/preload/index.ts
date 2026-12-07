@@ -444,7 +444,12 @@ const bridge: BotHubBridge = {
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.query, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.query, handler)
     },
-    claim: (key, answer, label) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.claim, key, answer, label)
+    claim: (key, answer, label) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.claim, key, answer, label),
+    mcpUpdate: (patch) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpUpdate, patch),
+    mcpRotate: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpRotate),
+    mcpCopyToken: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpCopyToken),
+    mcpDisconnect: (id) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDisconnect, id),
+    mcpDecide: (id, allow, quiet) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDecide, id, allow, quiet)
   },
   rooms: {
     load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),

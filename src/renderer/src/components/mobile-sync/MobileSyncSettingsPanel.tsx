@@ -15,6 +15,7 @@ import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { MobileSyncHostRows } from './MobileSyncHostRows'
 import { MobileSyncRelayRow } from './MobileSyncRelayRow'
+import { McpControlCard } from './McpControlCard'
 
 function formatTime(ms: number): string {
   try {
@@ -269,6 +270,8 @@ export function MobileSyncSettingsPanel() {
           </div>
         </div>
       </div>
+
+      <McpControlCard state={state} onState={setState} />
 
       {/* Offline Export Result */}
       {exportedBundle && (
