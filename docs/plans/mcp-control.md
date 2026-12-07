@@ -23,3 +23,11 @@
 - [ ] 2 走直连/中转
 - [ ] 3 口令与权限
 - [ ] 4 设置页开关
+
+## 效果图（2026-12-07，只出图未写正式代码）
+安卓 Paparazzi `app/src/test/.../mock/McpMock.kt`（CI run 47751104095），电脑 `src/renderer/src/mock/mocks/p96-mcp-control.tsx`；PNG 在 work/mock/p96-*（浅/深）。
+- p96-1-entry 同步页新增「MCP 控制」一行；p96-2-connect 开关+地址+口令；p96-3-access 权限、正在用的 AI、最近操作
+- p96-4-confirm 外部 AI 发消息前底部确认卡；p96-5-chat 聊天里「经 Claude（MCP）」来源；p96-6-offline 电脑离线；p96-7-errors 电脑不支持/中转不通/口令被拒/发送失败
+- p96-d1-settings 电脑「手机同步」页 MCP 卡；p96-d2-off 默认关 + 开「可发消息」确认弹窗；p96-d3-chat 电脑聊天来源标记 + 待确认卡
+
+待拍板：① 权限是否加「每条先问我」（建议加，开「可发消息」时默认开）；② 手机能不能远程开 MCP/升权限（建议手机只能关和降权，开启与升到「可发消息」只在电脑上）；③ 电脑端设置放「手机同步」页（建议）还是现有「MCP」设置页。
