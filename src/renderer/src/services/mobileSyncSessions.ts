@@ -18,17 +18,19 @@ import {
 } from '@shared/mobileSyncSessions'
 import { harkProjects } from '@shared/harkProjects'
 import { getBridge } from '@/lib/bridge'
+import type { McpPendingConfirm } from '@shared/mobileSyncMcp'
 import { useBotStore } from '@/store/botStore'
 
 /** What the desktop UI shows about phones: sessions they look at, and who answered what first. */
-export const usePhoneSync = create<{ viewing: PhoneViewing[]; interactions: Record<string, InteractionRecord> }>(() => ({
+export const usePhoneSync = create<{ viewing: PhoneViewing[]; interactions: Record<string, InteractionRecord>; mcpPending: McpPendingConfirm[] }>(() => ({
   viewing: [],
-  interactions: {}
+  interactions: {},
+  mcpPending: []
 }))
 
 export function notePhoneState(state: MobileSyncStateView): void {
   const connected = state.devices.some((d) => d.connected)
-  usePhoneSync.setState({ viewing: connected ? state.phoneViewing ?? [] : [], interactions: state.interactions ?? {} })
+  usePhoneSync.setState({ viewing: connected ? state.phoneViewing ?? [] : [], interactions: state.interactions ?? {}, mcpPending: state.mcp?.pending ?? [] })
 }
 
 /** Phone views another session than the desktop's active one (desktop does not follow). */

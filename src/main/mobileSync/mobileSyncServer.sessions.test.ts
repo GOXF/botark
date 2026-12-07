@@ -155,7 +155,7 @@ describe('MobileSyncServer #94 compatibility', () => {
       expect(old.caps).toBeUndefined()
       const fresh = (await call('GET', 'snapshot', undefined, 'open-platforms,sessions-widgets')).body.snapshot
       expect(fresh.messages.b1[0].options[0].widgetId).toBe('w1')
-      expect(fresh.caps).toEqual(['sessions-widgets'])
+      expect(fresh.caps).toEqual(['sessions-widgets', 'mcp-control'])
       expect(Object.values(fresh.interactions)).toMatchObject([{ answer: '靠窗', by: 'phone' }])
     } finally { await server.stop() }
   })
