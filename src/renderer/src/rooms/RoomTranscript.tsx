@@ -4,11 +4,13 @@ import {
   ArrowRight,
   Check,
   Copy,
+  CornerDownRight,
   Maximize2,
   Quote,
   Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
+import { blockedLine } from './handoffAllow'
 import { collabChain } from './collabChain'
 import { RoomChainDone } from './RoomCollabChain'
 import { ToolChips } from '@/components/chat/MessageBubble'
@@ -170,6 +172,8 @@ const RoomMessageRow = memo(function RoomMessageRow({
     return target ? [target.name] : []
   })
 
+  const blocked = message.handoffBlocked?.map((id) => members.find((m) => m.botId === id)?.name ?? id)
+
   const copyBody = () => {
     void navigator.clipboard.writeText(cleanText)
     setCopied(true)
@@ -259,6 +263,13 @@ const RoomMessageRow = memo(function RoomMessageRow({
         {message.tools && message.tools.length > 0 && <ToolChips tools={message.tools} />}
         {cleanText && <RoomReplyBody text={cleanText} onOpenDoc={openDoc} />}
         <RoomStageNote stage={message.stage} text={message.text} />
+        {/* GOXF #102：名单外的 @ 没有转交。 */}
+        {Boolean(blocked?.length) && (
+          <div title="可在群设置「成员视角」里改" className="mt-1 flex items-center gap-1.5 px-1 text-[12px] text-ink-muted">
+            <CornerDownRight className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{blockedLine(message.author, blocked!)}</span>
+          </div>
+        )}
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
             <MediaParts parts={message.media} accountId={message.mediaSource?.accountId ?? member?.accountId} scope={message.mediaSource}

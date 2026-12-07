@@ -506,4 +506,11 @@ describe('deriveRoomTasks', () => {
       ['dot', 'queued']
     ])
   })
+  it('GOXF #102: an @ the 可交给 list blocked is not a task', () => {
+    const snapshot = deriveRoomTasks(room({
+      mode: 'auto',
+      messages: [human('m1', '@Muse 写清单'), { ...botPost('m2', 'muse', 'Muse', '@Dot 看看灰度'), handoffBlocked: ['dot'] }]
+    }))
+    expect(snapshot.tasks.map((t) => t.assigneeBotId)).toEqual(['muse'])
+  })
 })

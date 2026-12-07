@@ -8,6 +8,8 @@ import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
 import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
 import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
+import { allowPromptLine, splitByAllow } from './handoffAllow'
+import { TASK_RULE, assignerCheckSection, receiverTaskSection } from './taskContract'
 import { QUIET_LINE } from './quietReply'
 
 export interface RoomMember {
@@ -51,6 +53,8 @@ export interface RoomMessage {
   courtesy?: boolean
   final?: boolean
   handoffBotIds?: string[]
+  /** GOXF #102: members this post @'d that the speaker's 可交给 list blocked — shown as one grey line. */
+  handoffBlocked?: string[]
   localOnly?: boolean
   /** GOXF 群记忆（roomMemory.ts）：只给这位成员看的查询结果，不进其他成员的提示词。 */
   privateTo?: string
@@ -124,6 +128,8 @@ export interface CollabRoom {
   handoffUnread?: boolean
   /** GOXF 群共享背景（roomContext.ts）：botId → 视角文字，如「安全审查」。 */
   memberRoles?: Record<string, string>
+  /** GOXF #102 成员交接白名单：没有某人 = 不限制；[] = 不派活；[id] = 只交给这一位。 */
+  handoffAllow?: Record<string, string[]>
   sharedSkills?: SharedSkill[]
   /** 群背景文字，上限 8000 字。 */
   sharedContext?: string
@@ -279,7 +285,7 @@ function directHandoff(text: string, members: ReadonlyArray<RoomMember>): RoomMe
 type RoomReply =
   | { kind: 'tool'; text: string }
   | { kind: 'final'; text: string }
-  | { kind: 'post'; text: string; botIds: string[] }
+  | { kind: 'post'; text: string; botIds: string[]; blocked?: string[] }
 
 export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom, hasMedia = false, asCoordinator = false): RoomReply {
   if (isToolRequest(reply)) return { kind: 'tool', text: reply }
@@ -293,7 +299,9 @@ export function classifyRoomReply(reply: string, speakerId: string, roster: Room
     const body = stripFinalPrefix(reply)
     if (!body.trim() && !hasMedia) return { kind: 'post', text: body, botIds: [] }
     const target = canDelegate ? directHandoff(body, roster) : undefined
-    if (!target || target.botId === speakerId || !room.members.some((m) => m.botId === target.botId)) {
+    const limited = !isCoordinator && !asCoordinator
+    if (!target || target.botId === speakerId || !room.members.some((m) => m.botId === target.botId) ||
+      (limited && splitByAllow(room, speakerId, [target.botId]).blocked.length)) {
       return { kind: 'final', text: reply }
     }
     text = body
@@ -301,10 +309,13 @@ export function classifyRoomReply(reply: string, speakerId: string, roster: Room
 
   if (room.coordinatorId && !isCoordinator) return { kind: 'post', text, botIds: [room.coordinatorId] }
   if (!canDelegate) return { kind: 'post', text, botIds: [] }
-  const botIds = handoff
+  const named = handoff
     ? handoff.botIds.filter((id) => roster.some((m) => m.botId === id))
     : mentions(text, roster).map((m) => m.botId)
-  return { kind: 'post', text, botIds }
+  // GOXF #102：名单外的人不送达；总控座位、群管理员不受限。
+  if (isCoordinator || asCoordinator) return { kind: 'post', text, botIds: named }
+  const { allowed, blocked } = splitByAllow(room, speakerId, named)
+  return { kind: 'post', text, botIds: allowed, ...(blocked.length ? { blocked } : {}) }
 }
 
 function messageWithReferences(message: RoomMessage, text = message.text): string {
@@ -378,6 +389,14 @@ export function quietAllowed(_room: CollabRoom, _member: RoomMember, _trigger?: 
   return false
 }
 
+/** GOXF #102：提示词里只列名单里的人（总控不受限）。 */
+function handoffRoster(room: CollabRoom, member: RoomMember, isCoordinator: boolean): RoomMember[] {
+  if (isCoordinator) return room.members
+  const { allowed } = splitByAllow(room, member.botId, room.members.map((m) => m.botId))
+  const keep = new Set(allowed)
+  return room.members.filter((m) => keep.has(m.botId) || m.botId === member.botId)
+}
+
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
   if (seat) return seatPrompt(room, member, trigger, seat)
   const isCoordinator = member.botId === room.coordinatorId
@@ -399,8 +418,11 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
+  // GOXF #101: 派给这一棒的任务块单独放最前面，不受上下文窗口裁剪；交回派活的人时附验收。
+  const task = receiverTaskSection(trigger, member)
   if (plainAssistant) {
     return [
+      task,
       'Please help with the user’s request using the discussion and references below.',
       `User request:\n${brief}`,
       missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
@@ -413,6 +435,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
   })
   return [
+    task,
     `Collaboration room: ${room.title}. You are @${member.name}.`,
     `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
     room.coordinatorId
@@ -424,14 +447,17 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     canDelegate && (
       'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
       'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
-      `Bot IDs: ${room.members.map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')}.`
+      `Bot IDs: ${handoffRoster(room, member, isCoordinator).map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')}.`
     ),
+    canDelegate && !isCoordinator && allowPromptLine(room, member.botId),
+    canDelegate && TASK_RULE,
     (!room.coordinatorId || isCoordinator) &&
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
     sharedAsk(room, member, trigger),
     quietAllowed(room, member, trigger) && QUIET_LINE,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
+    canDelegate && assignerCheckSection(room, member, trigger),
     memory,
     context
   ].filter(Boolean).join('\n\n')
@@ -468,14 +494,17 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
   }).join('、')
   const triggerLine = trigger && !recent.some((m) => m.id === trigger.id) ? `交给你的消息：[${trigger.author}] ${messageWithReferences(trigger)}` : ''
   return [
+    receiverTaskSection(trigger, member),
     `这是多人协作群「${room.title}」，你是${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}。`,
     roster ? `群成员：${roster}。` : '群里暂时没有其他成员。',
     `这条消息交给你：${seat.why}。你可以自己直接回答；需要成员做事时，在回复里写「@成员名 + 要他做的事」派给他，可以派给几位。`,
     '别人做的事要点名是谁做的（例如「@成员名 已完成……」），不要说成是你自己做的。',
     '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
     COURTESY_RULE,
+    TASK_RULE,
     `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
     triggerLine,
+    assignerCheckSection(room, member, trigger),
     memory,
     recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n')

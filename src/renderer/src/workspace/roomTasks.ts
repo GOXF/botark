@@ -126,8 +126,9 @@ function resolveAssignees(
     (!room.coordinatorId && room.mode === 'auto' && Boolean(message.authorBotId))
   if (!canRouteMentions) return []
 
+  // GOXF #102：可交给名单挡下的 @ 不算派活。
   const mentioned = mentions(messageBody(message.text), room.members).filter(
-    (member) => member.botId !== message.authorBotId
+    (member) => member.botId !== message.authorBotId && !message.handoffBlocked?.includes(member.botId)
   )
   if (mentioned.length > 0) return mentioned
   if (!isHuman || room.mode !== 'auto') return []
