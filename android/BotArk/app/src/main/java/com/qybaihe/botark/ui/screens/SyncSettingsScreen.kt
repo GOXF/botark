@@ -68,7 +68,9 @@ fun SyncSettingsScreen(
     onUnpair: () -> Unit,
     onOpenAddHermes: () -> Unit,
     onImportBundle: (ByteArray, String) -> Result<Int>,
-    onWipeAll: () -> Unit
+    onWipeAll: () -> Unit,
+    /** #96 「MCP 控制」 row under the desktop card (McpEntry). */
+    mcpEntry: @Composable () -> Unit = {}
 ) {
     val palette = ArkColors.current
     val context = LocalContext.current
@@ -271,6 +273,8 @@ fun SyncSettingsScreen(
                     }
                 }
             }
+
+            mcpEntry()
 
             // Section 2: Offline Encrypted Bundle
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {

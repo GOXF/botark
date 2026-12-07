@@ -209,6 +209,7 @@ internal fun MessageBubbleRow(
                 Text(text = message.error, fontSize = 11.sp, color = palette.rose)
             }
             if (message.isUser) DeliveryLine(message.delivery, onRetry)
+            message.via?.let { McpViaLine(it) }
         }
     }
 }

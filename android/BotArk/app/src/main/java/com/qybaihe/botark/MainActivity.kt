@@ -66,6 +66,9 @@ import java.io.File
 import com.qybaihe.botark.ui.screens.QRScannerSheet
 import com.qybaihe.botark.ui.screens.StandaloneWebScreen
 import com.qybaihe.botark.ui.screens.SyncSettingsScreen
+import com.qybaihe.botark.ui.screens.McpConfirmOverlay
+import com.qybaihe.botark.ui.screens.McpEntry
+import com.qybaihe.botark.ui.screens.McpRoute
 import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.ui.theme.ArkMonoFamily
 import com.qybaihe.botark.ui.theme.ArkSansFamily
@@ -158,6 +161,8 @@ private fun BotArkRoot(
     var currentTab by remember { mutableStateOf(initialTab) }
     var activeBotId by remember { mutableStateOf(initialOpenBotId) }
     var showScanner by remember { mutableStateOf(false) }
+    var showMcp by remember { mutableStateOf(false) }
+    val mcpUi by viewModel.mcp.state.collectAsState()
     var showAddHermes by remember { mutableStateOf(false) }
     var showAddPicker by remember { mutableStateOf(false) }
     var pendingWebPlatform by remember { mutableStateOf<PlatformId?>(null) }
@@ -224,14 +229,15 @@ private fun BotArkRoot(
                     state = state,
                     onDecide = { item, dec -> viewModel.decideApproval(item, dec) }
                 )
-                MainTab.SYNC -> SyncSettingsScreen(
+                MainTab.SYNC -> if (showMcp) McpRoute(viewModel, state, mcpUi) { showMcp = false } else SyncSettingsScreen(
                     state = state,
                     onOpenScanner = { showScanner = true },
                     onReconnect = { viewModel.reconnectDesktop() },
                     onUnpair = { viewModel.unpairDesktop() },
                     onOpenAddHermes = { showAddHermes = true },
                     onImportBundle = { bytes, key -> viewModel.importOfflineBundle(bytes, key) },
-                    onWipeAll = { viewModel.wipeAllLocalData(); draftStore?.clearAll() }
+                    onWipeAll = { viewModel.wipeAllLocalData(); draftStore?.clearAll() },
+                    mcpEntry = { McpEntry(mcpUi, state.snapshot.supportsMcp) { showMcp = true; viewModel.mcp.refresh() } }
                 )
             }
         }
@@ -254,6 +260,7 @@ private fun BotArkRoot(
                 }
             )
         }
+        McpConfirmOverlay(mcpUi.pending) { id, allow, quiet -> viewModel.mcp.decide(id, allow, quiet) }
         SnackbarHost(
             hostState = commandSnackbar,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (activeBotId == null) 72.dp else 0.dp)
