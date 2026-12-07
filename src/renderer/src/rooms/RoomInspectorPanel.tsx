@@ -56,6 +56,7 @@ import { RoomMemorySection } from './RoomMemoryUi'
 import { latestMemberFailures } from './memberFailure'
 import { failureAdvice } from './failureKind'
 import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
+import { RoomHourlyCapSetting } from './RoomHourlyCapSetting'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -211,6 +212,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />
                   </div>
+                  <RoomHourlyCapSetting room={room} />
                 </div>
               </Section>
 

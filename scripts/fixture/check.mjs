@@ -12,6 +12,7 @@
  *   members    the room's member names afterwards (e.g. the 总控 joined)
  *   sentExcludes      per fake account, texts its first message must not contain (e.g. the middle of a long relay)
  *   sentLastIncludes / sentLastExcludes  the same for the last message it got (e.g. no 静默 line once @'d)
+ *   capped     "作者→botId" for posts whose @ the 每人每小时 limit held back, in order
  *   blocked    "作者→botId" for posts whose @ the 可交给 list blocked (#102), in order
  *   courtesy   names of the members whose replies were folded as courtesy lines (#98), in order
  *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
@@ -58,6 +59,10 @@ export function checkRoom(expect, room, sent) {
   if (expect.blocked) {
     const got = messages.filter((m) => m.handoffBlocked?.length).map((m) => `${m.author}→${m.handoffBlocked.join('+')}`)
     if (JSON.stringify(got) !== JSON.stringify(expect.blocked)) problems.push(`挡下的交接应为 ${expect.blocked.join('、') || '（无）'}，实际 ${got.join('、') || '（无）'}`)
+  }
+  if (expect.capped) {
+    const got = messages.filter((m) => m.handoffCapped?.length).map((m) => `${m.author}→${m.handoffCapped.map((c) => c.botId).join('+')}`)
+    if (JSON.stringify(got) !== JSON.stringify(expect.capped)) problems.push(`到上限没送的交接应为 ${expect.capped.join('、') || '（无）'}，实际 ${got.join('、') || '（无）'}`)
   }
   if (expect.courtesy) {
     const got = messages.filter((m) => m.courtesy).map((m) => m.author)
