@@ -76,8 +76,9 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
     setSent((s) => ({ ...s, ...Object.fromEntries(ids.map((id) => [id, true as const])) }))
     dismissHarkAsks(ids)
   }
-  // The web form for this very project, not Hark's home page.
-  const openHere = () => openWeb(sessionId ? `https://app.hark.com/projects/${encodeURIComponent(sessionId)}` : null)
+  // GOXF 2026-12-07: open the Hark web view the way its globe button does. Hark's web app has no
+  // /projects/<id> route (it showed a blank error page); the form is on the project's own page there.
+  const openHere = () => openWeb(null)
   if (!hark || !sessionId || visible.length === 0) return null
 
   const submit = async (ask: HarkAskView, value: string) => {
