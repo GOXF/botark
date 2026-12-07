@@ -8,6 +8,8 @@
  *   node scripts/goxf-fixture.mjs <name…|all> [--no-build] [--out <dir>]
  *
  * Fixture extras: config (updateRoomConfig, e.g. {"workflow":"relay"}); a round's stopAfterMs
+ * roomPatch (fields merged into the new room, e.g. {"handoffAllow":{"bot-a":["bot-b"]}});
+ * expect.chainLines (#103): the 「本轮 N 棒」 lines under user messages, in order.
  * (press 停止 that long after sending) and settleMs (wait before checking, for late replies).
  *
  * Linux without a display: run it under `xvfb-run -a`. Exit 0 = every fixture passed.
@@ -101,6 +103,7 @@ async function runFixture(name) {
       const b = window.__bothub
       const room = b.roomActions.addRoom(${JSON.stringify(fixture.title)}, ${JSON.stringify(fixture.roomBots ?? fixture.bots.map((x) => x.id))}, ${JSON.stringify(fixture.mode ?? 'auto')}, ${fixture.limit ?? 6})
       ${fixture.config ? `b.roomActions.updateRoomConfig(room.id, ${JSON.stringify(fixture.config)})` : ''}
+      ${fixture.roomPatch ? `b.rooms.setState((s) => ({ rooms: s.rooms.map((r) => r.id === room.id ? { ...r, ...${JSON.stringify(fixture.roomPatch)} } : r) }))` : ''}
       b.panes.setState({ view: 'collab' })
       b.store.setState({ selectedBotId: room.id })
       return room.id
@@ -136,10 +139,14 @@ async function runFixture(name) {
         const lines = await cdp.evaluate(`[...document.querySelectorAll('[data-testid=room-routed]')].map((e) => e.textContent.trim())`)
         if (JSON.stringify(lines) !== JSON.stringify(round.expect.routedLines)) found.push(`「由谁回答」行应为 ${JSON.stringify(round.expect.routedLines)}，实际 ${JSON.stringify(lines)}`)
       }
+      if (round.expect?.chainLines !== undefined) {
+        const lines = await cdp.evaluate(`[...document.querySelectorAll('[data-testid=room-chain-done]')].map((e) => e.textContent.trim())`)
+        if (JSON.stringify(lines) !== JSON.stringify(round.expect.chainLines)) found.push(`「本轮 N 棒」行应为 ${JSON.stringify(round.expect.chainLines)}，实际 ${JSON.stringify(lines)}`)
+      }
       problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
-      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes })), error, sent }, null, 2))
+      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes, handoffBlocked: m.handoffBlocked })), error, sent }, null, 2))
     }
     if (cdp.exceptions.length) problems.push(`页面报错：${cdp.exceptions.slice(0, 3).join(' | ')}`)
   } catch (error) {

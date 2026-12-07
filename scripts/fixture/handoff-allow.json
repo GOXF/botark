@@ -1,0 +1,31 @@
+{
+  "title": "可交给",
+  "mode": "auto",
+  "limit": 4,
+  "roomPatch": { "handoffAllow": { "bot-a": ["bot-b"] } },
+  "bots": [
+    { "id": "bot-a", "name": "甲", "account": "fa" },
+    { "id": "bot-b", "name": "乙", "account": "fb" },
+    { "id": "bot-c", "name": "丙", "account": "fc" }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      { "id": "fa", "displayName": "甲", "steps": [ { "text": "@丙 请看看灰度比例合不合适：清单初稿是回滚脚本、监控告警、灰度比例。" } ] },
+      { "id": "fb", "displayName": "乙", "steps": [ { "text": "乙：不该收到。" } ] },
+      { "id": "fc", "displayName": "丙", "steps": [ { "text": "丙：不该收到。" } ] }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "@甲 写一份上线检查清单",
+      "expect": {
+        "order": ["甲"],
+        "blocked": ["甲→bot-c"],
+        "sentTo": { "fa": 1, "fb": 0, "fc": 0 },
+        "sentIncludes": { "fa": ["你只能把活交给：@乙"] },
+        "sentExcludes": { "fa": ["@丙 = \"bot-c\""] }
+      }
+    }
+  ]
+}

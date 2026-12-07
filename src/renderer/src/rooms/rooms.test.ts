@@ -5,7 +5,7 @@ import type { GrokMainEvent } from '@shared/ipc'
 import type { Bot } from '@/types'
 import { buildRoomJson } from '@/lib/conversationExport'
 import { useBotStore } from '@/store/botStore'
-import { CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
+import { COURTESY_RULE, CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
 import { useRoomLive } from './roomLive'
 import {
   clearRoomTranscript,
@@ -841,9 +841,28 @@ it('gives every framed member the short-reply and credit rules, but not plain as
   }
   for (const member of [coordinator, worker]) {
     expect(turnPrompt(room, member)).toContain(SHORT_REPLY_RULE + CREDIT_RULE)
+    expect(turnPrompt(room, member)).toContain(COURTESY_RULE)
   }
   const hark: RoomMember = { name: 'HarkBot', botId: 'hark-bot', platform: 'hark', accountId: 'acc-hark', cursor: 0 }
   expect(turnPrompt({ ...room, coordinatorId: undefined, members: [hark] }, hark)).not.toContain(SHORT_REPLY_RULE)
+  expect(turnPrompt({ ...room, coordinatorId: undefined, members: [hark] }, hark)).not.toContain(COURTESY_RULE)
+})
+
+it('keeps courtesy lines (#98) out of the next prompt', () => {
+  const a: RoomMember = { name: 'A', botId: 'a', platform: 'dot', accountId: 'acc-a', cursor: 0 }
+  const b: RoomMember = { name: 'B', botId: 'b', platform: 'dot', accountId: 'acc-b', cursor: 0 }
+  const room: CollabRoom = {
+    id: 'r', title: 'T', members: [a, b], mode: 'auto', limit: 4, brief: 'Plan',
+    messages: [
+      { id: 'h', author: 'User', text: 'Plan' },
+      { id: 'p', author: 'A', authorBotId: 'a', text: 'Draft ready. @B please add data' },
+      { id: 'c', author: 'B', authorBotId: 'b', text: 'courtesy-only-line', courtesy: true },
+      { id: 'h2', author: 'User', text: '@A one more line' }
+    ]
+  }
+  const prompt = turnPrompt(room, a, room.messages[3])
+  expect(prompt).toContain('one more line')
+  expect(prompt).not.toContain('courtesy-only-line')
 })
 
 it('delivers the exact assigning post and brief after a long queue', async () => {

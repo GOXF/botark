@@ -1,0 +1,96 @@
+{
+  "title": "客套",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "甲：初稿三段写好了。\n\n@乙 请补充数据部分"
+          },
+          {
+            "text": "甲：结论是先上线登录重构。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "收到，谢谢 @甲 👍"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "写个三段周报",
+      "expect": {
+        "order": [
+          "甲",
+          "乙"
+        ],
+        "courtesy": [
+          "乙"
+        ],
+        "includes": [
+          "收到，谢谢"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 1
+        },
+        "sentIncludes": {
+          "fb": [
+            "不要发只有「收到」"
+          ]
+        }
+      }
+    },
+    {
+      "say": "@甲 再补一句结论",
+      "expect": {
+        "order": [
+          "甲",
+          "乙",
+          "甲"
+        ],
+        "courtesy": [
+          "乙"
+        ],
+        "sentTo": {
+          "fa": 2,
+          "fb": 1
+        },
+        "sentLastExcludes": {
+          "fa": [
+            "收到，谢谢"
+          ]
+        },
+        "sentLastIncludes": {
+          "fa": [
+            "再补一句结论"
+          ]
+        }
+      }
+    }
+  ]
+}

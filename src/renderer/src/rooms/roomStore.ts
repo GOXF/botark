@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
+import { courtesyApplies, isCourtesyReply } from './courtesyReply'
+import { normalizeHandoffAllow } from './handoffAllow'
 import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
 import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
@@ -194,6 +196,7 @@ export const useRooms = create<RoomState>()(
                 handoffChain: Array.isArray(r.handoffChain) ? r.handoffChain.filter((x): x is string => typeof x === 'string') : undefined,
                 handoffUnread: r.handoffUnread === true ? true : undefined,
                 memberRoles: normalizeMemberRoles(r.memberRoles),
+                handoffAllow: normalizeHandoffAllow(r.handoffAllow),
                 sharedSkills: normalizeSharedSkills(r.sharedSkills),
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
@@ -757,6 +760,12 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
 const dropAdmin = (r: CollabRoom, botId: string) =>
   r.coordinatorId === botId && !isGlobalAdmin(r) ? { coordinatorId: undefined, adminScope: undefined } : {}
 
+/** GOXF #102：成员离群时也从所有人的可交给名单里去掉。 */
+function withoutMember(r: CollabRoom, botId: string): CollabRoom {
+  const members = r.members.filter((m) => m.botId !== botId)
+  return { ...r, members, ...dropAdmin(r, botId), handoffAllow: normalizeHandoffAllow(r.handoffAllow, members) }
+}
+
 export function removeMember(roomId: string, botId: string): { ok: boolean; error?: string } {
   const room = roomById(roomId)
   if (!room) return { ok: false, error: '未找到该群聊' }
@@ -772,7 +781,7 @@ export function removeMember(roomId: string, botId: string): { ok: boolean; erro
   }
   useRooms.setState((s) => ({
     rooms: s.rooms.map((r) =>
-      r.id === roomId ? { ...r, members: r.members.filter((m) => m.botId !== botId), ...dropAdmin(r, botId) } : r
+      r.id === roomId ? withoutMember(r, botId) : r
     ),
     errors: { ...s.errors, [roomId]: undefined }
   }))
@@ -868,7 +877,7 @@ export function moveMemberToRoom(
   useRooms.setState((s) => ({
     rooms: s.rooms.map((r) => {
       if (r.id === sourceRoomId) {
-        return { ...r, members: r.members.filter((m) => m.botId !== botId), ...dropAdmin(r, botId) }
+        return withoutMember(r, botId)
       }
       if (r.id === targetRoomId) {
         return { ...r, members: [...r.members, movedMember] }
@@ -958,7 +967,13 @@ function watchLateReply(
     // A late reply that is only cards still posts.
     if (widgets.empty && (!classified || (!text && !named.length))) return
     // GOXF #82: stopped / paused / new topic / limit since this turn was sent: post it, but hand nothing on.
-    const { targets, note } = relayTargets(roomId, sentAt, named)
+    // GOXF #98：迟到的客套话同样折成一行、不派人。
+    const lateTrigger = room.messages.find((m) => m.id === triggerId)
+    const courtesy = widgets.empty && courtesyApplies({
+      triggerFromBot: Boolean(lateTrigger?.authorBotId), triggerText: lateTrigger?.text ?? '',
+      toCoordinator: Boolean(room.coordinatorId && room.coordinatorId !== member.botId)
+    }) && isCourtesyReply(joined)
+    const { targets, note } = relayTargets(roomId, sentAt, courtesy ? [] : named)
     const postId = createId('post')
     update(roomId, (r) => {
       if (classified?.kind === 'final') r = { ...r, finalId: postId }
@@ -975,6 +990,8 @@ function watchLateReply(
           {
             id: postId, author: member.name, authorBotId: member.botId, text: classified?.text ?? '', createdAt: Date.now(),
             ...(classified?.kind === 'final' ? { final: true } : {}),
+            ...(courtesy ? { courtesy: true } : {}),
+            ...(!courtesy && classified?.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
             ...widgets.snapshot()
           },
           ...(note ? [{ id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] : [])
@@ -1671,6 +1688,29 @@ export async function submitBrief(
         markQuiet(id, member, reply, routeId)
         continue
       }
+      // GOXF #98：回给另一位成员的整条客套话——折成一行灰字，不派人、不进上下文、不计 #69 次数。
+      const courtesyRoom = roomById(id)
+      if (courtesyApplies({
+        triggerFromBot: Boolean(next.trigger.authorBotId), triggerText: next.trigger.text,
+        toCoordinator: Boolean(courtesyRoom?.coordinatorId && courtesyRoom.coordinatorId !== member.botId)
+      }) && !reply.finalBubble && !reply.media.length && !hasWidgets(reply.widgets) &&
+        !reply.tools.length && isCourtesyReply(reply.text)) {
+        const courtesy: RoomMessage = {
+          id: postId, author: member.name, authorBotId: member.botId, text: reply.text.trim(), courtesy: true, createdAt: Date.now()
+        }
+        useRooms.setState((s) => ({
+          rooms: s.rooms.map((r) => r.id === id ? {
+            ...r,
+            messages: [...r.messages, courtesy],
+            members: r.members.map((m) => m.botId === member.botId ? {
+              ...m, cursor: reply.sessionId || reply.hermesSessionKey ? r.messages.length + 1 : 0,
+              sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+            } : m)
+          } : r),
+          liveReplies: { ...s.liveReplies, [id]: undefined }
+        }))
+        continue
+      }
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
@@ -1693,6 +1733,7 @@ export async function submitBrief(
         ...(reply.tools.length ? { tools: reply.tools } : {}),
         ...(reply.media.length ? { media: reply.media } : {}),
         ...(reply.mediaSource ? { mediaSource: reply.mediaSource } : {}),
+        ...(classified.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
         ...reply.widgets,
         createdAt: Date.now()
       }
