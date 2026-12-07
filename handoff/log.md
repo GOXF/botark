@@ -522,3 +522,4 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 
 - 2026-12-06 22:15 北京 #93 合并 7269fd6：安卓第二批 4 项。用户说合。Windows 包 job 首跑两个测试超时（goxfUpdateHelper、geminiStore，与改动无关），重跑通过。未真机。
 - 2026-12-07 10:50 北京 · #99 合并（213e655）：同步上游 v0.19.0（工作台画布、群聊目标任务条、MCP Windows 路径）。CI 全绿；本机 typecheck 0，全量 vitest 仅 hub.test 偶发超时。未真机。下一步：测试版真机看画布、任务条。
+- 2026-12-07 11:45 北京 · #100 合并：工作台快速下达接收方、产物作者筛选改用设计规范 Select，按侧栏分组（置顶→分组→未分组→群聊/其他），作者显示 Bot 当前名字；未真机。主线 213e655 安卓构建拉 Kotlin 插件失败，重跑后绿。
