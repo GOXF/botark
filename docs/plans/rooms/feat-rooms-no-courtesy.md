@@ -41,3 +41,12 @@ Tigerose 和 Orca 都把助理之间的消息分成两种：要对方补材料�
 
 ## 验收
 - 真机（用户自己测，不用真实账号替用户发消息）：3 人接力群，看是否还出现只有「收到 / 好的」的气泡。
+
+## 实现（2026-12-07，用户「开工」后）
+
+- `rooms/courtesyReply.ts`：`isCourtesyReply`（去掉 @名字、标点、表情后 ≤12 字、全由词库组成、不含「不/没/别/未」；`[FINAL]` / `[HANDOFF]` 开头、多行的不算）和 `courtesyApplies`。
+- 只在这几种情况下折：回给**另一位成员**的消息（用户发的不折，「好的」可能就是答案）；有总控的群里普通成员的回复照常交回总控，不折；对方叫你「在吗 / 回一声」的不折。
+- 默认流程与迟到回复都处理；工作流（并行 / 评审 / 接力）里由用户的消息触发，不折。接力里客套回复本来就不 @ 人，这一枝自然结束（原方案「直接轮到下一位」改为此）。
+- `RoomMessage.courtesy`；`turnPrompt` / `seatPrompt` 的上下文跳过它；界面 `RoomCourtesyLine`（12px 灰字，悬停说明）。
+- `COURTESY_RULE` 加在普通成员（`SHORT_REPLY_RULE + CREDIT_RULE` 之后）和总控座位，不加在 `plainAssistant`。
+- 测试：`courtesyReply.test.ts`、rooms.test.ts 两条、goxfFixtureCheck 新字段 `courtesy`；剧本 `scripts/fixture/courtesy-skip.json`（两轮：乙客套→灰字、甲下一轮的原文不含它）。

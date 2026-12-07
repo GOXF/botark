@@ -42,6 +42,7 @@ import { articleTarget, RoomReplyBody } from './RoomReplyBody'
 import { RoomSourceLine } from './RoomSourceLine'
 import { useOpenRoomDocument } from './RoomReadingPane'
 import { RoomDayDivider } from './RoomScrollControls'
+import { RoomCourtesyLine } from './RoomCourtesyLine'
 import { dayBreaks } from './roomReading'
 import { isNewTopicMarker, NewTopicDivider } from './RoomContextUi'
 import { RoomStageNote, RoomStageTag } from './RoomStageTag'
@@ -116,6 +117,8 @@ const RoomMessageRow = memo(function RoomMessageRow({
   }
   // GOXF #71：成员查群记忆的结果只留一行灰字，点开看内容。
   if (isMemoryQueryMessage(message)) return <RoomMemoryQueryLine message={message} />
+  // GOXF #98：只回客套话的成员消息折成一行灰字。
+  if (message.courtesy) return <RoomCourtesyLine message={message} />
   if (!message.authorBotId && message.author === 'Tool') {
     return <ToolExecutionCard message={message} />
   }

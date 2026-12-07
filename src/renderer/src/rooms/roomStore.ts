@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
+import { courtesyApplies, isCourtesyReply } from './courtesyReply'
 import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
 import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
@@ -958,7 +959,13 @@ function watchLateReply(
     // A late reply that is only cards still posts.
     if (widgets.empty && (!classified || (!text && !named.length))) return
     // GOXF #82: stopped / paused / new topic / limit since this turn was sent: post it, but hand nothing on.
-    const { targets, note } = relayTargets(roomId, sentAt, named)
+    // GOXF #98：迟到的客套话同样折成一行、不派人。
+    const lateTrigger = room.messages.find((m) => m.id === triggerId)
+    const courtesy = widgets.empty && courtesyApplies({
+      triggerFromBot: Boolean(lateTrigger?.authorBotId), triggerText: lateTrigger?.text ?? '',
+      toCoordinator: Boolean(room.coordinatorId && room.coordinatorId !== member.botId)
+    }) && isCourtesyReply(joined)
+    const { targets, note } = relayTargets(roomId, sentAt, courtesy ? [] : named)
     const postId = createId('post')
     update(roomId, (r) => {
       if (classified?.kind === 'final') r = { ...r, finalId: postId }
@@ -975,6 +982,7 @@ function watchLateReply(
           {
             id: postId, author: member.name, authorBotId: member.botId, text: classified?.text ?? '', createdAt: Date.now(),
             ...(classified?.kind === 'final' ? { final: true } : {}),
+            ...(courtesy ? { courtesy: true } : {}),
             ...widgets.snapshot()
           },
           ...(note ? [{ id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] : [])
@@ -1669,6 +1677,29 @@ export async function submitBrief(
       // GOXF 静默：只回了 [[NO_REPLY]]，不发、不算失败，记在本轮「谁来答」那行。
       if (reply.quiet) {
         markQuiet(id, member, reply, routeId)
+        continue
+      }
+      // GOXF #98：回给另一位成员的整条客套话——折成一行灰字，不派人、不进上下文、不计 #69 次数。
+      const courtesyRoom = roomById(id)
+      if (courtesyApplies({
+        triggerFromBot: Boolean(next.trigger.authorBotId), triggerText: next.trigger.text,
+        toCoordinator: Boolean(courtesyRoom?.coordinatorId && courtesyRoom.coordinatorId !== member.botId)
+      }) && !reply.finalBubble && !reply.media.length && !hasWidgets(reply.widgets) &&
+        !reply.tools.length && isCourtesyReply(reply.text)) {
+        const courtesy: RoomMessage = {
+          id: postId, author: member.name, authorBotId: member.botId, text: reply.text.trim(), courtesy: true, createdAt: Date.now()
+        }
+        useRooms.setState((s) => ({
+          rooms: s.rooms.map((r) => r.id === id ? {
+            ...r,
+            messages: [...r.messages, courtesy],
+            members: r.members.map((m) => m.botId === member.botId ? {
+              ...m, cursor: reply.sessionId || reply.hermesSessionKey ? r.messages.length + 1 : 0,
+              sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+            } : m)
+          } : r),
+          liveReplies: { ...s.liveReplies, [id]: undefined }
+        }))
         continue
       }
       const latest = roomById(id)
