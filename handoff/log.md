@@ -521,3 +521,4 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-06 21:20 北京 #95 合并 066ca42：Tailscale + 服务器中转（证书校验、只锁 /pair 限速）。用户说合。CI 47653576738 绿。未真机。
 
 - 2026-12-06 22:15 北京 #93 合并 7269fd6：安卓第二批 4 项。用户说合。Windows 包 job 首跑两个测试超时（goxfUpdateHelper、geminiStore，与改动无关），重跑通过。未真机。
+- 2026-12-07 10:50 北京 · #99 合并（213e655）：同步上游 v0.19.0（工作台画布、群聊目标任务条、MCP Windows 路径）。CI 全绿；本机 typecheck 0，全量 vitest 仅 hub.test 偶发超时。未真机。下一步：测试版真机看画布、任务条。
