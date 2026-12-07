@@ -30,6 +30,7 @@ import { V37AppRoomMock, V37AppSettingsMock } from './mocks/v37-app'
 import { V38FileCardsMock } from './mocks/v38-file-cards'
 import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
 import { V39RoomCourtesyMock } from './mocks/v39-room-courtesy'
+import { V39CanvasBriefPickerMock } from './mocks/v39-canvas-brief-picker'
 import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
 /** Mock name (the ?mock= value and PNG file name) → component. */
@@ -72,5 +73,6 @@ export const MOCKS: Record<string, ComponentType> = {
   'v37-app-room': V37AppRoomMock,
   'v37-app-settings': V37AppSettingsMock,
   'v38-file-cards': V38FileCardsMock,
-  'v38b-file-cards-real': V38bFileCardsRealMock
+  'v38b-file-cards-real': V38bFileCardsRealMock,
+  'v39-canvas-brief-picker': V39CanvasBriefPickerMock
 }
