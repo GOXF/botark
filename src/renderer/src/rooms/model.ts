@@ -9,6 +9,7 @@ import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory
 import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
 import { allowPromptLine, splitByAllow } from './handoffAllow'
+import { TASK_RULE, assignerCheckSection, receiverTaskSection } from './taskContract'
 import { QUIET_LINE } from './quietReply'
 
 export interface RoomMember {
@@ -417,8 +418,11 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     .map(formatPost)
     .join('\n')
   const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
+  // GOXF #101: 派给这一棒的任务块单独放最前面，不受上下文窗口裁剪；交回派活的人时附验收。
+  const task = receiverTaskSection(trigger, member)
   if (plainAssistant) {
     return [
+      task,
       'Please help with the user’s request using the discussion and references below.',
       `User request:\n${brief}`,
       missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
@@ -431,6 +435,7 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
     freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
   })
   return [
+    task,
     `Collaboration room: ${room.title}. You are @${member.name}.`,
     `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
     room.coordinatorId
@@ -445,12 +450,14 @@ export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomM
       `Bot IDs: ${handoffRoster(room, member, isCoordinator).map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')}.`
     ),
     canDelegate && !isCoordinator && allowPromptLine(room, member.botId),
+    canDelegate && TASK_RULE,
     (!room.coordinatorId || isCoordinator) &&
       'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
     `Human brief: ${brief}`,
     sharedAsk(room, member, trigger),
     quietAllowed(room, member, trigger) && QUIET_LINE,
     missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
+    canDelegate && assignerCheckSection(room, member, trigger),
     memory,
     context
   ].filter(Boolean).join('\n\n')
@@ -487,14 +494,17 @@ function seatPrompt(room: CollabRoom, member: RoomMember, trigger: RoomMessage |
   }).join('、')
   const triggerLine = trigger && !recent.some((m) => m.id === trigger.id) ? `交给你的消息：[${trigger.author}] ${messageWithReferences(trigger)}` : ''
   return [
+    receiverTaskSection(trigger, member),
     `这是多人协作群「${room.title}」，你是${seat.seat === 'backup' ? '备用总控' : '总控'} @${member.name}。`,
     roster ? `群成员：${roster}。` : '群里暂时没有其他成员。',
     `这条消息交给你：${seat.why}。你可以自己直接回答；需要成员做事时，在回复里写「@成员名 + 要他做的事」派给他，可以派给几位。`,
     '别人做的事要点名是谁做的（例如「@成员名 已完成……」），不要说成是你自己做的。',
     '回答简短，先给结论。全部答完、不需要成员再发言时，第一行单独写 [FINAL]；派活时不要写 [FINAL]。',
     COURTESY_RULE,
+    TASK_RULE,
     `用户的需求：${brief ? messageWithReferences(brief) : room.brief}`,
     triggerLine,
+    assignerCheckSection(room, member, trigger),
     memory,
     recent.length ? `最近的群消息：\n${recent.map((m) => `[${m.author}] ${messageWithReferences(m)}`).join('\n')}` : ''
   ].filter(Boolean).join('\n\n')
