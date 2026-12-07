@@ -75,8 +75,15 @@ internal fun InlineApprovalCard(
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
-            ApprovalActionPill("允许", palette.ink, palette.onInk) { onDecide("allow_once") }
-            ApprovalActionPill("本次会话", palette.subtleFill, palette.textPrimary) { onDecide("allow_session") }
+            // #94: 允许一次 / 总是允许 / 拒绝; a desktop that lists its options decides which "always" is offered.
+            val offered = item.approval.decisionOptions
+            val always = when {
+                offered == null || "allow_always" in offered -> "allow_always" to "总是允许"
+                "allow_session" in offered -> "allow_session" to "本次会话"
+                else -> null
+            }
+            ApprovalActionPill("允许一次", palette.ink, palette.onInk) { onDecide("allow_once") }
+            always?.let { (kind, label) -> ApprovalActionPill(label, palette.subtleFill, palette.textPrimary) { onDecide(kind) } }
             Spacer(Modifier.weight(1f))
             ApprovalActionPill("拒绝", palette.rose.copy(alpha = 0.10f), palette.rose) { onDecide("deny") }
         }

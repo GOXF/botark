@@ -1,4 +1,5 @@
 import type { HermesApprovalView, MuseMediaPartView, MuseToolCallView } from './ipc'
+import type { InteractionRecord, MobileSyncedCard, MobileSyncedOption, PhoneViewing } from './mobileSyncSessions'
 
 export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external'
 
@@ -43,7 +44,12 @@ export const MOBILE_SYNC_CHANNELS = {
   stateChanged: 'bothub:mobile-sync:state-changed',
   command: 'bothub:mobile-sync:command',
   sendCommand: 'bothub:mobile-sync:send-command',
-  sendCommandResult: 'bothub:mobile-sync:send-command-result'
+  sendCommandResult: 'bothub:mobile-sync:send-command-result',
+  /** #94: main asks the renderer for a session list / one session's history. */
+  query: 'bothub:mobile-sync:query',
+  queryResult: 'bothub:mobile-sync:query-result',
+  /** #94: the desktop claims an option / approval before running it (first click wins). */
+  claim: 'bothub:mobile-sync:claim'
 } as const
 
 export interface MobileSyncedAccount {
@@ -92,6 +98,9 @@ export interface MobileSyncedMessage {
   replyQuote?: string
   /** GOXF #92: recalled with 撤回; phones show 「你撤回了一条消息」 instead of the bubble. */
   recalled?: true
+  /** GOXF #94 (cap sessions-widgets only): option buttons and read-only progress cards. */
+  options?: MobileSyncedOption[]
+  cards?: MobileSyncedCard[]
 }
 
 export interface MobileWorkspaceSnapshot {
@@ -104,6 +113,10 @@ export interface MobileWorkspaceSnapshot {
   accounts: Record<string, MobileSyncedAccount>
   messages: Record<string, MobileSyncedMessage[]>
   approvals: Record<string, HermesApprovalView[]>
+  /** GOXF #94 (cap sessions-widgets only): first answers by optionKey / approvalKey. */
+  interactions?: Record<string, InteractionRecord>
+  /** GOXF #94: what this desktop supports, e.g. ['sessions-widgets']. */
+  caps?: string[]
 }
 
 // Optional metadata used only on the existing desktop snapshot IPC channel.
@@ -166,6 +179,9 @@ export interface MobileSyncStateView {
   devices: PairedMobileDeviceView[]
   /** #95 方案 B relay tunnel status (absent in tests / older builds). */
   relay?: MobileRelayStatusView
+  /** GOXF #94: sessions phones are looking at (desktop does not follow), and first answers. */
+  phoneViewing?: PhoneViewing[]
+  interactions?: Record<string, InteractionRecord>
   snapshotRequestId?: string
   error?: string
 }
@@ -212,6 +228,12 @@ export type MobileBridgeLiveEvent =
       accountId: string
       pending: HermesApprovalView[]
     }
+  | {
+      /** GOXF #94 (cap sessions-widgets only): an option / approval got its first answer. */
+      type: 'interaction'
+      key: string
+      record: InteractionRecord
+    }
 
 export interface MobileOutboundAttachment {
   name: string
@@ -254,6 +276,15 @@ export type MobileRelayCommand =
       kind: 'recallMessage'
       botId: string
       messageId: string
+    }
+  | {
+      /** GOXF #94: the phone won the claim on an option button; run it like a desktop click. */
+      kind: 'pickOption'
+      botId: string
+      messageId: string
+      widgetId: string
+      text: string
+      index: number
     }
   | {
       kind: 'decideApproval'

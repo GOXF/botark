@@ -206,7 +206,8 @@ private fun BotArkRoot(
                     canResend = viewModel::canResend,
                     onResend = { bot, msg -> viewModel.resendMessage(bot, msg) },
                     canRecall = viewModel::canRecall,
-                    onRecall = { bot, msg -> viewModel.recallMessage(bot, msg) }
+                    onRecall = { bot, msg -> viewModel.recallMessage(bot, msg) },
+                    sessions = viewModel.sessions
                 )
             }
         } else {

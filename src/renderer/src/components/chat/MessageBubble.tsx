@@ -1,4 +1,6 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { desktopPickOption } from '@/services/mobileSyncSessions'
+import { PhonePickNote } from './PhoneSyncNotes'
 import { memo, useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { copyImageSrc } from '@/lib/goxfCopyImage'
@@ -919,7 +921,8 @@ export function OptionChips({ message, widget }: { message: Pick<ChatMessage, 'b
   const pick = (text: string, index: number) => {
     if (disabled) return
     if (actions) return actions.pickOption(widget.widgetId, text, index)
-    void selectChatOption(message.botId, message.id, widget.widgetId, text, index)
+    // GOXF #94: a paired phone may have answered first; then show its answer and run nothing.
+    void desktopPickOption(message, widget, text, () => void selectChatOption(message.botId, message.id, widget.widgetId, text, index))
   }
 
   return (
@@ -976,6 +979,7 @@ export function OptionChips({ message, widget }: { message: Pick<ChatMessage, 'b
           </Button>
         </form>
       )}
+      <PhonePickNote botId={message.botId} messageId={message.id} widgetId={widget.widgetId} />
     </div>
   )
 }
