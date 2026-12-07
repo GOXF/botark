@@ -19,6 +19,8 @@ import { stopRoom, useRooms } from './roomStore'
 import { withDecision, withMemoryState, withoutDecision } from './roomMemory'
 import { decisionAuthor, decisionSummary } from './roomMemoryView'
 
+import { withAllowChoice, type AllowChoice } from './handoffAllow'
+
 function updateRoom(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
 }
@@ -34,6 +36,11 @@ export function setMemberRole(roomId: string, botId: string, role: string) {
     const next = { ...(r.memberRoles ?? {}), [botId]: role.slice(0, ROLE_LIMIT) }
     return { ...r, memberRoles: normalizeMemberRoles(next, r.members) }
   })
+}
+
+/** GOXF #102：设置一位成员的「可交给」。 */
+export function setHandoffAllow(roomId: string, botId: string, choice: AllowChoice) {
+  updateRoom(roomId, (r) => r.members.some((m) => m.botId === botId) ? { ...r, handoffAllow: withAllowChoice(r, botId, choice) } : r)
 }
 
 export function setSharedSkills(roomId: string, skills: SharedSkill[]) {
