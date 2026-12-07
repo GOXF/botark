@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ChevronDown, Search, SearchX } from 'lucide-react'
+import { Search, SearchX } from 'lucide-react'
 import type { NativeDocumentTarget } from '@/components/chat/NativeDocumentDialog'
 import { SegmentedControl, type SegmentedOption } from '@/components/ui/SegmentedControl'
+import { Select, type SelectOption } from '@/components/ui/Select'
 import { ArkProjectStackSvg } from '@/components/ui/ArkGlyphs'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useBotStore } from '@/store/botStore'
@@ -50,6 +51,10 @@ export function ArtifactsGallery({ artifacts }: ArtifactsGalleryProps) {
   const setActiveDocument = useBotStore((s) => s.setActiveDocument)
 
   const authors = useMemo(() => collectArtifactAuthors(artifacts), [artifacts])
+  const authorOptions = useMemo<SelectOption[]>(() => [
+    { value: 'all', label: desktopCopy('全部作者', 'All authors') },
+    ...authors.map((author) => ({ value: author.botId, label: author.name }))
+  ], [authors])
   const kindOptions = useMemo<ReadonlyArray<SegmentedOption<KindFilter>>>(() => {
     const counts = new Map<ArtifactKind, number>()
     for (const item of artifacts) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1)
@@ -132,23 +137,16 @@ export function ArtifactsGallery({ artifacts }: ArtifactsGalleryProps) {
           options={kindOptions}
           aria-label={desktopCopy('产物类型', 'Artifact type')}
         />
-        <label className="relative ml-auto inline-flex items-center">
-          <span className="sr-only">{desktopCopy('按作者筛选', 'Filter by author')}</span>
-          <select
-            value={authorBotId}
-            onChange={(event) => setAuthorBotId(event.target.value)}
-            aria-label={desktopCopy('按作者筛选', 'Filter by author')}
-            className="h-8 max-w-[180px] appearance-none truncate rounded-full border border-line bg-surface pr-7 pl-3 text-[12px] font-medium text-ink shadow-soft outline-none hover:bg-hover focus:border-accent-300"
-          >
-            <option value="all">{desktopCopy('全部作者', 'All authors')}</option>
-            {authors.map((author) => (
-              <option key={author.botId} value={author.botId}>
-                {author.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 size-3.5 text-ink-muted" aria-hidden />
-        </label>
+        <Select
+          value={authorBotId}
+          onValueChange={setAuthorBotId}
+          options={authorOptions}
+          variant="pill"
+          size="sm"
+          align="end"
+          aria-label={desktopCopy('按作者筛选', 'Filter by author')}
+          className="ml-auto max-w-[180px]"
+        />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">

@@ -1,5 +1,5 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -13,6 +13,8 @@ export interface SelectOption<T extends string = string> {
   icon?: ReactNode
   badge?: ReactNode
   disabled?: boolean
+  /** Section heading; consecutive options with the same group share one heading. */
+  group?: string
 }
 
 export interface SelectProps<T extends string = string> {
@@ -74,6 +76,15 @@ export function Select<T extends string = string>({
   useOverlayLock(open)
 
   const selected = options.find((opt) => opt.value === value)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Long lists open scrolled to the current choice, like a native <select>.
+  useEffect(() => {
+    if (!open) return
+    const id = requestAnimationFrame(() => {
+      listRef.current?.querySelector<HTMLElement>('[data-selected]')?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [open])
 
   return (
     <DropdownMenu.Root open={open} onOpenChange={setOpen}>
@@ -121,13 +132,22 @@ export function Select<T extends string = string>({
             menuClassName
           )}
         >
-          <div className="flex flex-col gap-0.5 overflow-y-auto py-0.5">
-            {options.map((opt) => {
+          <div ref={listRef} className="flex flex-col gap-0.5 overflow-y-auto py-0.5">
+            {options.map((opt, index) => {
               const active = opt.value === value
+              const heading = opt.group && opt.group !== options[index - 1]?.group ? opt.group : undefined
               return (
+                <Fragment key={opt.value}>
+                {heading && (
+                  <DropdownMenu.Label
+                    className={cn('px-2 pt-1 pb-1 text-[12px] font-medium text-ink-muted', index > 0 && 'mt-1 border-t border-line pt-2')}
+                  >
+                    {heading}
+                  </DropdownMenu.Label>
+                )}
                 <DropdownMenu.Item
-                  key={opt.value}
                   disabled={opt.disabled}
+                  data-selected={active ? '' : undefined}
                   onSelect={() => onValueChange(opt.value)}
                   className={cn(
                     'flex min-h-8 cursor-default items-center gap-2 rounded-lg p-2 text-[13px] leading-[18px] text-ink outline-none select-none',
@@ -157,6 +177,7 @@ export function Select<T extends string = string>({
                     )}
                   />
                 </DropdownMenu.Item>
+                </Fragment>
               )
             })}
           </div>

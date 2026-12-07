@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Coffee, CornerDownLeft, Search, Send } from 'lucide-react'
+import { Check, Coffee, CornerDownLeft, Search, Send } from 'lucide-react'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import { AccountAvatar } from '@/components/ui/Avatar'
 import { ArkPromptSparkSvg, ArkRelayOrbSvg, ArkWorkspaceVaultSvg } from '@/components/ui/ArkGlyphs'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { SegmentedControl, type SegmentedOption } from '@/components/ui/SegmentedControl'
+import { Select, type SelectOption } from '@/components/ui/Select'
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { submitCanvasBrief, openCanvasSource } from './canvasNavigation'
@@ -69,6 +70,11 @@ function QuickBriefComposer() {
   const targetKey = resolveBriefTarget(chosenKey, targets) ? chosenKey : fallbackKey
   const target = resolveBriefTarget(targetKey, targets)
   const ready = canSubmitBrief(draft, target) && !sending
+  // GOXF: design-system Select (goxf-design.md §5) instead of a native <select>; groups label Bot vs 群聊.
+  const targetOptions = useMemo<SelectOption[]>(() => [
+    ...bots.map((bot) => ({ value: `bot:${bot.id}`, label: bot.name, group: desktopCopy('Bot', 'Bots') })),
+    ...rooms.map((room) => ({ value: `room:${room.id}`, label: room.title, group: desktopCopy('群聊', 'Rooms') }))
+  ], [bots, rooms])
 
   const send = useCallback(async () => {
     if (!target || !draft.trim() || sending) return
@@ -97,35 +103,17 @@ function QuickBriefComposer() {
           <ArkPromptSparkSvg className="size-4 text-accent-600" />
           {desktopCopy('快速下达任务', 'Quick brief')}
         </span>
-        <label className="relative ml-auto inline-flex items-center">
-          <span className="sr-only">{desktopCopy('选择接收方', 'Choose recipient')}</span>
-          <select
-            value={targetKey}
-            onChange={(event) => setChosenKey(event.target.value)}
-            aria-label={desktopCopy('选择接收方', 'Choose recipient')}
-            className="h-7 max-w-[220px] appearance-none truncate rounded-full border border-line bg-surface pr-7 pl-2.5 text-[12px] font-medium text-ink outline-none hover:bg-hover focus:border-accent-300"
-          >
-            {bots.length > 0 && (
-              <optgroup label={desktopCopy('Bots', 'Bots')}>
-                {bots.map((bot) => (
-                  <option key={bot.id} value={`bot:${bot.id}`}>
-                    {bot.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {rooms.length > 0 && (
-              <optgroup label={desktopCopy('协作房间', 'Rooms')}>
-                {rooms.map((room) => (
-                  <option key={room.id} value={`room:${room.id}`}>
-                    {room.title}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2 size-3.5 text-ink-muted" aria-hidden />
-        </label>
+        <Select
+          value={targetKey}
+          onValueChange={setChosenKey}
+          options={targetOptions}
+          variant="pill"
+          size="xs"
+          align="end"
+          aria-label={desktopCopy('选择接收方', 'Choose recipient')}
+          className="ml-auto max-w-[220px]"
+          menuClassName="w-64"
+        />
       </div>
       <textarea
         value={draft}
