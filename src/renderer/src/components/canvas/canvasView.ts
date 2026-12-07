@@ -8,7 +8,7 @@ import {
   type NeedsYouItem
 } from '@/workspace/canvasModel'
 import type { CollabRoom } from '@/rooms/model'
-import type { Bot, BotAccount } from '@/types'
+import type { Bot, BotAccount, BotGroup } from '@/types'
 
 export { stripMarkdownForPreview }
 
@@ -353,4 +353,31 @@ export function formatCanvasSummaryLine(summary: CanvasSummary, locale: 'zh' | '
   const working = summary.workingCount === 1 ? '1 working' : `${summary.workingCount} working`
   const artifacts = summary.artifactCount === 1 ? '1 artifact' : `${summary.artifactCount} artifacts`
   return `${needs} · ${working} · ${artifacts}`
+}
+
+export interface BriefTargetOption {
+  value: string
+  label: string
+  group: string
+}
+
+/**
+ * GOXF: recipient picker options in sidebar order — pinned bots, then each user
+ * section (BotGroup) in its order, then bots in no known section, then rooms.
+ * Empty sections are skipped so no heading stands alone.
+ */
+export function buildBriefTargetOptions(
+  bots: readonly Bot[],
+  groups: readonly BotGroup[],
+  rooms: readonly CollabRoom[],
+  labels: { pinned: string; ungrouped: string; rooms: string }
+): BriefTargetOption[] {
+  const option = (bot: Bot, group: string): BriefTargetOption => ({ value: `bot:${bot.id}`, label: bot.name, group })
+  const known = new Set(groups.map((g) => g.id))
+  return [
+    ...bots.filter((b) => b.pinned).map((b) => option(b, labels.pinned)),
+    ...groups.flatMap((g) => bots.filter((b) => !b.pinned && b.groupId === g.id).map((b) => option(b, g.name))),
+    ...bots.filter((b) => !b.pinned && !known.has(b.groupId)).map((b) => option(b, labels.ungrouped)),
+    ...rooms.map((room) => ({ value: `room:${room.id}`, label: room.title, group: labels.rooms }))
+  ]
 }

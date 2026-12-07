@@ -140,7 +140,7 @@ export function Select<T extends string = string>({
                 <Fragment key={opt.value}>
                 {heading && (
                   <DropdownMenu.Label
-                    className={cn('px-2 pt-1 pb-1 text-[12px] font-medium text-ink-muted', index > 0 && 'mt-1 border-t border-line pt-2')}
+                    className={cn('truncate px-2 pt-1 pb-1 text-[12px] font-medium text-ink-muted', index > 0 && 'mt-1 border-t border-line pt-2')}
                   >
                     {heading}
                   </DropdownMenu.Label>

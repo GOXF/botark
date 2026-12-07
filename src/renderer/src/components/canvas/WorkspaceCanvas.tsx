@@ -32,6 +32,7 @@ import {
 } from '@/workspace/canvasModel'
 import type { BotAccount } from '@/types'
 import {
+  buildBriefTargetOptions,
   buildBriefTargets,
   canSubmitBrief,
   formatCanvasSummaryLine,
@@ -58,6 +59,7 @@ const selectSummary = memoizeWorkspaceSelector(
 function QuickBriefComposer() {
   useDesktopLocale()
   const bots = useBotStore((s) => s.bots)
+  const groups = useBotStore((s) => s.groups)
   const rooms = useRooms((s) => s.rooms)
   const selectedBotId = useBotStore((s) => s.selectedBotId)
   const [chosenKey, setChosenKey] = useState('')
@@ -70,11 +72,12 @@ function QuickBriefComposer() {
   const targetKey = resolveBriefTarget(chosenKey, targets) ? chosenKey : fallbackKey
   const target = resolveBriefTarget(targetKey, targets)
   const ready = canSubmitBrief(draft, target) && !sending
-  // GOXF: design-system Select (goxf-design.md §5) instead of a native <select>; groups label Bot vs 群聊.
-  const targetOptions = useMemo<SelectOption[]>(() => [
-    ...bots.map((bot) => ({ value: `bot:${bot.id}`, label: bot.name, group: desktopCopy('Bot', 'Bots') })),
-    ...rooms.map((room) => ({ value: `room:${room.id}`, label: room.title, group: desktopCopy('群聊', 'Rooms') }))
-  ], [bots, rooms])
+  // GOXF: design-system Select (goxf-design.md §5), grouped like the sidebar sections.
+  const targetOptions = useMemo<SelectOption[]>(() => buildBriefTargetOptions(bots, groups, rooms, {
+    pinned: desktopCopy('置顶', 'Pinned'),
+    ungrouped: desktopCopy('未分组', 'Ungrouped'),
+    rooms: desktopCopy('群聊', 'Rooms')
+  }), [bots, groups, rooms])
 
   const send = useCallback(async () => {
     if (!target || !draft.trim() || sending) return

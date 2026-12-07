@@ -620,3 +620,18 @@ describe('overview summary, formatting, and memoized selectors with live store u
     expect(second.summary).toBe(first.summary)
   })
 })
+
+describe('buildBriefTargetOptions', () => {
+  const labels = { pinned: '置顶', ungrouped: '未分组', rooms: '群聊' }
+  const bot = (id: string, groupId: string, pinned = false) => ({ id, name: id.toUpperCase(), groupId, pinned }) as unknown as Bot
+  it('orders pinned, then sections in order, then ungrouped, then rooms; skips empty sections', async () => {
+    const { buildBriefTargetOptions } = await import('./canvasView')
+    const options = buildBriefTargetOptions(
+      [bot('a', 'g2'), bot('b', 'g1'), bot('c', 'g1', true), bot('d', 'gone')],
+      [{ id: 'g1', name: '工作' }, { id: 'g2', name: 'GitHub' }, { id: 'g3', name: '空' }],
+      [{ id: 'r1', title: '发版群' } as unknown as CollabRoom],
+      labels
+    )
+    expect(options.map((o) => `${o.group}/${o.label}`)).toEqual(['置顶/C', '工作/B', 'GitHub/A', '未分组/D', '群聊/发版群'])
+  })
+})
