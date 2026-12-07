@@ -146,7 +146,7 @@ async function runFixture(name) {
       problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
-      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes, handoffBlocked: m.handoffBlocked })), error, sent }, null, 2))
+      writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes, handoffBlocked: m.handoffBlocked, handoffCapped: m.handoffCapped })), error, sent }, null, 2))
     }
     if (cdp.exceptions.length) problems.push(`页面报错：${cdp.exceptions.slice(0, 3).join(' | ')}`)
   } catch (error) {

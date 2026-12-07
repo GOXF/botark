@@ -1,0 +1,22 @@
+{
+  "title": "每人每小时",
+  "mode": "auto",
+  "limit": 4,
+  "roomPatch": { "hourlyCap": 1 },
+  "bots": [
+    { "id": "bot-a", "name": "甲", "account": "fa" },
+    { "id": "bot-b", "name": "乙", "account": "fb" }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      { "id": "fa", "displayName": "甲", "steps": [ { "text": "清单写好了：回滚脚本、监控告警、灰度比例。@乙 请再看一眼灰度比例" } ] },
+      { "id": "fb", "displayName": "乙", "steps": [ { "text": "[FINAL]\n乙：灰度先放 5%。" }, { "text": "[FINAL]\n乙：5% 没问题。" } ] }
+    ]
+  },
+  "rounds": [
+    { "say": "@乙 灰度比例定多少", "expect": { "order": ["乙"], "sentTo": { "fa": 0, "fb": 1 } } },
+    { "say": "@甲 写一份上线检查清单", "expect": { "order": ["乙", "甲"], "capped": ["甲→bot-b"], "sentTo": { "fa": 1, "fb": 1 } } },
+    { "say": "@乙 你自己再确认一下", "expect": { "order": ["乙", "甲", "乙"], "capped": ["甲→bot-b"], "sentTo": { "fa": 1, "fb": 2 } } }
+  ]
+}

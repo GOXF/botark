@@ -4,6 +4,7 @@ import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
 import { courtesyApplies, isCourtesyReply } from './courtesyReply'
 import { normalizeHandoffAllow } from './handoffAllow'
+import { normalizeHourlyCap } from './hourlyCap'
 import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
 import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
@@ -197,6 +198,7 @@ export const useRooms = create<RoomState>()(
                 handoffUnread: r.handoffUnread === true ? true : undefined,
                 memberRoles: normalizeMemberRoles(r.memberRoles),
                 handoffAllow: normalizeHandoffAllow(r.handoffAllow),
+                hourlyCap: normalizeHourlyCap(r.hourlyCap),
                 sharedSkills: normalizeSharedSkills(r.sharedSkills),
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
@@ -639,13 +641,14 @@ export function togglePinRoom(id: string) {
 
 export function updateRoomConfig(
   id: string,
-  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode'>>
+  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode' | 'hourlyCap'>>
 ) {
   update(id, (r) => ({
     ...r,
     ...(patch.routeMode === 'simple' || patch.routeMode === 'score' ? { routeMode: patch.routeMode } : {}),
     ...('workflow' in patch ? { workflow: storedWorkflow(patch.workflow) } : {}),
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
+    ...('hourlyCap' in patch ? { hourlyCap: normalizeHourlyCap(patch.hourlyCap) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
     ...(patch.limit !== undefined
       ? { limit: Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(patch.limit))) }
@@ -992,6 +995,7 @@ function watchLateReply(
             ...(classified?.kind === 'final' ? { final: true } : {}),
             ...(courtesy ? { courtesy: true } : {}),
             ...(!courtesy && classified?.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
+            ...(!courtesy && classified?.kind === 'post' && classified.capped?.length ? { handoffCapped: classified.capped } : {}),
             ...widgets.snapshot()
           },
           ...(note ? [{ id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] : [])
@@ -1734,6 +1738,7 @@ export async function submitBrief(
         ...(reply.media.length ? { media: reply.media } : {}),
         ...(reply.mediaSource ? { mediaSource: reply.mediaSource } : {}),
         ...(classified.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
+        ...(classified.kind === 'post' && classified.capped?.length ? { handoffCapped: classified.capped } : {}),
         ...reply.widgets,
         createdAt: Date.now()
       }

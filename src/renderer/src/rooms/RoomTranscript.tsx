@@ -5,12 +5,14 @@ import {
   Check,
   Copy,
   CornerDownRight,
+  Hourglass,
   Maximize2,
   Quote,
   Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
 import { blockedLine } from './handoffAllow'
+import { cappedLine, normalizeCapped } from './hourlyCap'
 import { collabChain } from './collabChain'
 import { RoomChainDone } from './RoomCollabChain'
 import { ToolChips } from '@/components/chat/MessageBubble'
@@ -173,6 +175,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
   })
 
   const blocked = message.handoffBlocked?.map((id) => members.find((m) => m.botId === id)?.name ?? id)
+  const capped = normalizeCapped(message.handoffCapped)
 
   const copyBody = () => {
     void navigator.clipboard.writeText(cleanText)
@@ -270,6 +273,17 @@ const RoomMessageRow = memo(function RoomMessageRow({
             <span className="truncate">{blockedLine(message.author, blocked!)}</span>
           </div>
         )}
+        {/* GOXF 每人每小时上限：对方到上限，没有转交。 */}
+        {capped?.map((c) => {
+          const line = cappedLine(members.find((m) => m.botId === c.botId)?.name ?? c.botId, c.cap, c.until)
+          return (
+            <div key={c.botId} title="可在群设置「调度 · 每人每小时」里改" className="mt-1 flex items-center gap-1.5 px-1 text-[12px] text-ink-muted">
+              <Hourglass className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{line.text}</span>
+              <span className="shrink-0">· {line.after}</span>
+            </div>
+          )
+        })}
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
             <MediaParts parts={message.media} accountId={message.mediaSource?.accountId ?? member?.accountId} scope={message.mediaSource}
