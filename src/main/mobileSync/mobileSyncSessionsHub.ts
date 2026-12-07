@@ -16,6 +16,7 @@ import {
   type MobileSessionSummary,
   type PhoneViewing
 } from '@shared/mobileSyncSessions'
+import { MOBILE_CAP_MCP } from '@shared/mobileSyncMcp'
 import type { MobileSyncedMessage } from '@shared/mobileSync'
 
 const LIST_CACHE_MS = 60_000
@@ -78,7 +79,7 @@ export class MobileSessionsHub {
 
   /** The snapshot a capable client gets: plus first answers and this desktop's caps. */
   decorate(snapshot: MobileWorkspaceSnapshot): MobileWorkspaceSnapshot {
-    return { ...snapshot, interactions: this.ledger.view(), caps: [MOBILE_CAP_SESSIONS] }
+    return { ...snapshot, interactions: this.ledger.view(), caps: [MOBILE_CAP_SESSIONS, MOBILE_CAP_MCP] }
   }
 
   /** null: not a #94 route. */

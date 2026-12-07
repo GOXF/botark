@@ -308,6 +308,12 @@ export interface MobileSyncBridge {
   onQuery?(listener: (query: import('./mobileSyncSessions').MobileQuery) => Promise<import('./mobileSyncSessions').MobileQueryResult>): () => void
   /** #94: claim an option / approval before running it; the result says who answered first. */
   claim?(key: string, answer: string, label?: string): Promise<{ won: boolean; record: import('./mobileSyncSessions').InteractionRecord }>
+  /** #96 MCP 控制 (desktop may change anything; the token only ever goes to the clipboard). */
+  mcpUpdate?(patch: import('./mobileSyncMcp').McpSettingsPatch): Promise<MobileSyncStateView>
+  mcpRotate?(): Promise<MobileSyncStateView>
+  mcpCopyToken?(): Promise<boolean>
+  mcpDisconnect?(clientId: string): Promise<MobileSyncStateView>
+  mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
 }
 
 export interface VaultBridge {

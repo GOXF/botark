@@ -1,7 +1,7 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import { writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { app, BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, type WebContents } from 'electron'
 import {
   MOBILE_SYNC_CHANNELS,
   type DirectHermesCredential,
@@ -22,6 +22,8 @@ import {
 } from './mobileSyncServer'
 import { MobileSyncRelay } from './mobileSyncRelay'
 import type { MobileQuery, MobileQueryResult } from '@shared/mobileSyncSessions'
+import { readMcpPatch } from '@shared/mobileSyncMcp'
+import { mcpStoreDeps } from './mcp/mcpStore'
 
 let syncServer: MobileSyncServer | null = null
 let relay: MobileSyncRelay | null = null
@@ -177,7 +179,8 @@ function ensureServer(): MobileSyncServer {
       refreshSnapshot: requestRendererSnapshot,
       onStateChange: onServerState,
       discoverHosts: () => [...discoverReachableHostEntries(), ...ensureRelay().hostEntries()],
-      getRelay: () => ensureRelay().view()
+      getRelay: () => ensureRelay().view(),
+      mcpStore: mcpStoreDeps(app.getPath('userData'))
     })
   }
   return syncServer
@@ -206,6 +209,22 @@ export function registerMobileSyncIpc(): void {
   ipcMain.handle(MOBILE_SYNC_CHANNELS.claim, (_event, key: unknown, answer: unknown, label: unknown) => {
     if (typeof key !== 'string' || typeof answer !== 'string') throw new TypeError('key and answer must be strings')
     return ensureServer().claimInteraction(key, answer, typeof label === 'string' ? label : undefined)
+  })
+
+  // #96 MCP 控制: the desktop may change anything; the token goes to the clipboard, never to the renderer or a log.
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpUpdate, (_event, patch: unknown) => {
+    const result = ensureServer().mcp.control.update(readMcpPatch(patch && typeof patch === 'object' ? patch as Record<string, unknown> : {}), 'desktop')
+    return result.ok ? ensureServer().getState() : Promise.reject(new Error(result.message))
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpRotate, () => (ensureServer().mcp.control.rotateToken(), ensureServer().getState()))
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpCopyToken, () => (clipboard.writeText(ensureServer().mcp.control.revealToken()), true))
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpDisconnect, (_event, id: unknown) => {
+    if (typeof id === 'string') ensureServer().mcp.control.disconnect(id)
+    return ensureServer().getState()
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpDecide, (_event, id: unknown, allow: unknown, quiet: unknown) => {
+    if (typeof id !== 'string') throw new TypeError('id must be a string')
+    return ensureServer().mcp.control.decide(id, allow === true, 'desktop', quiet === true)
   })
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.getState, () => ensureServer().getState())
