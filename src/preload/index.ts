@@ -434,7 +434,17 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
-    }
+    },
+    onQuery: (listener) => {
+      const handler = (_event: unknown, requestId: string, query: Parameters<typeof listener>[0]) => {
+        void Promise.resolve().then(() => listener(query))
+          .catch(() => ({ ok: false as const, status: 503 as const, message: '电脑端处理失败' }))
+          .then((result) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.queryResult, requestId, result))
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.query, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.query, handler)
+    },
+    claim: (key, answer, label) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.claim, key, answer, label)
   },
   rooms: {
     load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),

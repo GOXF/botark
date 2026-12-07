@@ -29,6 +29,8 @@ import { V37UiKitMock } from './mocks/v37-ui-kit'
 import { V37AppRoomMock, V37AppSettingsMock } from './mocks/v37-app'
 import { V38FileCardsMock } from './mocks/v38-file-cards'
 import { V38bFileCardsRealMock } from './mocks/v38b-file-cards-real'
+import { P94D1SessionsMock, P94D3OptionsMock, P94D4CardsMock } from './mocks/p94-phone-sessions-widgets'
+import { P94RDesktopMock } from './mocks/p94r-desktop-real'
 import { V39CanvasBriefPickerMock } from './mocks/v39-canvas-brief-picker'
 import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
@@ -72,5 +74,9 @@ export const MOCKS: Record<string, ComponentType> = {
   'v37-app-settings': V37AppSettingsMock,
   'v38-file-cards': V38FileCardsMock,
   'v38b-file-cards-real': V38bFileCardsRealMock,
+  'p94-d1-sessions': P94D1SessionsMock,
+  'p94-d3-options': P94D3OptionsMock,
+  'p94-d4-cards': P94D4CardsMock,
+  'p94r-d-desktop': P94RDesktopMock,
   'v39-canvas-brief-picker': V39CanvasBriefPickerMock
 }

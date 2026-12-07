@@ -22,6 +22,7 @@ import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.model.SyncedMessage
 import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.answeredAsk
+import com.qybaihe.botark.model.approvalKey
 import com.qybaihe.botark.model.quotedOutboundText
 import com.qybaihe.botark.model.WorkspaceSnapshot
 import com.qybaihe.botark.service.DesktopBridgeClient
@@ -112,6 +113,10 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(BotArkUiState())
     val uiState: StateFlow<BotArkUiState> = _uiState.asStateFlow()
+    /** #94 past sessions + option picks (own file). */
+    val sessions = SessionsController(viewModelScope, bridge) {
+        _uiState.value.let { s -> s.pairedDesktop?.takeIf { s.connectionState.isBridgeConnected } }
+    }
     private val commandErrorChannel = Channel<String>(Channel.BUFFERED)
     val commandErrors = commandErrorChannel.receiveAsFlow()
 
@@ -614,7 +619,9 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
                 val key = item.accountId to item.approval.id
                 if (!pendingDesktopApprovals.add(key)) return@launchDesktopCommand
                 try {
-                    bridge.decideApproval(desktop, item.accountId, item.platformId, item.approval.id, decision)
+                    bridge.decideApproval(desktop, item.accountId, item.platformId, item.approval.id, decision).record?.let {
+                        sessions.noteRecord(approvalKey(item.accountId, item.approval.id), it.copy(label = it.label ?: item.approval.title))
+                    }
                     dismissApproval(item)
                 } finally {
                     pendingDesktopApprovals.remove(key)
@@ -674,6 +681,7 @@ class BotArkViewModel(application: Application) : AndroidViewModel(application) 
     private fun handleWsEnvelope(env: MobileWsEnvelope) {
         when (env.type) {
             "hosts" -> env.hosts?.let { applyHostsUpdate(it) }
+            "interaction" -> if (env.key != null && env.record != null) sessions.noteRecord(env.key, env.record)
             "snapshot" -> env.snapshot?.let { snap ->
                 _uiState.update { it.copy(snapshot = mergeWithLocalStandalone(it.snapshot, snap)) }
                 vault.saveSnapshotCache(_uiState.value.snapshot)

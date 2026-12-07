@@ -197,6 +197,9 @@ data class SyncedMessage(
     val replyQuote: String? = null,
     /** #92: recalled with 撤回 — shown as 「你撤回了一条消息」. */
     val recalled: Boolean = false,
+    /** #94: option buttons and read-only progress cards (cap sessions-widgets). */
+    val options: List<SyncedOption>? = null,
+    val cards: List<SyncedCard>? = null,
     @Transient val isLocalRelayMessage: Boolean = false
 ) {
     val isUser: Boolean get() = role == "user"
@@ -224,8 +227,13 @@ data class WorkspaceSnapshot(
     val bots: List<SyncedBot> = emptyList(),
     val accounts: Map<String, SyncedAccount> = emptyMap(),
     val messages: Map<String, List<SyncedMessage>> = emptyMap(),
-    val approvals: Map<String, List<SyncedApproval>> = emptyMap()
+    val approvals: Map<String, List<SyncedApproval>> = emptyMap(),
+    /** #94: first answers by optionKey / approvalKey, and what this desktop supports. */
+    val interactions: Map<String, InteractionRecord> = emptyMap(),
+    val caps: List<String> = emptyList()
 ) {
+    val supportsSessions: Boolean get() = CAP_SESSIONS in caps
+
     companion object {
         val EMPTY = WorkspaceSnapshot()
     }
@@ -358,7 +366,10 @@ data class MobileWsEnvelope(
     val detail: String? = null,
     val pending: List<SyncedApproval>? = null,
     /** `hosts` frame: desktop's current addresses (extra `entries` / `port` are ignored). */
-    val hosts: List<String>? = null
+    val hosts: List<String>? = null,
+    /** #94 `interaction` frame: an option / approval got its first answer. */
+    val key: String? = null,
+    val record: InteractionRecord? = null
 )
 
 data class PendingApprovalItem(

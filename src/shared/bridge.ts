@@ -304,6 +304,10 @@ export interface MobileSyncBridge {
   onStateChanged(listener: (state: MobileSyncStateView) => void): () => void
   onCommand(listener: (command: MobileRelayCommand) => void): () => void
   onSendCommand(listener: (command: MobileSendCommand) => MobileSendResult): () => void
+  /** #94: answer the phone's session list / history requests (optional: older preloads lack it). */
+  onQuery?(listener: (query: import('./mobileSyncSessions').MobileQuery) => Promise<import('./mobileSyncSessions').MobileQueryResult>): () => void
+  /** #94: claim an option / approval before running it; the result says who answered first. */
+  claim?(key: string, answer: string, label?: string): Promise<{ won: boolean; record: import('./mobileSyncSessions').InteractionRecord }>
 }
 
 export interface VaultBridge {

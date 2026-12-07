@@ -21,11 +21,14 @@ import {
   SEND_RETRY_TTL_MS
 } from './mobileSyncServer'
 import { MobileSyncRelay } from './mobileSyncRelay'
+import type { MobileQuery, MobileQueryResult } from '@shared/mobileSyncSessions'
 
 let syncServer: MobileSyncServer | null = null
 let relay: MobileSyncRelay | null = null
 let registered = false
 const pendingSends = new Map<string, { contents: WebContents; finish: (result: MobileSendResult) => void }>()
+const pendingQueries = new Map<string, { contents: WebContents; finish: (result: MobileQueryResult) => void }>()
+const QUERY_TIMEOUT_MS = 15_000
 const pendingSnapshots = new Map<WebContents, { id: string; promise: Promise<void>; finish: () => void }>()
 
 /** #95 方案 B: frpc follows the server (on while it listens), and its status rides on the state. */
@@ -77,6 +80,32 @@ function dispatchSendToRenderer(command: MobileSendCommand): Promise<MobileSendR
     contents.once('destroyed', onDestroyed)
     try {
       contents.send(MOBILE_SYNC_CHANNELS.sendCommand, id, command)
+    } catch {
+      finish(unavailable)
+    }
+  })
+}
+
+/** #94: session list / history from the renderer's store and adapters. */
+function queryRenderer(query: MobileQuery): Promise<MobileQueryResult> {
+  const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && !w.webContents.isDestroyed())
+  const unavailable = { ok: false, status: 503, message: '电脑端窗口没有打开' } as const
+  if (!win) return Promise.resolve(unavailable)
+  const contents = win.webContents
+  const id = randomUUID()
+  return new Promise((resolve) => {
+    const onGone = () => finish(unavailable)
+    const timer = setTimeout(onGone, QUERY_TIMEOUT_MS).unref()
+    const finish = (result: MobileQueryResult) => {
+      clearTimeout(timer)
+      pendingQueries.delete(id)
+      contents.removeListener('destroyed', onGone)
+      resolve(result)
+    }
+    pendingQueries.set(id, { contents, finish })
+    contents.once('destroyed', onGone)
+    try {
+      contents.send(MOBILE_SYNC_CHANNELS.query, id, query)
     } catch {
       finish(unavailable)
     }
@@ -144,6 +173,7 @@ function ensureServer(): MobileSyncServer {
       getDirectCredentials: collectDirectHermesCredentials,
       onCommand: dispatchCommandToRenderer,
       onSendMessage: dispatchSendToRenderer,
+      onQuery: queryRenderer,
       refreshSnapshot: requestRendererSnapshot,
       onStateChange: onServerState,
       discoverHosts: () => [...discoverReachableHostEntries(), ...ensureRelay().hostEntries()],
@@ -166,6 +196,16 @@ export function registerMobileSyncIpc(): void {
   ipcMain.on(MOBILE_SYNC_CHANNELS.sendCommandResult, (event, requestId: string, result: MobileSendResult) => {
     const pending = pendingSends.get(requestId)
     if (pending?.contents === event.sender) pending.finish(result)
+  })
+
+  ipcMain.on(MOBILE_SYNC_CHANNELS.queryResult, (event, requestId: string, result: MobileQueryResult) => {
+    const pending = pendingQueries.get(requestId)
+    if (pending?.contents === event.sender && result && typeof result === 'object') pending.finish(result)
+  })
+
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.claim, (_event, key: unknown, answer: unknown, label: unknown) => {
+    if (typeof key !== 'string' || typeof answer !== 'string') throw new TypeError('key and answer must be strings')
+    return ensureServer().claimInteraction(key, answer, typeof label === 'string' ? label : undefined)
   })
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.getState, () => ensureServer().getState())
