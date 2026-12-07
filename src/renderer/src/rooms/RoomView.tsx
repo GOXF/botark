@@ -33,6 +33,7 @@ import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
+import { RoomGoalStrip } from './RoomGoalStrip'
 import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
   roomSlackDestination,
@@ -192,6 +193,7 @@ function RoomConversation({ id }: { id: string }) {
 
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
       <RoomContextFlash roomId={room.id} />
+      <RoomGoalStrip room={room} />
       {error && (
         <div className="mx-auto mt-2 flex max-w-[780px] flex-wrap items-center gap-2 px-4">
           <p role="alert" className="text-[12.5px] text-status-error">
