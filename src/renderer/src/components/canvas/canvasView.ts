@@ -381,3 +381,24 @@ export function buildBriefTargetOptions(
     ...rooms.map((room) => ({ value: `room:${room.id}`, label: room.title, group: labels.rooms }))
   ]
 }
+
+/**
+ * GOXF: author filter options grouped like the sidebar. Authors whose bot still
+ * exists sit under its section (pinned first) with the bot's current name;
+ * authors with no bot left go last under `labels.other`.
+ */
+export function groupArtifactAuthorOptions(
+  authors: readonly ArtifactAuthor[],
+  bots: readonly Bot[],
+  groups: readonly BotGroup[],
+  labels: { pinned: string; ungrouped: string; other: string }
+): BriefTargetOption[] {
+  const authorIds = new Set(authors.map((a) => a.botId))
+  const live = bots.filter((b) => authorIds.has(b.id))
+  const liveIds = new Set(live.map((b) => b.id))
+  const sections = buildBriefTargetOptions(live, groups, [], { ...labels, rooms: '' })
+  return [
+    ...sections.map((o) => ({ ...o, value: o.value.slice('bot:'.length) })),
+    ...authors.filter((a) => !liveIds.has(a.botId)).map((a) => ({ value: a.botId, label: a.name, group: labels.other }))
+  ]
+}

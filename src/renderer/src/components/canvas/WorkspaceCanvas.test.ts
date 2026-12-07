@@ -635,3 +635,20 @@ describe('buildBriefTargetOptions', () => {
     expect(options.map((o) => `${o.group}/${o.label}`)).toEqual(['置顶/C', '工作/B', 'GitHub/A', '未分组/D', '群聊/发版群'])
   })
 })
+
+describe('groupArtifactAuthorOptions', () => {
+  it('groups live authors by section with current names; gone bots go to other', async () => {
+    const { groupArtifactAuthorOptions } = await import('./canvasView')
+    const bots = [{ id: 'a', name: '新名字', groupId: 'g1', pinned: false }] as unknown as Bot[]
+    const options = groupArtifactAuthorOptions(
+      [{ botId: 'a', name: '12月11日 18:57 重置' }, { botId: 'x', name: '旧Bot' }],
+      bots,
+      [{ id: 'g1', name: '工作' }],
+      { pinned: '置顶', ungrouped: '未分组', other: '其他' }
+    )
+    expect(options).toEqual([
+      { value: 'a', label: '新名字', group: '工作' },
+      { value: 'x', label: '旧Bot', group: '其他' }
+    ])
+  })
+})

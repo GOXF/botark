@@ -18,6 +18,7 @@ import {
   artifactSource,
   buildArtifactDocumentTarget,
   collectArtifactAuthors,
+  groupArtifactAuthorOptions,
   resolveArtifactAccountId,
   resolveArtifactAgentId,
   resolveArtifactSourceName
@@ -47,14 +48,19 @@ export function ArtifactsGallery({ artifacts }: ArtifactsGalleryProps) {
   const [kind, setKind] = useState<KindFilter>('all')
   const [authorBotId, setAuthorBotId] = useState<string>('all')
   const bots = useBotStore((s) => s.bots)
+  const groups = useBotStore((s) => s.groups)
   const rooms = useRooms((s) => s.rooms)
   const setActiveDocument = useBotStore((s) => s.setActiveDocument)
 
   const authors = useMemo(() => collectArtifactAuthors(artifacts), [artifacts])
   const authorOptions = useMemo<SelectOption[]>(() => [
     { value: 'all', label: desktopCopy('全部作者', 'All authors') },
-    ...authors.map((author) => ({ value: author.botId, label: author.name }))
-  ], [authors])
+    ...groupArtifactAuthorOptions(authors, bots, groups, {
+      pinned: desktopCopy('置顶', 'Pinned'),
+      ungrouped: desktopCopy('未分组', 'Ungrouped'),
+      other: desktopCopy('其他', 'Other')
+    })
+  ], [authors, bots, groups])
   const kindOptions = useMemo<ReadonlyArray<SegmentedOption<KindFilter>>>(() => {
     const counts = new Map<ArtifactKind, number>()
     for (const item of artifacts) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1)
