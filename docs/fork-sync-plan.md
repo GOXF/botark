@@ -17,3 +17,27 @@
 4. 拷 templates/fork-sync/sync-upstream.yml 到 goxf 的 .github/workflows/，UPSTREAM_REPO=qybaihe/botark、UPSTREAM_BRANCH=main；仓库设置开 Actions 写权限和「允许创建 PR」；手动跑一次。
 5. 补 CUSTOMIZATIONS.md：`git log --oneline upstream/main..goxf` 按功能归类编号 GX-001…；已被上游合并的标「退役：上游已合，日期」。身份隔离（应用名、数据目录、更新源）各占一项。
 6. AGENTS.md 加一行「分支：main 只读镜像，定制在 goxf，见 CUSTOMIZATIONS.md；能回馈上游的优先提上游 PR」。
+
+## 进度（2026-12-08 北京，BotArk 项目维护接手）
+已在本分支做完（不动线上分支）：
+- 第 4 步文件：`.github/workflows/sync-upstream.yml`（UPSTREAM_REPO=qybaihe/botark，CUSTOM_BRANCH=goxf/portable）。合进 goxf/portable 且它成为默认分支后定时任务才生效。
+- 第 5 步：`CUSTOMIZATIONS.md`，GX-001…GX-020。GX-003（应用名 / 应用 ID 仍同上游）标「待定」。
+- 第 6 步：AGENTS.md 分支一行；`skills/sync-upstream` 改成处理自动同步 PR / 冲突 Issue。
+
+### 和计划不同：定制分支不改名为 goxf
+Git 里 `goxf` 和 `goxf/xxx` 不能同时存在（refs/heads/goxf 是文件还是目录二选一）。本仓库 9 个开着的 PR 分支、测试版发布（goxf-portable.yml 触发 `goxf/**`）、分支命名规则 goxf/feat-* goxf/fix-* 都靠这个前缀。改名就得把这些全改掉。
+建议：定制分支保持 **goxf/portable**，设为默认分支；工作流 env 已按此写。
+
+### 要用户点头才做（动线上仓库）
+1. 默认分支 main → goxf/portable。
+2. main 快进到上游（现落后 11、领先 0，无独有提交）。先推 `backup/main-20261208`。
+3. 仓库设置 → Actions：Workflow permissions 改 Read and write（现为 read），勾 Allow GitHub Actions to create and approve pull requests；合进来后手动跑一次 Sync upstream。
+4. 删分支（清单如下，先推不了备份的不删）。
+
+### 分支清单（共 75 个，main、goxf/portable 除外 73 个）
+- 保留（9 个开着的 PR + 本分支）：goxf/feat-android-companion #79、goxf/feat-cdp-web-fallback #85、goxf/feat-rooms-dispatch-naming #68、goxf/feat-rooms-external-member-edit #73、goxf/feat-rooms-member-files #83、goxf/feat-rooms-member-rebind #84、goxf/feat-rooms-usage-budget #77、goxf/feat-workspace-sources #78、goxf/refactor-room-store-split #72、aiw/fork-sync-plan #108。
+- 可删·PR 已合（47 个）：#1 #9–#14 #29 #30 #32–#34 #37–#49 #50 #52 #53 #61 #66 #67 #69–#71 #74–#76 #86 #97 #98 #101–#107 的分支。
+- 可删·PR 已关（1 个）：goxf/room-short-replies（#51，由 #97 取代）。
+- 可删·无 PR 但已全部在 goxf/portable 里（9 个）：fix/hark-project-autotitle、fix/room-hark-tail-reply、goxf/feat-handoff、goxf/feat-pane-tabs、goxf/feat-pipeline、goxf/feat-popout、goxf/merge-pr50、goxf/merge-upstream-0.16、goxf/merge-v14。
+- 可删·已合进上游（3 个）：goxf/up-media-blob-preview（上游 #78）、goxf/up-hark-connect-button（上游 #79）、goxf/up-rooms-no-reply（上游 #80）。
+- 要用户看（各领先 goxf/portable 1 个提交）：fix/hark-login-sync（2026-11-22 dot 粘贴导入后推进对话框）、goxf/feat-rooms-ui-mocks（2026-12-05 v39 效果图）、goxf/perf-long-chat（2026-11-28 WIP，后来 #39 perf-long-chat-2 已合）。
