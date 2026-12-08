@@ -146,6 +146,25 @@ export interface CollectWorkingNowInput {
   turnProgress: Record<string, { turn: number; limit: number } | undefined>
   liveReplies: Record<string, RoomMessage | undefined>
   webSessionByBot?: Record<string, boolean>
+  /** GOXF: Hark project work (accountId → conversationId → working), same source as the sidebar's「工作中 · N 个项目」. */
+  harkWork?: Record<string, Record<string, { working: boolean }>>
+  /** GOXF: conversation titles by id, for the Hark project names. */
+  conversationTitles?: Record<string, string>
+}
+
+/** GOXF: a Hark bot's background projects that work now, as ids (titles when known). */
+export function harkWorkingProjects(
+  bot: Pick<Bot, 'platformId' | 'accountIds'>,
+  harkWork: CollectWorkingNowInput['harkWork'],
+  titles: Record<string, string> = {}
+): { ids: string[]; titles: string[] } {
+  if (bot.platformId !== 'hark' || !harkWork) return { ids: [], titles: [] }
+  const ids = bot.accountIds.flatMap((acc) =>
+    Object.entries(harkWork[acc] ?? {})
+      .filter(([, w]) => w.working)
+      .map(([conv]) => conv)
+  )
+  return { ids, titles: ids.map((id) => titles[id]).filter((t): t is string => !!t) }
 }
 
 export interface CollectArtifactsInput {
@@ -533,7 +552,23 @@ export function collectWorkingNow(input: CollectWorkingNowInput): WorkingItem[] 
   for (const bot of input.bots) {
     const activity = input.activity[bot.activeAccountId]
     const typing = input.typing[bot.id] === true
-    if (!typing && !activity?.busy) continue
+    if (!typing && !activity?.busy) {
+      // GOXF: Hark keeps working in its projects while the bot itself is idle; list it like the sidebar does.
+      const projects = harkWorkingProjects(bot, input.harkWork, input.conversationTitles)
+      if (projects.ids.length === 0) continue
+      items.push({
+        id: `bot:${bot.id}`,
+        targetKind: 'bot',
+        targetId: bot.id,
+        botId: bot.id,
+        name: bot.name,
+        platformId: bot.platformId,
+        statusText: `工作中 · ${projects.ids.length} 个项目`,
+        ...(projects.titles.length ? { detail: `正在做：${projects.titles.join('、')}` } : {}),
+        busy: true
+      })
+      continue
+    }
 
     const chatMessages = input.messages[bot.id] ?? []
     const toolName = findRunningToolName(chatMessages)

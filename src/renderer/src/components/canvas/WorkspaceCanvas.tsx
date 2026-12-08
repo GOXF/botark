@@ -1,3 +1,5 @@
+import { useHarkWork } from '@/services/harkWork'
+import { useConversationTitles } from '@/services/workspaceSync'
 import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import { Check, Coffee, CornerDownLeft, Search, Send } from 'lucide-react'
 import { PaneHeader } from '@/components/layout/PaneHeader'
@@ -233,6 +235,8 @@ export function WorkspaceCanvas() {
   const speakers = useRooms((s) => s.speakers)
   const turnProgress = useRooms((s) => s.turnProgress)
   const liveReplies = useRooms((s) => s.liveReplies)
+  const harkWork = useHarkWork((s) => s.projects)
+  const conversationTitles = useConversationTitles((s) => s)
 
   const { approvals, decide, busyKey, error: approvalError } = useWorkspaceApprovals(true)
 
@@ -252,9 +256,11 @@ export function WorkspaceCanvas() {
         speakers,
         turnProgress,
         liveReplies,
-        webSessionByBot
+        webSessionByBot,
+        harkWork,
+        conversationTitles
       }),
-    [bots, accounts, messages, typing, activity, rooms, speakers, turnProgress, liveReplies, webSessionByBot]
+    [bots, accounts, messages, typing, activity, rooms, speakers, turnProgress, liveReplies, webSessionByBot, harkWork, conversationTitles]
   )
   const artifacts = useMemo(() => selectArtifacts({ bots, messages, rooms }), [bots, messages, rooms])
   const summary = useMemo(
