@@ -18,6 +18,15 @@
 5. 补 CUSTOMIZATIONS.md：`git log --oneline upstream/main..goxf` 按功能归类编号 GX-001…；已被上游合并的标「退役：上游已合，日期」。身份隔离（应用名、数据目录、更新源）各占一项。
 6. AGENTS.md 加一行「分支：main 只读镜像，定制在 goxf，见 CUSTOMIZATIONS.md；能回馈上游的优先提上游 PR」。
 
+## 已完成（2026-12-08 17:05–17:20 北京，用户「做」「合」）
+- main 备份到 `backup/main-20261208`（ecbe7c5），快进到上游 92cdb55（v0.19.0）。
+- Actions：Read and write，允许 Actions 建 PR。默认分支改为 goxf/portable。
+- #108 合入（f4a111c）。首跑 Sync upstream：镜像成功，合上游 26 处冲突——#37、#99 当时 squash 合，上游提交不在历史里。
+- #110 用 `merge -s ours` 只记上游祖先（文件零改动），merge 提交合入（68d7210）。再跑同步：全绿、无新提交。
+- 删 64 个已合分支。`goxf/room-short-replies` 恢复保留（含未移植的 Muse 服务挂掉分两行，40d0cc3）；`goxf/feat-rooms-ui-mocks` 保留（v39 效果图源文件）。
+- 遗留：冲突时自动开 Issue 被拒（Resource not accessible by integration），下次冲突再查，可能要配 SYNC_PAT。
+- 教训：新建或恢复任何 `goxf/**` 分支都会出测试版，测试通道会装上它（17:11 恢复 40d0cc3 → 用户 BotArk 降到 0.18.0）。旧提交要留就用 `backup/`、`archive/` 名字。
+
 ## 进度（2026-12-08 北京，BotArk 项目维护接手）
 已在本分支做完（不动线上分支）：
 - 第 4 步文件：`.github/workflows/sync-upstream.yml`（UPSTREAM_REPO=qybaihe/botark，CUSTOM_BRANCH=goxf/portable）。合进 goxf/portable 且它成为默认分支后定时任务才生效。
