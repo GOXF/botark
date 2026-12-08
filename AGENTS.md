@@ -45,6 +45,7 @@
 - docs/goxf-design.md：界面设计规范
 - docs/hark/、docs/museai/、docs/grokbot-protocol/：各 Bot 平台接口笔记
 - docs/fixture.md：假平台验收（不登录真账号验群聊轮转、交接、[FINAL]、再发一次）
+- docs/references/：参考项目笔记（pibot.md：Pi Bot v0.0.3，群聊编排、手机端、更新体验）
 - handoff/next.md：下一版待办（Issue #2–#7）
 
 ## 交接
