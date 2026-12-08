@@ -128,7 +128,8 @@ function resolveAssignees(
 
   // GOXF #102：可交给名单挡下的 @ 不算派活。
   const mentioned = mentions(messageBody(message.text), room.members).filter(
-    (member) => member.botId !== message.authorBotId && !message.handoffBlocked?.includes(member.botId)
+    (member) => member.botId !== message.authorBotId && !message.handoffBlocked?.includes(member.botId) &&
+      !message.handoffCapped?.some((c) => c.botId === member.botId)
   )
   if (mentioned.length > 0) return mentioned
   if (!isHuman || room.mode !== 'auto') return []

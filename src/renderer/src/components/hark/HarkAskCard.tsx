@@ -31,6 +31,23 @@ function loginReady(fields: readonly string[], vals: Record<string, string | und
   return pw.length ? pw.every((f) => vals[f]?.trim()) : fields.some((f) => vals[f]?.trim())
 }
 
+/** GOXF 2026-12-07: every card field filled. */
+export function cardReady(fields: readonly { id: string }[], vals: Record<string, string | undefined>): boolean {
+  return fields.every((f) => vals[f.id]?.trim())
+}
+
+/** Expiry and CVV share a row, like Hark's own form; every other field gets its own. */
+export function cardRows<F extends { id: string }>(fields: readonly F[]): F[][] {
+  const exp = fields.find((f) => /exp/i.test(f.id))
+  const cvv = fields.find((f) => /cvv|cvc|security/i.test(f.id))
+  const rows: F[][] = []
+  for (const f of fields) {
+    if (exp && cvv && f === cvv) continue
+    rows.push(exp && cvv && f === exp ? [exp, cvv] : [f])
+  }
+  return rows
+}
+
 export function dismissHarkAsks(ids: string[]) {
   if (!ids.length) return
   const next = [...new Set([...readDismissed(), ...ids])].slice(-DISMISSED_MAX)
@@ -66,6 +83,7 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
   const [login, setLogin] = useState<Record<string, Record<string, string>>>({})
   const [showPw, setShowPw] = useState<Record<string, boolean>>({})
   const [key, setKey] = useState<Record<string, string>>({})
+  const [card, setCard] = useState<Record<string, Record<string, string>>>({})
   const openWeb = useBotStore((s) => s.openWebSessionAt)
   const hark = getBridge()?.hark
   const [expanded, setExpanded] = useState<string>()
@@ -203,6 +221,39 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
     }
   }
 
+  /** GOXF 2026-12-07: a card, like a login: save it to the Hark vault with the form's own field ids, then hand its id over.
+   *  Card numbers never touch BotArk's storage; they live only in this component's state until saved. */
+  const submitCard = async (ask: HarkAskView) => {
+    const spec = ask.card
+    const vals = card[ask.id] ?? {}
+    if (!spec || !ask.requestId || !cardReady(spec.fields, vals)) return
+    setBusy(ask.id)
+    setError((e) => ({ ...e, [ask.id]: '' }))
+    try {
+      const fields = Object.fromEntries(spec.fields.map((f) => [f.id, vals[f.id]!.trim()]))
+      const saved = await hark.rpc({
+        accountId, op: 'call', method: 'POST', path: '/secrets',
+        body: { type: spec.type, scope: spec.scope, label: spec.label, conversationId: sessionId, fields }
+      })
+      if (!saved.ok) throw new Error(saved.message || '保存卡片失败')
+      const d = (saved.data ?? {}) as Record<string, unknown>
+      const inner = (d['secret'] ?? d['data'] ?? {}) as Record<string, unknown>
+      const secretId = String(d['id'] ?? d['secretId'] ?? inner['id'] ?? inner['secretId'] ?? '')
+      if (!secretId) throw new Error('没拿到保存编号')
+      const res = await hark.rpc({
+        accountId, op: 'call', method: 'POST', path: '/messages/tool-response',
+        body: { conversationId: sessionId, requestId: ask.requestId, dispatchId: ask.dispatchId, type: 'user_input', value: JSON.stringify({ secretId }) }
+      })
+      if (!res.ok) throw new Error(res.message || '提交失败')
+      setSent((s) => ({ ...s, [ask.id]: true }))
+      setCard((c) => ({ ...c, [ask.id]: {} }))
+    } catch (err) {
+      setError((e) => ({ ...e, [ask.id]: `${err instanceof Error ? err.message : String(err)}，请在网页里填` }))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
   return (
     <div className={cn(className, 'mb-1 flex shrink-0 flex-col gap-1.5')}>
       {visible.length > 1 && (
@@ -296,13 +347,48 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
                 </div>
               </form>
             )}
-            {ask.kind === 'confirm' && ask.requestId && !ask.secret && (<>
+            {ask.card && ask.requestId && (
+              <form className="flex w-full flex-col gap-1.5" autoComplete="off"
+                onSubmit={(e) => { e.preventDefault(); void submitCard(ask) }}>
+                {cardRows(ask.card.fields).map((row) => (
+                  <div key={row.map((f) => f.id).join('+')} className="flex gap-1.5">
+                    {row.map((f) => (
+                      <div key={f.id} className="relative min-w-0 flex-1">
+                        <TextInput value={card[ask.id]?.[f.id] ?? ''} placeholder={f.label} aria-label={f.label}
+                          type={f.secret && !showPw[ask.id] ? 'password' : 'text'}
+                          inputMode={/number|cvv|cvc|zip|postal/i.test(f.id) ? 'numeric' : undefined}
+                          autoComplete={f.secret ? 'new-password' : 'off'}
+                          className={cn('h-8 w-full text-[13px]', f.secret && 'pr-8')}
+                          onChange={(e) => setCard((c) => ({ ...c, [ask.id]: { ...c[ask.id], [f.id]: e.target.value } }))} />
+                        {f.secret && (
+                          <IconButton size="sm" label={showPw[ask.id] ? '隐藏' : '显示'}
+                            className="absolute top-1/2 right-1 size-6 -translate-y-1/2 text-ink-muted"
+                            onClick={() => setShowPw((s) => ({ ...s, [ask.id]: !s[ask.id] }))}>
+                            {showPw[ask.id] ? <EyeOff /> : <Eye />}
+                          </IconButton>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                <div className="flex items-center gap-1.5">
+                  <Button type="submit" size="sm" variant="primary"
+                    disabled={busy === ask.id || !cardReady(ask.card.fields, card[ask.id] ?? {})}>
+                    {busy === ask.id ? '保存中…' : '保存'}
+                  </Button>
+                  {!cardReady(ask.card.fields, card[ask.id] ?? {}) && (
+                    <span className="text-[11px] text-ink-muted">{ask.card.fields.length} 项填齐才能保存</span>
+                  )}
+                </div>
+              </form>
+            )}
+            {ask.kind === 'confirm' && ask.requestId && !ask.secret && !ask.card && (<>
               <Button size="sm" variant="primary" disabled={busy === ask.id} onClick={() => void submit(ask, 'approved')}>允许</Button>
               <Button size="sm" variant="ghost" disabled={busy === ask.id} onClick={() => void submit(ask, 'denied')}>拒绝</Button>
             </>)}
           </div>
           <div className="mt-2.5 flex items-center gap-2">
-            {(ask.secret || ask.login) && <span className="text-[12px] text-ink-muted">存进你的 Hark 保险库，BotArk 不保存</span>}
+            {(ask.secret || ask.login || ask.card) && <span className="text-[12px] text-ink-muted">存进你的 Hark 保险库，BotArk 不保存</span>}
             <Button size="sm" variant="secondary" className="ml-auto" onClick={openHere}>
               在网页里填 <ExternalLink aria-hidden />
             </Button>

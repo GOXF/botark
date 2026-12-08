@@ -9,6 +9,7 @@ import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory
 import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
 import { allowPromptLine, splitByAllow } from './handoffAllow'
+import { splitByHourly, type CappedHandoff } from './hourlyCap'
 import { TASK_RULE, assignerCheckSection, receiverTaskSection } from './taskContract'
 import { QUIET_LINE } from './quietReply'
 
@@ -55,6 +56,8 @@ export interface RoomMessage {
   handoffBotIds?: string[]
   /** GOXF #102: members this post @'d that the speaker's 可交给 list blocked — shown as one grey line. */
   handoffBlocked?: string[]
+  /** GOXF 每人每小时上限：这条 @ 了但对方这一小时已到上限，没有送达；until = 几点恢复。 */
+  handoffCapped?: CappedHandoff[]
   localOnly?: boolean
   /** GOXF 群记忆（roomMemory.ts）：只给这位成员看的查询结果，不进其他成员的提示词。 */
   privateTo?: string
@@ -130,6 +133,8 @@ export interface CollabRoom {
   memberRoles?: Record<string, string>
   /** GOXF #102 成员交接白名单：没有某人 = 不限制；[] = 不派活；[id] = 只交给这一位。 */
   handoffAllow?: Record<string, string[]>
+  /** GOXF 每人每小时上限：没有 = 不限；N = 每位成员最近 60 分钟最多回 N 条（hourlyCap.ts）。 */
+  hourlyCap?: number
   sharedSkills?: SharedSkill[]
   /** 群背景文字，上限 8000 字。 */
   sharedContext?: string
@@ -285,7 +290,7 @@ function directHandoff(text: string, members: ReadonlyArray<RoomMember>): RoomMe
 type RoomReply =
   | { kind: 'tool'; text: string }
   | { kind: 'final'; text: string }
-  | { kind: 'post'; text: string; botIds: string[]; blocked?: string[] }
+  | { kind: 'post'; text: string; botIds: string[]; blocked?: string[]; capped?: CappedHandoff[] }
 
 export function classifyRoomReply(reply: string, speakerId: string, roster: RoomMember[], room: CollabRoom, hasMedia = false, asCoordinator = false): RoomReply {
   if (isToolRequest(reply)) return { kind: 'tool', text: reply }
@@ -315,7 +320,9 @@ export function classifyRoomReply(reply: string, speakerId: string, roster: Room
   // GOXF #102：名单外的人不送达；总控座位、群管理员不受限。
   if (isCoordinator || asCoordinator) return { kind: 'post', text, botIds: named }
   const { allowed, blocked } = splitByAllow(room, speakerId, named)
-  return { kind: 'post', text, botIds: allowed, ...(blocked.length ? { blocked } : {}) }
+  // GOXF 每人每小时上限：对方这一小时已到上限，先不送。
+  const { allowed: open, capped } = splitByHourly(room, allowed)
+  return { kind: 'post', text, botIds: open, ...(blocked.length ? { blocked } : {}), ...(capped.length ? { capped } : {}) }
 }
 
 function messageWithReferences(message: RoomMessage, text = message.text): string {
