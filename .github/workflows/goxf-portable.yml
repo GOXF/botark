@@ -9,6 +9,7 @@ name: GOXF Portable
 #                                                              is already on goxf/portable. The 5 kept are shared.
 #                                                              A branch's full build is never the base of mainline's
 #                                                              (or another branch's) fast builds (pickBaseRelease).
+#   "[full build]" in a branch push's head commit message   → skip the fast path, publish the full zip prerelease
 #   manual dispatch                                          → run artifact only
 # Assets per release (read by src/main/goxfUpdater.ts):
 #   BotArk-Portable-<v>-win-x64.zip                full program folder (+ .botark-portable marker)
@@ -46,6 +47,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BRANCH: ${{ github.ref_name }}
+      HEAD_MSG: ${{ github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -59,7 +61,12 @@ jobs:
       - name: Fast (patch only) or full build
         id: plan
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ] && printf '%s' "$HEAD_MSG" | grep -qF '[full build]'; then
+            # "[full build]" in the head commit message: ship a full zip on the test channel (e.g. to pull a copy
+            # back from a build whose runtime no delta fits).
+            echo "mode=full" | tee -a "$GITHUB_OUTPUT"
+            echo "reason=[full build] in commit message" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = branch ]; then
             gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" > "$RUNNER_TEMP/releases.json"
             node --no-warnings scripts/goxf-fast.mts plan "$RUNNER_TEMP/releases.json" "$BRANCH" | tee -a "$GITHUB_OUTPUT"
           else
