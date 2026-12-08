@@ -14,6 +14,8 @@ export interface HarkAskView {
   secret?: { scope: string; label: string; placeholder?: string; type?: string; field?: string }
   /** Hark's own line under the title (where to find the value). */
   hint?: string
+  /** GOXF 2026-12-07: a card ask (secure_screen secret.type card): the form's own inputs, saved to the Hark vault, then its id handed over. */
+  card?: { scope: string; label: string; type: string; fields: { id: string; label: string; secret: boolean }[] }
   /** secure_screen one-time code: saved to the vault like a login (type one_time_code), then its id handed over. */
   codeSecret?: { scope: string }
 }
@@ -100,6 +102,22 @@ export function secretSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['secret'] 
   return { scope: str(req['scope']) || str(req['secretScope']) || a.domain || '', label: str(req['label']) || a.prompt || 'API key' }
 }
 
+/** A card ask: every input of Hark's own card form (ids are the field names POST /secrets takes), never guessed. */
+export function cardSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['card'] {
+  if (kind !== 'credential') return undefined
+  const sc = screenOf(a)
+  const type = str(sc.secret['type'])
+  if (!/card|payment/i.test(type)) return undefined
+  const fields = screenComponents(a)
+    .filter((c) => /input/i.test(str(c['type'])) && /^[\w.-]{1,40}$/.test(str(c['id'])))
+    .map((c) => {
+      const id = str(c['id'])
+      return { id, label: str(c['placeholder']) || str(c['label']) || id, secret: c['secret'] === true || /cvv|cvc|security/i.test(id) }
+    })
+  if (!fields.length) return undefined
+  return { scope: str(sc.secret['scope']) || sc.site || a.domain || '', label: str(sc.secret['label']) || str(sc.secret['name']) || a.prompt || 'Card', type, fields }
+}
+
 function screenComponents(a: RawAsk): Record<string, unknown>[] {
   const req = obj(a.raw?.['request'] ?? a.raw?.['userInputRequest'] ?? a.raw)
   const screen = obj(req['screen'])
@@ -151,6 +169,7 @@ export function pendingHarkAsks(asks: RawAsk[] | undefined): HarkAskView[] {
       domain: a.domain || sc.site || undefined,
       login: loginSpec(a, kind),
       secret: secretSpec(a, kind),
+      card: cardSpec(a, kind),
       hint: askHint(a),
       codeSecret: secretType === 'one_time_code' ? { scope: str(sc.secret['scope']) || sc.site || a.domain || '' } : undefined
     }
