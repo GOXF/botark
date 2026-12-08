@@ -1,4 +1,5 @@
 import { thoughtTools } from '@adapters/gemini/adapter'
+import { OlderHistoryEnds, oldestHarkId } from './olderHistory'
 import { create } from 'zustand'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { shallow } from 'zustand/shallow'
@@ -602,8 +603,8 @@ export const useBotStore = create<BotHubState>()(
     })
 
   const pendingHarkSelections = new Map<string, symbol>()
-  /** GOXF: `${botId}:${sessionId}` whose Hark history has nothing older left. */
-  const olderHistoryEnd = new Set<string>()
+  /** GOXF: `${botId}:${sessionId}` whose Hark history has nothing older than the message it was found for. */
+  const olderHistoryEnd = new OlderHistoryEnds()
   const loadHarkSession = async (bot: Bot, sessionId: string | undefined, selection: symbol | undefined) => {
     const accountId = bot.activeAccountId
     if (sessionId === HARK_DRAFT_SESSION) return // nothing on Hark yet
@@ -1220,15 +1221,16 @@ export const useBotStore = create<BotHubState>()(
 
     olderHistoryDone: (botId) => {
       const bot = get().bots.find((b) => b.id === botId)
-      return !bot || bot.platformId !== 'hark' || olderHistoryEnd.has(`${botId}:${bot.activeSessionId}`)
+      return !bot || bot.platformId !== 'hark' ||
+        olderHistoryEnd.done(`${botId}:${bot.activeSessionId}`, oldestHarkId(get().messages[botId] ?? []))
     },
     loadOlderHistory: async (botId) => {
       const bot = get().bots.find((b) => b.id === botId)
       const sessionId = bot?.activeSessionId
       if (!bot || bot.platformId !== 'hark' || !sessionId || sessionId === HARK_DRAFT_SESSION) return 0
       const endKey = `${botId}:${sessionId}`
-      if (olderHistoryEnd.has(endKey)) return 0
       const list = get().messages[botId] ?? []
+      if (olderHistoryEnd.done(endKey, oldestHarkId(list))) return 0
       const oldest = list.find((m) => /^hark_(u_)?/.test(m.id))
       if (!oldest) return 0
       const res = await electronBridge()?.hark?.rpc({
@@ -1251,7 +1253,7 @@ export const useBotStore = create<BotHubState>()(
         added = older.length
         return added ? { messages: { ...state.messages, [botId]: [...older, ...now] } } : state
       })
-      if (!hasMore || added === 0) olderHistoryEnd.add(endKey)
+      if (!hasMore || added === 0) olderHistoryEnd.mark(endKey, oldest.id)
       return added
     },
     reorderBot: (botId, groupId, beforeId) =>
