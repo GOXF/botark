@@ -282,6 +282,24 @@ describe('collectNeedsYou', () => {
 })
 
 describe('collectWorkingNow', () => {
+  it('lists an idle Hark bot whose projects work in the background (GOXF)', () => {
+    const items = collectWorkingNow({
+      bots: [bot('vps', { platformId: 'hark' }), bot('idle', { platformId: 'hark' })],
+      accounts: {},
+      messages: {},
+      typing: {},
+      activity: {},
+      rooms: [],
+      speakers: {},
+      turnProgress: {},
+      liveReplies: {},
+      harkWork: { 'acct-vps': { c1: { working: true }, c2: { working: false } }, 'acct-idle': { c3: { working: false } } },
+      conversationTitles: { c1: '修页面样式' }
+    })
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ id: 'bot:vps', statusText: '工作中 · 1 个项目', detail: '正在做：修页面样式', busy: true })
+  })
+
   it('returns an empty list when nothing is working', () => {
     expect(
       collectWorkingNow({
