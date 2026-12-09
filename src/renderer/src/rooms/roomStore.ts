@@ -1605,7 +1605,7 @@ export async function submitBrief(
     if (!queue.length && room.mode === 'manual') {
       setError(
         id,
-        `当前为「手动 @」模式，请用 @成员名 指定回复的成员（如 @${room.members[0]?.name ?? '成员'}）`
+        `当前为「手动派人」模式，请用 @成员名 指定回复的成员（如 @${room.members[0]?.name ?? '成员'}）`
       )
       return
     }

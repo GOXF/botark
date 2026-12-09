@@ -13,7 +13,7 @@ import type { RoomWorkflow } from '@/rooms/roomWorkflow'
  * 右 = 消息流：成员名后面一个阶段小标签（并行 / 初稿 / 审阅 #1 / 定稿 / 接力起点 / 接力 #1）。
  */
 const HINTS: Record<RoomWorkflow, string> = {
-  default: '照现在的方式：自主接力或手动 @，总控兜底。',
+  default: '照现在的方式：自动派人或手动 @，总控兜底。',
   parallel: '@全体 或不 @ 时，所有在线成员同时、各自独立回答。',
   review: '按成员顺序：第 1 位出初稿 → 中间挑漏洞 → 最后一位定稿。',
   relay: '成员回复里 @ 谁就接给谁，每跳最多 2 人，走过的人不再点。'
@@ -25,7 +25,7 @@ function Panel({ workflow }: { workflow: RoomWorkflow }) {
       <Section title="调度" pinned>
         <div className="flex flex-col gap-2.5 text-[12px]">
           <SegmentedControl value="auto" onValueChange={() => {}} fullWidth size="xs"
-            options={[{ value: 'auto', label: '自主接力' }, { value: 'manual', label: '手动 @' }, { value: 'admin', label: '群管理员' }]} />
+            options={[{ value: 'auto', label: '自动派人' }, { value: 'manual', label: '手动派人' }, { value: 'admin', label: '群管理员' }]} />
           <div className="flex flex-col gap-1.5">
             <span className="text-[12px] text-ink-secondary">协作方式</span>
             <SegmentedControl<RoomWorkflow> value={workflow} onValueChange={() => {}} fullWidth size="xs" aria-label="协作方式"

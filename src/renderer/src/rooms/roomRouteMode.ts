@@ -27,7 +27,7 @@ export function routeModeHint(
   ctx: { groupAdmin: boolean; manual: boolean; hasCoordinator: boolean }
 ): string {
   if (ctx.groupAdmin) return '已设群管理员：消息先交给管理员分派，派人方式暂不生效。'
-  if (ctx.manual) return '手动 @ 只按 @ 和引用派人，派人方式暂不生效。改回「自主接力」后可选。'
+  if (ctx.manual) return '手动派人只按 @ 和引用派人，派人方式暂不生效。改回「自动派人」后可选。'
   const rest = ctx.hasCoordinator ? '都没有就交给总控。' : '都没有就由第一位在线成员回答（没设总控）。'
   if (mode === 'simple') return `@ 谁就谁答；引用谁的消息就谁答；${rest}`
   return ctx.hasCoordinator
