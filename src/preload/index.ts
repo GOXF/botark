@@ -15,6 +15,7 @@ import { GOXF_NOTICE_CHANNELS } from '@shared/goxfNotice'
 import { GOXF_INAPP_CHANNELS } from '@shared/goxfInApp'
 import { GOXF_TRAY_CHANNELS } from '@shared/goxfTray'
 import { GOXF_IMAGE_CHANNELS } from '@shared/goxfImage'
+import { CDP_CHANNELS } from '@shared/cdpFallback'
 import { GOXF_PROXYSUB_CHANNELS, type MihomoKernelEvent } from '@shared/goxfProxySubs'
 import {
   ANTIGRAVITY_CHANNELS,
@@ -177,6 +178,10 @@ const bridge: BotHubBridge = {
   },
   goxfImage: {
     fetch: (url) => ipcRenderer.invoke(GOXF_IMAGE_CHANNELS.fetch, url)
+  },
+  goxfCdp: {
+    fetchFiles: (req) => ipcRenderer.invoke(CDP_CHANNELS.fetchFiles, req),
+    readFile: (path) => ipcRenderer.invoke(CDP_CHANNELS.readFile, path)
   },
   goxfProxySubs: {
     kernelStatus: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.kernelStatus),

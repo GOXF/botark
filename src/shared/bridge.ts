@@ -1,6 +1,7 @@
 import type { GoxfUpdateBridge } from './goxfUpdate'
 import type { GoxfDownloadBridge } from './goxfDownload'
 import type { GoxfOpenFileBridge } from './goxfOpenFile'
+import type { CdpBridge } from './cdpFallback'
 import type { GoxfPopoutBridge } from './goxfPopout'
 import type { GoxfNoticeBridge } from './goxfNotice'
 import type { GoxfInAppBridge } from './goxfInApp'
@@ -359,6 +360,8 @@ export interface BotHubBridge {
   readonly goxfDownloads?: GoxfDownloadBridge
   /** GOXF fork: open a chat file with the system (browser for HTML). */
   readonly goxfOpenFile?: GoxfOpenFileBridge
+  /** GOXF GX-021 网页补充取数（默认关）。 */
+  readonly goxfCdp?: CdpBridge
   /** GOXF fork: session panes popped out into their own windows. */
   readonly goxfPopout?: GoxfPopoutBridge
   readonly goxfNotice?: GoxfNoticeBridge

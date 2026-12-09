@@ -48,6 +48,7 @@ import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStored
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
 import { fileDeliveryBlock, fileNotices, turnFiles, type CarriedFile } from './roomFiles'
 import { deliverRoomFiles } from './roomFileBytes'
+import { considerCdpFallback } from '@/services/cdpFallback'
 import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, roomContextFingerprint, withRoomContext } from './roomContext'
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
@@ -517,6 +518,26 @@ export function roomSlackDestination(room: CollabRoom): SlackDestination | undef
 
 function update(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
+}
+
+/** GOXF GX-021: a member reply that says it made a file but came without one may get it from the platform's web page. */
+function considerRoomWebFiles(roomId: string, member: RoomMember, post: RoomMessage, sessionId?: string) {
+  if (post.localOnly) return
+  const missing = (m: RoomMessage) => m.id === post.id && !m.media?.length
+  considerCdpFallback(
+    { platform: member.platform, accountId: member.accountId, sessionId, messageId: post.id,
+      text: post.text, mediaCount: post.media?.length ?? 0, createdAt: post.createdAt ?? Date.now() },
+    () => {
+      const current = roomById(roomId)?.messages.find(missing)
+      return current ? { text: current.text } : undefined
+    },
+    (media) => update(roomId, (room) => room.messages.some(missing) ? {
+      ...room,
+      messages: room.messages.map((m) => missing(m) ? {
+        ...m, media, mediaSource: { accountId: member.accountId, platform: member.platform, agentId: member.agentId, sessionId }
+      } : m)
+    } : room)
+  )
 }
 
 /** GOXF 谁在忙：本轮回复中 / 排队的其他成员（quietReply.ts）。 */
@@ -1516,6 +1537,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
         } : room),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
+      considerRoomWebFiles(id, member, post, r.sessionId)
     },
     fail: (member, error) => {
       if (signal.aborted) return
@@ -1868,6 +1890,7 @@ export async function submitBrief(
         } : r),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
+      if (appendPost) considerRoomWebFiles(id, member, post, reply.sessionId)
       // A follow-up typed during this turn still gets its answer.
       if (done && !queue.some(({ trigger }) => isHumanRoomMessage(trigger))) break
       // GOXF 群记忆：room_memory.* 在本地查，不弹批准、不占轮数，结果只回给这位成员。
