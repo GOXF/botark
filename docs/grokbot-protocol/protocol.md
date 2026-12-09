@@ -188,6 +188,8 @@ WatchGrokBotTranscriptsRequest
 - `ListGrokBotAgents` / `CreateGrokBotAgent` / `CreateGrokBotTemporalAgent` / `UpdateGrokBotAgent` / `DeleteGrokBotAgent`
 - Roster 本地缓存字段（节选）：`id, name, description, harness, visibility, avatarShape, avatarColor, voiceId, isGroup, memberIds, path(/home/box/sand-data/agents/<id>/store.db), lastEntry, lastMessageId, unreadCount, …`
 
+- 头像字段（0.78.1）：`GrokBotAgent` 携带 `avatar_shape` / `avatar_color` / `avatar_version`（可选）/ `avatar_url`（可选）。BotArk 解析为 `GrokAgentSummary.avatarUrl/avatarVersion`（目前仅解析、未消费）；图片字节由本地 `getAgentAvatar` IPC 返回（`{dataUrl, version}`，仅接受 `data:` 内联），不随 roster 下发。`x-sand-slim-avatars: 1`（SLIM_AVATARS）仅由 node-agent-coordinator 网关客户端（`/api/<cmd>`）发送，桌面 Connect 基础头不发送。
+
 **重要**：服务端 `ListGrokBotAgents` 返回后，客户端会丢掉「本地 temporal 缓存里有、但服务端名单没有」的行（`harness === "temporal"` 过滤）。**只改 `.blob` 无法持久化伪造 Bot。**
 
 ### 4.2 记忆 / Skill / Automation

@@ -131,6 +131,24 @@ export interface DotApiRequestOptions {
   signal?: AbortSignal
 }
 
+export function parseDotRetryAfterMs(headers: Headers): number | undefined {
+  const raw = headers.get('retry-after')?.trim()
+  if (!raw) return undefined
+  if (/^\d+(?:\.\d+)?$/.test(raw)) return Math.min(60_000, Number(raw) * 1000)
+  const at = Date.parse(raw)
+  return Number.isFinite(at) ? Math.min(60_000, Math.max(0, at - Date.now())) : undefined
+}
+
+export function dotStreamBackoffMs(failures: number, baseMs = 2000, retryAfterMs?: number): number {
+  const exp = Math.min(60_000, Math.round(baseMs * Math.pow(2, Math.min(Math.max(0, failures), 5))))
+  const jittered = Math.round(exp * (0.85 + Math.random() * 0.3))
+  return retryAfterMs !== undefined && retryAfterMs > 0 ? Math.min(60_000, Math.max(jittered, retryAfterMs)) : jittered
+}
+
+export function isDotUnauthorized(error: unknown): boolean {
+  return error instanceof DotApiError && error.status === 401
+}
+
 export async function callDotApi<T = unknown>(
   accountId: string,
   opts: DotApiRequestOptions
@@ -175,10 +193,13 @@ export async function callDotApi<T = unknown>(
   const maxAttempts = method === 'GET' ? 3 : 2
   let res: Response | undefined
   let lastErr: unknown
+  let retryAfterMs: number | undefined
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
-      await delayDotRequest(400 * attempt, undefined, { signal })
+      const baseMs = 400 * attempt
+      await delayDotRequest(retryAfterMs ? Math.max(baseMs, retryAfterMs) : baseMs, undefined, { signal })
     }
+    retryAfterMs = undefined
     try {
       res = await doFetch(acc)
       if (res.status === 401 && acc.refreshToken) {
@@ -186,28 +207,38 @@ export async function callDotApi<T = unknown>(
         signal?.throwIfAborted()
         requireCredentialRevision(accountId, revision)
         const current = getStoredDotAccount(accountId)
-        acc = current && current.accessToken !== acc.accessToken
-          ? current
-          : await waitForDotRequest(refreshDotAccessToken(accountId), signal)
+        try {
+          acc = current && current.accessToken !== acc.accessToken
+            ? current
+            : await waitForDotRequest(refreshDotAccessToken(accountId), signal)
+        } catch (refreshError) {
+          // A rejected refresh token will fail again on retry; surface the auth failure immediately.
+          if (signal?.aborted || isDotUnauthorized(refreshError)) throw refreshError
+          lastErr = refreshError
+          if (attempt + 1 >= maxAttempts) throw refreshError
+          continue
+        }
         res = await doFetch(acc)
       }
       if (
         (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) &&
         attempt + 1 < maxAttempts
       ) {
+        retryAfterMs = parseDotRetryAfterMs(res.headers)
         void res.body?.cancel().catch(() => undefined)
         continue
       }
       break
     } catch (err) {
       lastErr = err
-      if (signal?.aborted || revision !== getDotCredentialRevision(accountId) || attempt + 1 >= maxAttempts) throw err
+      if (signal?.aborted || isDotUnauthorized(err) || revision !== getDotCredentialRevision(accountId) || attempt + 1 >= maxAttempts) throw err
     }
   }
   if (!res) {
     throw lastErr instanceof Error ? lastErr : new DotApiError(0, 'Dot API network error')
   }
 
+  const finalRetryAfterMs = retryAfterMs ?? (!res.ok ? parseDotRetryAfterMs(res.headers) : undefined)
   const text = await res.text()
   signal?.throwIfAborted()
   requireCredentialRevision(accountId, revision)
@@ -216,7 +247,7 @@ export async function callDotApi<T = unknown>(
 
   if (!res.ok) {
     const detail = dotApiErrorDetail(parsed, res.status)
-    throw new DotApiError(res.status, `Dot API ${method} ${relPath} failed (${res.status}): ${detail}`, parsed)
+    throw new DotApiError(res.status, `Dot API ${method} ${relPath} failed (${res.status}): ${detail}`, parsed, finalRetryAfterMs)
   }
 
   return parsed as T
@@ -921,7 +952,10 @@ async function sendRoomMessage(
 
 interface CelsiusWatcherState {
   controller: AbortController
+  failures: number
   ws?: WebSocket
+  openedAt?: number
+  lastMessageAt?: number
   reconnectTimer?: NodeJS.Timeout
   pingTimer?: NodeJS.Timeout
 }
@@ -929,6 +963,7 @@ interface CelsiusWatcherState {
 interface RoomPollerState {
   target: DotRoomTarget
   controller: AbortController
+  failures: number
   request?: AbortController
   timer?: NodeJS.Timeout
   lastActiveAt: number
@@ -983,6 +1018,7 @@ export function ensureRoomPoller(accountId: string, roomId: string, seedMessages
   const poller: RoomPollerState = {
     target,
     controller: new AbortController(),
+    failures: 0,
     lastActiveAt: Date.now(),
     busy: false,
     seeded: Boolean(seedMessages),
@@ -993,12 +1029,14 @@ export function ensureRoomPoller(accountId: string, roomId: string, seedMessages
 
   const tick = async () => {
     if (poller.controller.signal.aborted) return
+    let waitMs = 0
     if (!turnForRoom(accountId, target)) {
       const request = new AbortController()
       poller.request = request
       try {
         const { messages } = await fetchRoomHistory(accountId, target, { limit: 12, signal: request.signal })
         request.signal.throwIfAborted()
+        poller.failures = 0
         for (const message of messages) {
           const fresh = rememberRoomMessage(poller, message)
           if (poller.seeded && fresh && message.role === 'bot' && (message.text || message.attachments?.length)) {
@@ -1014,15 +1052,23 @@ export function ensureRoomPoller(accountId: string, roomId: string, seedMessages
           }
         }
         poller.seeded = true
-      } catch {
-        /* Retry transient errors on the next interval. */
+      } catch (error) {
+        if (!poller.controller.signal.aborted && !request.signal.aborted) {
+          if (isDotUnauthorized(error)) {
+            // Stop hammering a revoked/expired session; login or an explicit room sync restarts the poller.
+            if (roomPollers.get(accountId) === poller) roomPollers.delete(accountId)
+            poller.controller.abort()
+            return
+          }
+          waitMs = dotStreamBackoffMs(poller.failures++, 5000, error instanceof DotApiError ? error.retryAfterMs : undefined)
+        }
       } finally {
         poller.request = undefined
       }
     }
     if (!poller.controller.signal.aborted) {
       const recentlyActive = poller.busy || Date.now() - poller.lastActiveAt < 6 * 60 * 1000
-      poller.timer = setTimeout(() => void tick(), recentlyActive ? 3000 : 12000)
+      poller.timer = setTimeout(() => void tick(), waitMs || (recentlyActive ? 3000 : 12000))
     }
   }
   poller.timer = setTimeout(() => void tick(), 3500)
@@ -1099,6 +1145,15 @@ export function rebindDotAccountNetwork(accountId: string): void {
   if (wasWatching) void ensureCelsiusWatcher(accountId, getStoredDotAccount(accountId)?.roomId)
 }
 
+/** True while the account's Celsius realtime socket is open and has shown life within `maxSilenceMs`. */
+export function isDotCelsiusLive(accountId: string, now = Date.now(), maxSilenceMs = 45_000): boolean {
+  const watcher = celsiusWatchers.get(accountId)
+  if (!watcher || watcher.controller.signal.aborted || !watcher.ws || watcher.ws.readyState !== WebSocket.OPEN || !watcher.openedAt) {
+    return false
+  }
+  return now - Math.max(watcher.openedAt, watcher.lastMessageAt ?? 0) < maxSilenceMs
+}
+
 export async function ensureCelsiusWatcher(accountId: string, roomId?: string): Promise<void> {
   const acc = getStoredDotAccount(accountId)
   if (!acc || !roomId || acc.roomId !== roomId || profileSelections.has(accountId)) return
@@ -1107,66 +1162,80 @@ export async function ensureCelsiusWatcher(accountId: string, roomId?: string): 
   if (celsiusWatchers.has(accountId)) return
 
   const target = { dotId: acc.activeDotId, roomId, generation: getDotTargetGeneration(accountId) }
-  const watcher: CelsiusWatcherState = { controller: new AbortController() }
+  const watcher: CelsiusWatcherState = { controller: new AbortController(), failures: 0 }
   celsiusWatchers.set(accountId, watcher)
   const { signal } = watcher.controller
   const ownsWatcher = () => !signal.aborted &&
     celsiusWatchers.get(accountId) === watcher && getDotTargetGeneration(accountId) === target.generation
-  const reconnect = () => {
+  const connect = async () => {
     if (!ownsWatcher()) return
-    clearInterval(watcher.pingTimer)
-    watcher.ws = undefined
-    watcher.reconnectTimer = setTimeout(() => {
+    let openedAt = 0
+    const reconnect = (error?: unknown) => {
       if (!ownsWatcher()) return
-      celsiusWatchers.delete(accountId)
-      void ensureCelsiusWatcher(accountId, roomId)
-    }, 4000)
-  }
-  try {
-    const info = await callDotApi<{ websocket_url?: string }>(accountId, {
-      method: 'GET',
-      path: '/celsius/ws/user',
-      signal
-    })
-    const proxy = await resolveDotProxyUrl(accountId)
-    if (!ownsWatcher()) return
-    if (!info?.websocket_url) {
-      reconnect()
-      return
-    }
-    const socketUrl = new URL(info.websocket_url)
-    if (socketUrl.protocol !== 'wss:') throw new DotApiError(502, 'Invalid Celsius WebSocket URL')
-    const ws = new WebSocket(socketUrl, {
-      agent: proxyWsAgent(proxy),
-      handshakeTimeout: 15_000,
-      headers: dotSocketHeaders()
-    })
-    watcher.ws = ws
-    ws.on('error', () => ws.terminate())
-    ws.once('close', reconnect)
-    ws.once('open', () => {
-      if (!ownsWatcher()) return
-      watcher.pingTimer = setInterval(() => {
-        if (ownsWatcher() && ws.readyState === WebSocket.OPEN) ws.ping()
-      }, 25_000)
-      ws.send(JSON.stringify([
-        { command: { type: 'connect', presence: { type: 'presence', state: 'foreground' } }, id: 1 },
-        { command: { type: 'subscribe', topic_id: 'calpico-chatgpt-messaging' }, id: 2 },
-        { command: { type: 'subscribe', topic_id: `calpico-room-live:${roomId}` }, id: 3 }
-      ]))
-    })
-    ws.on('message', (data) => {
-      if (!ownsWatcher()) return
-      try {
-        const event = parseCelsiusMessage(data.toString())
-        if (event) handleCalpicoEventPayload(accountId, event, target)
-      } catch {
-        /* Ignore malformed frames. */
+      clearInterval(watcher.pingTimer)
+      watcher.ws = undefined
+      watcher.openedAt = undefined
+      if (isDotUnauthorized(error)) {
+        celsiusWatchers.delete(accountId)
+        watcher.controller.abort()
+        return
       }
-    })
-  } catch {
-    reconnect()
+      if (openedAt && Date.now() - openedAt > 30_000) watcher.failures = 0
+      const waitMs = dotStreamBackoffMs(watcher.failures++, 2000, error instanceof DotApiError ? error.retryAfterMs : undefined)
+      watcher.reconnectTimer = setTimeout(() => void connect(), waitMs)
+    }
+    try {
+      const info = await callDotApi<{ websocket_url?: string }>(accountId, {
+        method: 'GET',
+        path: '/celsius/ws/user',
+        signal
+      })
+      const proxy = await resolveDotProxyUrl(accountId)
+      if (!ownsWatcher()) return
+      if (!info?.websocket_url) {
+        reconnect()
+        return
+      }
+      const socketUrl = new URL(info.websocket_url)
+      if (socketUrl.protocol !== 'wss:') throw new DotApiError(502, 'Invalid Celsius WebSocket URL')
+      const ws = new WebSocket(socketUrl, {
+        agent: proxyWsAgent(proxy),
+        handshakeTimeout: 15_000,
+        headers: dotSocketHeaders()
+      })
+      watcher.ws = ws
+      ws.on('error', () => ws.terminate())
+      ws.once('close', () => reconnect())
+      ws.once('open', () => {
+        if (!ownsWatcher()) return
+        openedAt = Date.now()
+        watcher.openedAt = openedAt
+        watcher.lastMessageAt = openedAt
+        watcher.pingTimer = setInterval(() => {
+          if (ownsWatcher() && ws.readyState === WebSocket.OPEN) ws.ping()
+        }, 25_000)
+        ws.send(JSON.stringify([
+          { command: { type: 'connect', presence: { type: 'presence', state: 'foreground' } }, id: 1 },
+          { command: { type: 'subscribe', topic_id: 'calpico-chatgpt-messaging' }, id: 2 },
+          { command: { type: 'subscribe', topic_id: `calpico-room-live:${roomId}` }, id: 3 }
+        ]))
+      })
+      ws.on('message', (data) => {
+        if (!ownsWatcher()) return
+        watcher.lastMessageAt = Date.now()
+        try {
+          const event = parseCelsiusMessage(data.toString())
+          if (event) handleCalpicoEventPayload(accountId, event, target)
+        } catch {
+          /* Ignore malformed frames. */
+        }
+      })
+    } catch (error) {
+      if (signal.aborted) return
+      reconnect(error)
+    }
   }
+  await connect()
 }
 
 /**
@@ -1293,7 +1362,23 @@ export async function sendAndWatchDotRoomReply(
         }
       }
 
-      const checkRootBusy = () => threadId ? isDotRootThreadBusy(accountId, threadId, signal) : Promise.resolve(null)
+      let lastRealtimeAt = 0
+      let rootBusyCache: { threadId: string; at: number; busy: boolean | null } | undefined
+      const checkRootBusy = async () => {
+        if (!threadId) return null
+        // A recent realtime activity event already proves the turn is still running; skip opening an App-Server WS.
+        if (lastBusy && Date.now() - lastRealtimeAt < 10_000) return true
+        if (rootBusyCache?.threadId === threadId && Date.now() - rootBusyCache.at < 4_000) return rootBusyCache.busy
+        const busy = await isDotRootThreadBusy(accountId, threadId, signal)
+        rootBusyCache = { threadId, at: Date.now(), busy }
+        return busy
+      }
+      const nextPollDelayMs = () => isDotCelsiusLive(accountId) ? 8_000 : 1_800
+      const schedulePoll = (ms: number) => {
+        if (!ownsTurn()) return
+        clearTimeout(pollTimer)
+        pollTimer = setTimeout(() => void pollOnce(), ms)
+      }
       const pollOnce = async () => {
         if (!ownsTurn()) return
         void triggerRoomLivePush(accountId, roomId)
@@ -1343,16 +1428,20 @@ export async function sendAndWatchDotRoomReply(
         } catch {
           /* Retry transient poll errors while the same turn is active. */
         }
-        if (ownsTurn()) pollTimer = setTimeout(() => void pollOnce(), 1800)
+        schedulePoll(nextPollDelayMs())
       }
 
       const unsub = onDotRealtimeEvent((event) => {
         if (!ownsTurn() || event.accountId !== accountId || event.turnId !== turn.id) return
+        lastRealtimeAt = Date.now()
         if (event.type === 'activity') {
           lastBusy = event.busy
           opts.onActivity?.(event.code, event.text, event.busy)
+          if (!event.busy && repliesById.size > 0) schedulePoll(1_200)
         } else {
           recordReply(event.message)
+          // Settle promptly on pushed replies instead of waiting for the stretched fallback poll.
+          schedulePoll(isDotAckMessage(event.message) ? 4_000 : 2_600)
         }
       })
       const deadline = setTimeout(finish, opts.timeoutMs ?? 300_000)
@@ -1530,6 +1619,38 @@ export async function clearDotThreadGoal(accountId: string, threadId?: string): 
 }
 
 /**
+ * Inspect Codex App-Server turn notifications for terminal failures that
+ * otherwise resolve as an empty reply (`turn/completed` with `status: "failed"`)
+ * or stall until the 120s timeout (`error` with `willRetry: false`).
+ */
+export function dotNativeTurnFailure(method: string, params: Record<string, unknown>): DotApiError | undefined {
+  const classify = (errObj: Record<string, unknown> | null, fallback: string): DotApiError => {
+    const message = String(errObj?.['message'] ?? params['message'] ?? '').trim() || fallback
+    const info = errObj?.['codexErrorInfo'] ?? errObj?.['codex_error_info'] ?? errObj?.['code']
+    const infoText = (typeof info === 'string' ? info : info ? JSON.stringify(info) : '').toLowerCase()
+    const status = /rate_limit|usage_limit|quota|insufficient/.test(infoText) || /\b429\b|rate limit|usage limit/i.test(message)
+      ? 429
+      : 502
+    return new DotApiError(status, message)
+  }
+  if (method === 'turn/completed') {
+    const turn = asObj(params['turn'])
+    const status = String(turn?.['status'] ?? '').toLowerCase()
+    const errObj = asObj(turn?.['error'])
+    if (status === 'failed' || errObj) return classify(errObj, 'Dot turn failed')
+    if (status === 'interrupted' || status === 'cancelled' || status === 'canceled') {
+      return new DotApiError(499, String(errObj?.['message'] ?? '').trim() || 'Dot turn interrupted')
+    }
+    return undefined
+  }
+  if (method === 'turn/failed') return classify(asObj(params['error']), 'Dot turn failed')
+  if (method === 'error' && (params['willRetry'] === false || params['will_retry'] === false)) {
+    return classify(asObj(params['error']), 'Dot stream error')
+  }
+  return undefined
+}
+
+/**
  * Stream a native turn directly on `wss://codex-cloud-backend.chatgpt.com/` using `gpt-6-astra`
  * (or any Sol/Luna/Terra model), emitting token-by-token deltas (`item/agentMessage/delta`) and
  * tool call status (`item/started` / `item/completed`).
@@ -1649,12 +1770,19 @@ export async function streamDotNativeTurn(
           try {
             const frame = parseDotJsonObject(data.toString())
             const method = frame?.['method']
-            if (!method) return
+            if (!frame || typeof method !== 'string') return
             const p = asObj(frame['params']) ?? {}
             const eventThreadId = p['threadId']
             const eventTurnId = p['turnId'] ?? (p['turn'] as { id?: unknown } | undefined)?.id
             if (typeof eventThreadId === 'string' && eventThreadId !== threadId) return
             if (remoteTurnId && typeof eventTurnId === 'string' && eventTurnId !== remoteTurnId) return
+
+            const terminalFailure = dotNativeTurnFailure(method, p)
+            if (terminalFailure) {
+              opts.onActivity?.('idle', undefined, false)
+              fail(terminalFailure)
+              return
+            }
 
             if (method === 'turn/started') {
               notifySent()
