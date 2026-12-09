@@ -34,6 +34,7 @@ import { usePanes } from '@/store/paneStore'
 import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { RoomGoalStrip } from './RoomGoalStrip'
+import { RoomDispatchLine } from './RoomDispatchLine'
 import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
   roomSlackDestination,
@@ -190,6 +191,8 @@ function RoomConversation({ id }: { id: string }) {
           </IconButton>
         </div>
       </PaneHeader>
+      {/* GOXF #68: 现在怎么派人（总控页不显示） */}
+      {!isGlobalAdmin(room) && <RoomDispatchLine room={room} />}
 
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
       <RoomContextFlash roomId={room.id} />

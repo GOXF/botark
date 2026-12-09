@@ -230,7 +230,7 @@ export const desktopNotices: Record<string, string> = {
   "帮我起草和精简文字：保留我的语气，建议更清晰的结构，并给出一个更短的版本。": "Help me draft and streamline the text: retain my tone, suggest a clearer structure and give a shorter version.",
   "应用关闭时还没确认送达，可能已经发出；重试前先确认": "Delivery wasn’t confirmed before the app closed. Check before sending again.",
   "开发": "Development",
-  "当前为「手动 @」模式，请用 @成员名 指定回复的成员（如 @{0}）": "Manual @ mode is on. Mention the member you want to reply, for example @{0}.",
+  "当前为「手动派人」模式，请用 @成员名 指定回复的成员（如 @{0}）": "Manual mode is on. Mention the member you want to reply, for example @{0}.",
   "当前使用 MCP 模式连接，该高级能力需要通过 DSH Web 或加密配对链接使用": "Currently using MCP mode to connect, this advanced capability needs to be used via DSH Web or encrypted links",
   "当前群聊至少需要保留一位成员": "We need at least one member for the current group.",
   "待填写": "To be completed",

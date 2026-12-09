@@ -87,7 +87,7 @@ export function HandoffPicker({ room, message, onClose }: {
       <label className="flex items-center gap-2 text-[12px] text-ink-secondary">
         <SwitchPill size="sm" checked={autoStart && canAutoStart} disabled={!canAutoStart} onCheckedChange={setAutoStart} aria-label="自动开工" />
         {target && !canAutoStart
-          ? `${target.title}是手动 @ 模式，收到后由你点名`
+          ? `${target.title}是手动派人，收到后由你点名`
           : `由${target?.title ?? '对方'}${target?.coordinatorId ? '管理员' : ''}自动开工`}
       </label>
       {error && <p role="alert" className="text-[12px] text-status-error">{error}</p>}

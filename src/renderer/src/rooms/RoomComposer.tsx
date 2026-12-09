@@ -258,8 +258,8 @@ export function RoomComposer({ room, speaker, audience }: {
               }}
               placeholder={
                 !room.coordinatorId && room.mode === 'manual'
-                  ? desktopCopy("当前为手动 @ 模式，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
-                  : desktopCopy("发消息，或输入 @ 点名接力…", "Send a message or @mention a member…")
+                  ? desktopCopy("当前为手动派人，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
+                  : desktopCopy("发消息，或输入 @ 点名成员…", "Send a message or @mention a member…")
               }
               aria-label={desktopCopy("发消息到 {0}", "Message {0}", [(room.title)])}
               className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"

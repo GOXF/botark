@@ -183,8 +183,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       size="xs"
                       // Three options don't fit the narrow panel with an icon ("自主…"), so none carries one.
                       options={[
-                        { value: 'auto', label: desktopCopy("自主接力", "Automatic handoff") },
-                        { value: 'manual', label: desktopCopy("手动 @", "Manual @mentions") },
+                        { value: 'auto', label: desktopCopy("自动派人", "Auto-assign") },
+                        { value: 'manual', label: desktopCopy("手动派人", "Manual") },
                         { value: 'admin', label: '群管理员' }
                       ]}
                     />
