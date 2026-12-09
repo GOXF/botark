@@ -12,7 +12,7 @@
 | GX-003 | 身份隔离·应用名与应用 ID：**未隔离**，appId 仍是 com.qybaihe.botark、productName 仍是 BotArk；版本号多一个 goxfBuild | electron-builder.config.cjs、package.json | 目前只发便携版，靠 GX-001 隔离；装安装版会和原版撞 | 否 | 待定（要不要改名由用户定） |
 | GX-004 | Windows zip 便携版 + 原地自更新：文件级增量（manifest + resources 补丁）、整包兜底、暂停/取消、update.log、更新提示 | src/main/goxfUpdater.ts、goxfFastBuild、scripts/goxf-fast.mts | 自用只用便携版 | 否 | 现役 |
 | GX-005 | 发布流水线：goxf/** 分支推送出测试版 + APK，tag 出正式版，快速增量构建 | .github/workflows/goxf-portable.yml、scripts/ | 每个 PR 分支都能真机试 | 否 | 现役 |
-| GX-006 | 协作群（rooms）：调度、管理员、自主接力、交接 [HANDOFF]、任务契约、可交给白名单、协作链、每小时上限、暂停续跑、评审修复、失败分类、不确定送达、短回复与不客套（#9 #44 #48 #49 #61 #66–#71 #74–#76 #97 #98 #101–#104） | src/renderer/src/rooms/ | 多 Bot 协作是自用核心 | 个别可（#80 已回馈上游） | 现役 |
+| GX-006 | 协作群（rooms）：调度、管理员、自主接力、交接 [HANDOFF]、任务契约、可交给白名单、协作链、每小时上限、暂停续跑、评审修复、失败分类、不确定送达、短回复与不客套、群文件（成员产出的文件传给下一位、群间交接带文件）（#9 #44 #48 #49 #61 #66–#71 #74–#76 #83 #97 #98 #101–#104） | src/renderer/src/rooms/ | 多 Bot 协作是自用核心 | 个别可（#80 已回馈上游） | 现役 |
 | GX-007 | Hark 平台增强：登录与会话续期、项目新建/删除/自动起名、实时状态行、额度与邀请、请求卡片（绑卡直接填）、翻历史、后台项目「工作中」（#12 #105 #106 #107） | src/main/hark/、src/renderer/src/services/harkWork.ts 等、src/renderer/src/components/hark/ | 用户主要用 Hark | 个别可（#79 已回馈上游） | 现役 |
 | GX-008 | Muse 平台：额度、新会话、图片选项、渲染类型、API 目录（#11 #30 #32–#34） | src/main/muse/、src/main/muse-native/ | 自用平台 | 否 | 现役 |
 | GX-009 | 代理池：mihomo 订阅、按账号分配代理（#41 #43） | src/main/goxfMihomo.ts、goxfProxySubs.ts | 多账号分线路 | 否 | 现役 |

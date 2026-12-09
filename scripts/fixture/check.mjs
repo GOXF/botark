@@ -15,6 +15,8 @@
  *   capped     "作者→botId" for posts whose @ the 每人每小时 limit held back, in order
  *   blocked    "作者→botId" for posts whose @ the 可交给 list blocked (#102), in order
  *   courtesy   names of the members whose replies were folded as courtesy lines (#98), in order
+ *   sentFiles  per fake account, file names attached to the last message it got (#83 群文件)
+ *   fileNotes  the 群文件 system lines (fileNote notices), in order
  *   routedLines  (checked on the page by goxf-fixture.mjs) the 「由 @X 回答」 lines shown, in order
  */
 export function checkRoom(expect, room, sent) {
@@ -67,6 +69,14 @@ export function checkRoom(expect, room, sent) {
   if (expect.courtesy) {
     const got = messages.filter((m) => m.courtesy).map((m) => m.author)
     if (JSON.stringify(got) !== JSON.stringify(expect.courtesy)) problems.push(`客套行应为 ${expect.courtesy.join('、') || '（无）'}，实际 ${got.join('、') || '（无）'}`)
+  }
+  for (const [account, names] of Object.entries(expect.sentFiles ?? {})) {
+    const got = sent.findLast((s) => s.accountId === account)?.files ?? []
+    if (JSON.stringify(got) !== JSON.stringify(names)) problems.push(`${account} 收到的附件应为 ${names.join('、') || '（无）'}，实际 ${got.join('、') || '（无）'}`)
+  }
+  if (expect.fileNotes) {
+    const got = messages.filter((m) => m.notice && m.fileNote).map((m) => m.text)
+    if (JSON.stringify(got) !== JSON.stringify(expect.fileNotes)) problems.push(`群文件系统行应为 ${expect.fileNotes.join(' / ') || '（无）'}，实际 ${got.join(' / ') || '（无）'}`)
   }
   if (expect.members) {
     const got = (room?.members ?? []).map((m) => m.name)

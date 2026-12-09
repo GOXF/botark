@@ -17,4 +17,5 @@
 - 2026-12-06 加：剧本 `config`（调 updateRoomConfig，如 `{"workflow":"relay"}`）；回合 `stopAfterMs`（发出后多久按停止）、`settleMs`（检查前多等，给迟到回复）；假平台步骤 `kind: late`（先报没回复，`lateMs` 后再发正文）；`expect` 新增 `sentExcludes`、`sentLastIncludes`、`sentLastExcludes`。剧本 relay-long（接力长稿头+尾）、quiet-everyone（并行 @所有人 静默）、quiet-default（默认调度不给静默）、relay-late / relay-stop（迟到回复照常接力 / 停止后不再派人）。
 - 驱动只连主窗口：更新浮层（#52）是第二个 file:// 页面（?noticeOverlay=1），连错会报「Desktop window required」，整套 0 条发出（2026-12-06 修）。
 - 「谁来答」五个剧本（coordinator-*、mention-direct、route-by-description）要按专长自动选，剧本里带 `"config": {"routeMode": "score"}`：#70 起新群默认「简单派人」，原因行名字不带 @，匹配写成「匹配「词、词」」（2026-12-06 跟进）。
+- 2026-12-09 加（#83 群文件）：假平台回复步骤可带 `media`（如 `data:text/html;base64,…` + name），平台收到的附件名记在 sent 的 `files`；`expect` 新增 `sentFiles`（最后一条收到的附件名）、`fileNotes`（群文件系统行）。剧本 member-files：甲产出 landing.html 并点名乙，乙收到附件、群里出一行「已作附件发给 @乙」。
 - 管不到的：真平台登录、网页结构变化、代理实网、Windows 自更新，这些仍要真机。

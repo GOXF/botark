@@ -2,6 +2,7 @@ import type { AttachmentMeta, MuseMediaPart, MuseOptionWidget, MuseRichWidget, M
 import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
+import { mediaTags, type CarriedFile } from './roomFiles'
 import type { RouteStep } from './roomCoordinator'
 import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
@@ -70,6 +71,10 @@ export interface RoomMessage {
   /** GOXF: what the member's reply carried besides text (tool calls, files, pictures). */
   tools?: MuseToolCall[]
   media?: MuseMediaPart[]
+  /** GOXF #83: files another group handed over with this requirement (roomFiles.ts). */
+  carriedFiles?: CarriedFile[]
+  /** GOXF #83: this notice is about files sent to the next member: 'sent' = as attachments, 'summary' = name/size/excerpt only. */
+  fileNote?: 'sent' | 'summary'
   /** GOXF: option chips (with 自定义…) and rich cards the member's reply carried; see replyWidgets.ts. */
   widgets?: MuseOptionWidget[]
   richWidgets?: MuseRichWidget[]
@@ -340,6 +345,8 @@ function messageWithReferences(message: RoomMessage, text = message.text): strin
   return [
     text,
     ...(message.attachments ?? []).map(attachmentLabel),
+    // GOXF #83: other members at least know a file exists (「[文件：a.html（来自 @Hark）]」).
+    ...mediaTags(message),
     ...(message.references ?? []).map((ref) => `[Reference: ${ref.label}]\n${ref.text}`)
   ].join('\n\n')
 }

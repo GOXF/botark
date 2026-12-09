@@ -46,6 +46,8 @@ import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
+import { fileDeliveryBlock, fileNotices, turnFiles, type CarriedFile } from './roomFiles'
+import { deliverRoomFiles } from './roomFileBytes'
 import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, roomContextFingerprint, withRoomContext } from './roomContext'
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
@@ -1257,6 +1259,25 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           JSON.stringify(workspace.tools.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema })))
       }
     }
+    // GOXF #83 群文件：这位上次发言之后别人产出的文件——平台收得了作附件，收不了改发摘要（roomFiles.ts）。
+    const roomFileList = stage ? [] : turnFiles(roomById(room.id) ?? room, member, trigger)
+    const fileDelivery = roomFileList.length ? await deliverRoomFiles(member.platform, roomFileList) : undefined
+    const fileBlock = fileDelivery ? fileDeliveryBlock(fileDelivery) : ''
+    if (fileBlock) prompt += '\n\n' + fileBlock
+    const outgoingFiles = [
+      ...sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments),
+      ...(fileDelivery?.attach.map((a) => a.attachment) ?? [])
+    ]
+    let filesNoted = false
+    const noteFiles = () => {
+      if (filesNoted || !fileDelivery) return
+      filesNoted = true
+      const notes = fileNotices(fileDelivery, member)
+      if (notes.length) update(room.id, (r) => ({
+        ...r,
+        messages: [...r.messages, ...notes.map((n) => ({ id: createId('post'), author: 'BotArk', notice: true, fileNote: n.kind, text: n.text, createdAt: Date.now() }))]
+      }))
+    }
     signal.throwIfAborted()
     signal.addEventListener('abort', cancel, { once: true })
     const receipt = await new Promise<SendReceipt>((resolve, reject) => {
@@ -1278,16 +1299,15 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           workspaceScope: room.id,
           text: prompt,
           replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
-          onAccepted: () => { accepted = true },
-          // GOXF: only the files this platform takes; the rest reach it by name in the prompt.
-          ...(sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments).length
-            ? { attachments: sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments) }
-            : {}),
+          onAccepted: () => { accepted = true; noteFiles() },
+          // GOXF: only the files this platform takes; the rest reach it by name in the prompt (#83: plus 群文件).
+          ...(outgoingFiles.length ? { attachments: outgoingFiles } : {}),
           signal
         })
         .then(
           (res) => {
             accepted = true
+            noteFiles()
             signal.removeEventListener('abort', onAbort)
             resolve(res)
           },
@@ -1522,11 +1542,13 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0 }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0 }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
     attachments?: AttachmentMeta[]
+    /** GOXF #83: files another group's handoff brings along (「一起带过去」). */
+    carriedFiles?: CarriedFile[]
     slackDestination?: SlackDestination
     handoff?: RoomMessage['handoff']
     /** false: only post the requirement, nobody starts on it. */
@@ -1549,6 +1571,7 @@ export async function submitBrief(
     id: messageId, author, text, createdAt: Date.now(),
     ...(references.length ? { references } : {}),
     ...(attachments.length ? { attachments } : {}),
+    ...(carriedFiles.length ? { carriedFiles } : {}),
     ...(handoff ? { handoff } : {})
   }
   if (!start) {

@@ -48,6 +48,7 @@ import {
 import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
 import { HandoffPanel } from './HandoffViews'
+import { RoomFilesPanel } from './RoomFilesPanel'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
@@ -60,7 +61,7 @@ import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
 import { RoomHourlyCapSetting } from './RoomHourlyCapSetting'
 import { RoomBudgetSettings, RoomUsageSection } from './RoomUsageBudget'
 
-type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
+type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff' | 'files'
 
 export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   useDesktopLocale()
@@ -163,7 +164,9 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               { value: 'overview' as const, label: desktopCopy("编排", "Coordination"), icon: <ArkRelayOrbSvg /> },
               { value: 'workspace' as const, label: desktopCopy("工作区", "Workspace"), icon: <ArkWorkspaceVaultSvg /> },
               ...(isGlobalAdmin(room) ? [] : [{ value: 'slack' as const, label: 'Slack', icon: <ArkSlackWeaveSvg /> }]),
-              { value: 'handoff' as const, label: '交接', icon: undefined }
+              { value: 'handoff' as const, label: '交接', icon: undefined },
+              // GOXF #83 群文件：第 5 页。
+              { value: 'files' as const, label: desktopCopy('文件', 'Files'), icon: undefined }
             ])}
           />
         </div>
@@ -525,6 +528,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
           )}
 
           {tab === 'handoff' && <HandoffPanel room={room} />}
+
+          {tab === 'files' && <RoomFilesPanel room={room} />}
 
           {tab === 'slack' && !room.coordinatorId &&
             (room.slackParent ? (

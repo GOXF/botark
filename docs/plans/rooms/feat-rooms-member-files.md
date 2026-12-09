@@ -1,6 +1,7 @@
 > 基线：goxf/portable `ce363a3`（2026-12-06）。来源：参考项目 BytePioneer-AI/codex-host（LGPL-3.0，v0.36.0，2026-12-06 分析，服务器 ref show codex-host），只借思路、不搬代码。
 > 接手的 AI 照仓库 AGENTS.md 做：门槛 `npm run typecheck`、`npx vitest run`、`npx electron-vite build`；界面改动加 `npm run design:check`，并先出效果图（skills/ui-mock），用户说「开工」才写。
 > 负责人：待认领（用户 2026-12-06 指定交给其他 AI）。
+> 进度（2026-12-09）：效果图 v47 已出；用户定「文件」做右栏第 5 页、交接时「一起带过去」逐个开关。实现见分支 goxf/feat-rooms-member-files（CUSTOMIZATIONS GX-006）。与本方案的出入：清单从消息现算、不另存 room.files，也不做本机缓存目录；room_memory.file 取全文这次没做（摘要只带前 300 字）。
 
 # 群文件：成员产出的文件传给下一位，群间交接带文件
 
