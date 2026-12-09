@@ -4,8 +4,8 @@
  * 登录过期 → 重新登录（与单聊、群输入框上方相同的登录入口），临时出错 → 重试（只让该成员重答那一条）。
  * 该成员下次成功回复后自动消失（memberFailure.ts）。
  */
-import type { ReactNode } from 'react'
-import { KeyRound, LogIn, RefreshCw, ShieldAlert, TriangleAlert, WifiOff } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { KeyRound, LogIn, RefreshCw, Replace, ShieldAlert, TriangleAlert, WifiOff } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
@@ -15,6 +15,7 @@ import { failureAction, failureTone, type MemberFailure } from './memberFailure'
 import type { RoomMember } from './model'
 import { signIn } from './RoomConnectionNotice'
 import { loginKind } from './roomConnection'
+import { RoomRebindDialog } from './RoomRebindDialog'
 import { retryRoomMember } from './roomRetry'
 import { useRooms } from './roomStore'
 
@@ -70,18 +71,28 @@ export function MemberFailureAdvice({ roomId, member, failure }: { roomId: strin
   useDesktopLocale()
   const speaking = useRooms((s) => Boolean(s.speakers[roomId]))
   const account = useBotStore((s) => s.accounts[member.accountId])
+  const [rebinding, setRebinding] = useState(false)
   const zh = failureAdvice(failure.kind)
   if (!zh) return null
+  // GOXF #84：额度 / 限流 / 登录 / 受限时，可以换一个 Bot 接手这个座位。
+  const canRebind = failure.kind !== 'transient'
   const action = failureAction(failure.kind)
   const login = loginKind(member.platform)
   return (
     <div className="flex flex-col items-start gap-1.5">
       <p className="text-[12px] text-ink-muted">{desktopCopy(zh, ADVICE_EN[failure.kind] ?? zh)}</p>
+      <div className="flex flex-wrap gap-1.5">
       {action === 'login' && account && (
         <Button size="sm" disabled={account.pending} onClick={() => signIn(member, account.status)}>
           <LogIn aria-hidden />
           {login === 'settings' ? desktopCopy('去配置', 'Configure')
             : login === 'browser' ? desktopCopy('重新登录', 'Sign in again') : desktopCopy('重新连接', 'Reconnect')}
+        </Button>
+      )}
+      {canRebind && (
+        <Button size="sm" disabled={speaking} onClick={() => setRebinding(true)}
+          title={speaking ? desktopCopy('这一轮还在进行，结束或停止后再换', 'Wait for this round to finish or stop it first') : undefined}>
+          <Replace aria-hidden />{desktopCopy('换一个 Bot 接手', 'Hand over to another Bot')}
         </Button>
       )}
       {action === 'retry' && (
@@ -96,6 +107,8 @@ export function MemberFailureAdvice({ roomId, member, failure }: { roomId: strin
           <RefreshCw aria-hidden />{desktopCopy('重试', 'Retry')}
         </Button>
       )}
+      </div>
+      {rebinding && <RoomRebindDialog roomId={roomId} botId={member.botId} open onOpenChange={setRebinding} />}
     </div>
   )
 }

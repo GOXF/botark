@@ -14,6 +14,7 @@ import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
+import { handoffPack, rebindMember } from './roomRebind'
 import { getBridge } from '@/lib/bridge'
 import { cancelPlatformTurn, useBotStore } from '@/store/botStore'
 import { createSafeStorage } from '@/store/delivery'
@@ -817,6 +818,35 @@ export function removeMember(roomId: string, botId: string): { ok: boolean; erro
 }
 
 /** Add a sidebar bot to an existing group chat (used by drag-and-drop). */
+/** GOXF #84: 这位成员换人后还没标过「接手」的话，返回前任名字。 */
+function takeoverTag(room: CollabRoom | undefined, botId: string): string | undefined {
+  const t = room?.members.find((m) => m.botId === botId)?.takeover
+  return t?.tag ? t.fromName : undefined
+}
+const takeoverTagged = (m: RoomMember, tagOf: string | undefined): Partial<RoomMember> =>
+  tagOf && m.takeover ? { takeover: { ...m.takeover, tag: false } } : {}
+
+/** GOXF #84 换人接手：保留座位，换一个 Bot。这一轮还在进行时不许换（先停下）。 */
+export function rebindRoomMember(roomId: string, fromBotId: string, toBotId: string): { ok: boolean; error?: string } {
+  const room = roomById(roomId)
+  if (!room) return { ok: false, error: '未找到该群聊' }
+  if (isGlobalAdmin(room)) return { ok: false, error: '管理员调度自动同步 Bot 列表' }
+  if (runs.has(roomId) || useRooms.getState().speakers[roomId]) return { ok: false, error: '这一轮还在进行，先停下再换' }
+  const { bots, accounts } = useBotStore.getState()
+  const bot = bots.find((b) => b.id === toBotId)
+  if (!bot) return { ok: false, error: '未找到该 Bot' }
+  const storeStatus = accounts[bot.activeAccountId]?.status
+  const adapterStatus = adapterRegistry.get(bot.platformId)?.getStatus(bot.activeAccountId)
+  if (!isConnectedStatus(storeStatus) && !isConnectedStatus(adapterStatus)) return { ok: false, error: '请先连接该 Bot' }
+  const result = rebindMember(room, fromBotId, {
+    botId: bot.id, accountId: bot.activeAccountId, platform: bot.platformId, agentId: bot.selectedAgentId,
+    name: bot.name?.trim() || accounts[bot.activeAccountId]?.displayName?.trim() || bot.id
+  })
+  if (!result.ok) return result
+  update(roomId, () => result.room)
+  return { ok: true }
+}
+
 export function addMemberToRoom(roomId: string, botId: string): { ok: boolean; error?: string } {
   const room = roomById(roomId)
   if (!room) return { ok: false, error: '未找到该群聊' }
@@ -1187,6 +1217,15 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     const contextMember = member.sessionId || hermesSessionKey ? member : { ...member, cursor: 0 }
     // GOXF 工作流：阶段提示词由 roomWorkflow.ts 给出，不走 turnPrompt，也不挂工具协议。
     let prompt = stage ? stage.prompt : turnPrompt(room, contextMember, trigger, seat)
+    // GOXF #84 换人接手：新 Bot 第一次发言带交接包（只带一次）。
+    const pack = handoffPack(room, member)
+    if (pack) {
+      prompt = `${pack}\n\n${prompt}`
+      update(room.id, (r) => ({
+        ...r,
+        members: r.members.map((m) => (m.botId === member.botId && m.takeover ? { ...m, takeover: { ...m.takeover, pack: false } } : m))
+      }))
+    }
     // GOXF 群共享背景：只在指纹变了或会话新建/重置时整段注入（roomContext.ts）。
     prompt = withRoomContext(prompt, room, contextMember, sessionId ?? hermesSessionKey, refusesRoomFrame(member.platform))
     // GOXF #75: the first member asked after a resume hears what the person said meanwhile.
@@ -1434,8 +1473,10 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
     },
     post: (member, reply, stage, final) => {
       const r = reply as Awaited<ReturnType<typeof memberReply>>
+      const tagOf = takeoverTag(roomById(id), member.botId)
       const post: RoomMessage = {
         id: createId('post'), author: member.name, authorBotId: member.botId, text: r.text, stage,
+        ...(tagOf ? { takeoverOf: tagOf } : {}),
         ...(final ? { final: true } : {}),
         ...(r.tools?.length ? { tools: r.tools } : {}),
         ...(r.media?.length ? { media: r.media } : {}),
@@ -1450,7 +1491,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
           messages: [...room.messages, post],
           members: room.members.map((m) => m.botId === member.botId ? {
             ...m, cursor: r.sessionId || r.hermesSessionKey ? room.messages.length + 1 : 0,
-            sessionId: r.sessionId, hermesSessionKey: r.hermesSessionKey
+            sessionId: r.sessionId, hermesSessionKey: r.hermesSessionKey, ...takeoverTagged(m, tagOf)
           } : m)
         } : room),
         liveReplies: { ...s.liveReplies, [id]: undefined }
@@ -1767,10 +1808,12 @@ export async function submitBrief(
         ? [done ? '[FINAL]' : '', reply.text.slice(0, -reply.finalBubble.length).trimEnd(),
             done ? stripFinalPrefix(classified.text) : classified.text].filter(Boolean).join('\n\n')
         : classified.text
+      const tagOf = toolRequest ? undefined : takeoverTag(latest, member.botId)
       const post: RoomMessage = {
         id: postId,
         author: member.name,
         authorBotId: member.botId,
+        ...(tagOf ? { takeoverOf: tagOf } : {}),
         ...(done ? { final: true } : {}),
         ...(toolRequest ? { localOnly: true } : {}),
         text: postText,
@@ -1786,9 +1829,11 @@ export async function submitBrief(
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||
-        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.contextFingerprint !== reply.contextFingerprint)
+        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.contextFingerprint !== reply.contextFingerprint ||
+        (tagOf && appendPost))
         ? latest.members.map((m) => m === storedMember ? {
-          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint,
+          ...takeoverTagged(m, appendPost ? tagOf : undefined)
         } : m)
         : latest.members
       useRooms.setState((s) => ({

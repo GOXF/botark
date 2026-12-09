@@ -3,9 +3,10 @@ import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useEffect, useMemo, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
 import { adapterRegistry } from '@adapters/registry'
-import { ArrowRightLeft, ArrowUpRight, Pencil, Plus, RotateCcw, Trash2, UserMinus, X } from 'lucide-react'
+import { ArrowRightLeft, ArrowUpRight, Pencil, Plus, RotateCcw, Trash2, UserMinus, UserRoundCog, X } from 'lucide-react'
 import { Section } from '@/components/info/Section'
 import { AddRoomMembersDialog } from './AddRoomMembersDialog'
+import { RoomRebindDialog } from './RoomRebindDialog'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkExportDocSvg,
@@ -78,6 +79,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [rebindBotId, setRebindBotId] = useState<string | null>(null)
   const [movingBotId, setMovingBotId] = useState<string | null>(null)
   const [targetRoomId, setTargetRoomId] = useState('')
   const [memberFeedback, setMemberFeedback] = useState<{
@@ -224,6 +226,9 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                 action={<IconButton size="sm" label={isGlobalAdmin(room) ? '管理员调度自动同步 Bot 列表' : '添加成员'}
                   disabled={isGlobalAdmin(room)} onClick={() => setAdding(true)}><Plus aria-hidden /></IconButton>}>
                 <AddRoomMembersDialog roomId={room.id} open={adding} onOpenChange={setAdding} />
+                {rebindBotId && (
+                  <RoomRebindDialog roomId={room.id} botId={rebindBotId} open onOpenChange={(v) => { if (!v) setRebindBotId(null) }} />
+                )}
                 {memberFeedback && (
                   <p
                     role={memberFeedback.kind === 'error' ? 'alert' : 'status'}
@@ -307,10 +312,22 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                               <div className="mt-0.5"><MemberFailureAdvice roomId={room.id} member={m} failure={failure!} /></div>
                             ) : (
                               <MemberStatusLine status={statuses[m.botId]}
-                                fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
+                                fallback={`${m.takeover ? desktopCopy('接手 @{0} · ', 'Took over from @{0} · ', [m.takeover.fromName]) : ''}${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
                             )}
                           </div>
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                            {!isGlobalAdmin(room) && (
+                              <button
+                                type="button"
+                                title={desktopCopy("换一个 Bot 接手 {0}", "Hand {0} over to another Bot", [m.name])}
+                                aria-label={desktopCopy("换一个 Bot 接手 {0}", "Hand {0} over to another Bot", [m.name])}
+                                disabled={isSpeaking}
+                                onClick={() => setRebindBotId(m.botId)}
+                                className={cn('press-icon grid size-6 place-items-center rounded-full text-ink-muted hover:bg-active hover:text-ink', isSpeaking && 'opacity-50')}
+                              >
+                                <UserRoundCog className="size-3.5" />
+                              </button>
+                            )}
                             {bot && (
                               <button
                                 type="button"
