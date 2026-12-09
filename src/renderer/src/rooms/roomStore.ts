@@ -1,4 +1,4 @@
-import { chatScope, inheritWorkspace, toolProtocolBlock } from '@/services/workspaceSources'
+import { inheritWorkspace, toolProtocolBlock } from '@/services/workspaceSources'
 import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
@@ -806,8 +806,8 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     routeMode: 'simple'
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
-  // GOXF #78: a new group takes a member chat's bound source, else the default project folder.
-  void inheritWorkspace(room.id, members.map((m) => chatScope(m.botId)), { useDefault: true })
+  // GOXF #78: a new group binds the default project folder (user 2026-12-09: don't copy a member chat's source).
+  void inheritWorkspace(room.id, [], { useDefault: true })
   return room
 }
 

@@ -88,3 +88,16 @@ describe('single chat workspace', () => {
     expect(useBotStore.getState().messages['bot']?.at(-1)?.text).toBe('项目里 README 写了什么')
   })
 })
+
+describe('single chat workspace protocol once per session', () => {
+  it('sends the [TOOL] protocol on the first bound send only, again after the source changes', async () => {
+    resetChatWorkspaceForTests()
+    stubWorkspace(sshBound)
+    expect(await chatPromptSuffix('bot-once', 'hermes')).toContain('[TOOL]')
+    expect(await chatPromptSuffix('bot-once', 'hermes')).toBe('')
+    stubWorkspace(unbound)
+    expect(await chatPromptSuffix('bot-once', 'hermes')).toBe('')
+    stubWorkspace(sshBound)
+    expect(await chatPromptSuffix('bot-once', 'hermes')).toContain('[TOOL]')
+  })
+})

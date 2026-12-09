@@ -1,6 +1,8 @@
 /**
  * GOXF #78 单聊也挂工作区（GX-022）. A single chat's workspace scope is `chat:<botId>`.
- *   - Bound: every send carries the `[TOOL]` protocol (Hark: the workspace portal instead), and a
+ *   - Bound: the first send of each app session carries the `[TOOL]` protocol (Hark: the workspace
+ *     portal instead); later sends skip it to save tokens unless the source or tools change (user
+ *     2026-12-09「每次启动只发一次」). A
  *     `[TOOL]` reply is run through the same hub (approval dialog per call) and answered with the
  *     result. Unbound: nothing is added, so no extra tokens.
  *   - Only replies to a send that carried the protocol in this app session are acted on (history
@@ -20,6 +22,15 @@ const armed = new Map<string, number>()
 /** botId → tool calls since the user last typed. */
 const chain = new Map<string, number>()
 const handled = new Set<string>()
+/** botId → the protocol / portal block already sent this app session. */
+const sentBlock = new Map<string, string>()
+
+/** Send the block only when this session has not sent the same one yet. */
+function once(botId: string, block: string): string {
+  if (!block || sentBlock.get(botId) === block) return ''
+  sentBlock.set(botId, block)
+  return block
+}
 
 export async function chatWorkspaceStatus(botId: string): Promise<WorkspaceView | undefined> {
   const workspace = getBridge()?.workspace
@@ -61,11 +72,12 @@ export async function chatPromptSuffix(botId: string, platformId: string, typedB
   const view = await chatWorkspaceStatus(botId)
   if (!view?.source || !view.tools.length) {
     armed.delete(botId)
+    sentBlock.delete(botId)
     return ''
   }
-  if (platformId === 'hark') return portalBlock(chatScope(botId))
+  if (platformId === 'hark') return once(botId, await portalBlock(chatScope(botId)))
   armed.set(botId, Date.now())
-  return toolProtocolBlock(view)
+  return once(botId, toolProtocolBlock(view))
 }
 
 export const TOOL_RESULT_PREFIX = '[TOOL RESULT]'
@@ -118,6 +130,7 @@ export function maybeRunChatTool(
 /** Test hook. */
 export function resetChatWorkspaceForTests(): void {
   armed.clear()
+  sentBlock.clear()
   chain.clear()
   handled.clear()
 }
