@@ -27,5 +27,6 @@
 | GX-018 | 托盘与窗口：Windows/Linux 关闭到托盘、F12 开关 DevTools、侧栏双击改名 | src/main/、src/renderer/src/components/sidebar/ | 自用习惯 | 可 | 现役 |
 | GX-019 | 中文默认：我们独有的文字保持中文，上游英文换成 desktopCopy(中, 英) | src/renderer/src/lib/i18n*、desktopNotices.ts | 用户要中文 | 否 | 现役 |
 | GX-020 | 已回馈上游的三项：预览允许 blob: 帧（上游 #78）、Hark 连接按钮（上游 #79）、群里已送达未回复（上游 #80） | 见上游 PR | 上游也用得上 | 已回馈 | 退役：上游已合，2026-11-27 |
+| GX-021 | 网页补充取数（CDP）：接口没给文件时，在该账号分区的离屏网页里只读地找出文件链接，下载后登记进消息 media（单聊文件卡、群文件 #83 都能看到）；默认关；第一步样板 Hark（#85） | src/main/cdp/、src/shared/cdpFallback.ts、src/renderer/src/services/cdpFallback.ts、docs/plans/feat-cdp-web-fallback.md | 有的平台接口只给文字，网页上却有文件 | 否 | 现役（默认关，未真机） |
 
 合上游前对一遍这张表，重点看 GX-004/005（更新与发布）、GX-006（rooms）、GX-007（Hark）涉及的文件，最容易和上游撞车。
