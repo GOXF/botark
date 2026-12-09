@@ -61,3 +61,13 @@ describe('fixture check: 客套行（#98）', () => {
     expect(checkRoom({ courtesy: [] }, room, [])).toHaveLength(1)
   })
 })
+
+describe('fixture check: 群文件（#83）', () => {
+  it('sentFiles 看最后一条的附件名，fileNotes 按顺序列出群文件系统行', () => {
+    const sent = [{ accountId: 'fb', text: 'x', files: ['landing.html'] }]
+    const room = { messages: [{ author: 'BotArk', notice: true, fileNote: 'sent', text: 'landing.html（来自 @甲）已作附件发给 @乙' }] }
+    expect(checkRoom({ sentFiles: { fb: ['landing.html'], fa: [] }, fileNotes: ['landing.html（来自 @甲）已作附件发给 @乙'] }, room, sent)).toEqual([])
+    expect(checkRoom({ sentFiles: { fb: [] } }, room, sent)).toHaveLength(1)
+    expect(checkRoom({ fileNotes: [] }, room, sent)).toHaveLength(1)
+  })
+})

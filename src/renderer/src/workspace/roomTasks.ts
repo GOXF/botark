@@ -205,6 +205,8 @@ function computeRoomTasks(room: CollabRoom, opts: DeriveRoomTasksOptions): RoomT
 
     if (isHumanRoomMessage(message)) isFinal = false
 
+    // GOXF #83: a 群文件 line (files sent to the next member) is not a failure.
+    if (message.notice && message.fileNote) continue
     if (message.notice) {
       const failedTask = findLatestOpenTask()
       if (failedTask) {

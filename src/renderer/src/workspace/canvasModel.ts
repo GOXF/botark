@@ -472,7 +472,7 @@ export function collectNeedsYou(input: CollectNeedsYouInput): NeedsYouItem[] {
   }
 
   for (const room of input.rooms) {
-    const noticeIndex = room.messages.findLastIndex((message) => message.notice === true)
+    const noticeIndex = room.messages.findLastIndex((message) => message.notice === true && !message.fileNote)
     const latestNotice = noticeIndex >= 0 ? room.messages[noticeIndex] : undefined
     const roomError = input.roomErrors[room.id]?.trim()
     if (roomError) {

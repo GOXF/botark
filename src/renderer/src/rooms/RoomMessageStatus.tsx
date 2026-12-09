@@ -1,5 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
-import { AlertCircle, Check, CheckCheck, CircleHelp, Loader2, RotateCw, Route } from 'lucide-react'
+import { AlertCircle, Check, CheckCheck, CircleHelp, Loader2, Paperclip, RotateCw, Route, ScrollText } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import type { RoomMember, RoomMessage } from './model'
 import { NO_REPLY_ERROR, resendRoomMessage, useRooms } from './roomStore'
@@ -114,6 +114,9 @@ export function RoomNoticeRow({ roomId, message }: { roomId: string; message: Ro
   return (
     <p className="mx-auto flex flex-wrap items-center justify-center gap-1.5 text-xs text-ink-muted">
       {confirm.dialog}
+      {/* GOXF #83 群文件：附件发出 / 改发摘要的系统行带个图标。 */}
+      {message.fileNote === 'sent' && <Paperclip className="size-3.5 shrink-0" aria-hidden />}
+      {message.fileNote === 'summary' && <ScrollText className="size-3.5 shrink-0" aria-hidden />}
       {desktopNotice(typed ?? message.text)}
       {typed && failure && <FailureDetail error={failure.error} />}
       {target && (

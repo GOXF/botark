@@ -5,6 +5,7 @@ import {
   type AdapterListener,
   type ConnectionStatus,
   type IncomingMessage,
+  type MuseMediaPart,
   type OutgoingMessage,
   type PlatformAccount,
   type PlatformAdapter,
@@ -21,7 +22,7 @@ import {
  */
 export type FakeStep =
   /** Reply with this text (may contain [FINAL] or @someone). */
-  | { kind?: 'reply'; text: string; delayMs?: number }
+  | { kind?: 'reply'; text: string; delayMs?: number; /** GOXF #83: files the reply carries. */ media?: MuseMediaPart[] }
   /** Take the message, stay quiet for delayMs, then report no reply (as a real platform's wait running out). */
   | { kind: 'silent'; delayMs?: number }
   /** The platform ends the turn by itself with these words (not the person's 停止). */
@@ -51,7 +52,7 @@ export class FakeAdapter implements PlatformAdapter {
   readonly id: PlatformId
   readonly name = 'Fake'
   /** Every message the app sent, per account, for the run to check. */
-  readonly sent: { accountId: string; text: string }[] = []
+  readonly sent: { accountId: string; text: string; files?: string[] }[] = []
   private readonly accounts = new Map<string, FakeAccount>()
   private readonly queues = new Map<string, FakeStep[]>()
   private readonly statuses = new Map<string, ConnectionStatus>()
@@ -95,7 +96,7 @@ export class FakeAdapter implements PlatformAdapter {
   async sendMessage(message: OutgoingMessage): Promise<SendReceipt> {
     const { accountId, conversationId, signal } = message
     if (!this.accounts.has(accountId)) throw new AdapterError('unknown-account', `No fake account ${accountId}`)
-    this.sent.push({ accountId, text: message.text })
+    this.sent.push({ accountId, text: message.text, ...(message.attachments?.length ? { files: message.attachments.map((a) => a.name) } : {}) })
     const step: FakeStep = this.queues.get(accountId)?.shift() ?? { text: OUT_OF_SCRIPT }
     if (step.kind === 'error') {
       await wait(step.delayMs ?? 0, signal)
@@ -128,9 +129,10 @@ export class FakeAdapter implements PlatformAdapter {
       }
       await wait(step.delayMs ?? 300, signal)
       if (step.kind === 'abort') throw new AdapterError('network', step.text ?? 'Aborted')
+      const media = !step.kind || step.kind === 'reply' ? step.media : undefined
       this.emit({
         type: 'message',
-        message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId }
+        message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId, ...(media?.length ? { media } : {}) }
       })
       return receipt
     } finally {
