@@ -28,8 +28,22 @@ export const HARK_CDP_SELECTORS = {
 } as const
 
 const PAGE_HOSTS = ['app.hark.com'] as const
-/** 文件下载主机：只放行 hark.com 及子域。若真机发现文件在别的存储域名上，加到这里要用户同意（见计划「待定」）。 */
-const FILE_HOSTS = ['app.hark.com', 'assets.hark.com', '.hark.com'] as const
+/**
+ * 文件下载主机：hark.com 及子域，加上常见对象存储 / CDN（用户 2026-12-09 同意放行 S3/CDN）。
+ * 仍只用 https、只取页面里读到的链接；页面导航仍只限 PAGE_HOSTS。
+ */
+const FILE_HOSTS = [
+  'app.hark.com',
+  'assets.hark.com',
+  '.hark.com',
+  '.amazonaws.com',
+  '.cloudfront.net',
+  'storage.googleapis.com',
+  '.googleusercontent.com',
+  '.r2.cloudflarestorage.com',
+  '.r2.dev',
+  '.blob.core.windows.net',
+] as const
 
 /** 比对时去掉的字符：空白、markdown 符号、常见标点（中英）。 */
 const PROBE_STRIP = /[\s`*_#>[\]()!|~\-:：,，.。;；、"'“”「」（）]/g
