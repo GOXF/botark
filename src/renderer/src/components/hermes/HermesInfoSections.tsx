@@ -1,4 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { PhoneViewingHint, PhoneViewingTag } from '@/components/chat/PhoneSyncNotes'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Clock,
@@ -323,6 +324,7 @@ export function HermesSessionsSection({
       }
     >
       {error && <p className="pb-1 text-[12px] text-status-error">{desktopNotice(error)}</p>}
+      <PhoneViewingHint botId={botId} activeSessionId={activeSessionId} />
       {sessions.length === 0 ? (
         <EmptyLine>{t('No saved sessions yet')}</EmptyLine>
       ) : (
@@ -345,8 +347,9 @@ export function HermesSessionsSection({
                   onClick={() => void switchHermesSession(botId, s.id)}
                   className="min-w-0 flex-1 text-left"
                 >
-                  <p className="truncate text-[12.5px] font-medium text-ink">
-                    {s.title || s.preview || s.id}
+                  <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ink">
+                    <span className="min-w-0 truncate">{s.title || s.preview || s.id}</span>
+                    <PhoneViewingTag botId={botId} sessionId={s.id} />
                   </p>
                   <p className="truncate text-[11px] text-ink-muted">
                     {[

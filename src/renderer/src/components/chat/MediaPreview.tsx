@@ -2,6 +2,7 @@ import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Download, FileText, Film, Image as ImageIcon, Music, ZoomIn } from 'lucide-react'
 import type { GoxfDownloadEvent } from '@shared/goxfDownload'
+import { isCdpFilePath } from '@shared/cdpFallback'
 import { ImageLightbox, ImageOverlayButton, LIGHTBOX_ATTR } from './ImageLightbox'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
@@ -274,7 +275,7 @@ async function downloadCueMedia(accountId: string, part: ChatMediaPart) {
   }
 }
 
-async function fetchPlatformMediaBytes(
+export async function fetchPlatformMediaBytes(
   accountId: string,
   part: ChatMediaPart,
   scope?: MediaScope
@@ -286,6 +287,11 @@ async function fetchPlatformMediaBytes(
       const mime = rawPath.slice(5, comma).split(';')[0] || part.mimeType || 'application/octet-stream'
       return { dataBase64: rawPath.slice(comma + 1), mimeType: mime, filename: part.name }
     }
+  }
+  // GOXF GX-021: a file the web fallback (CDP) saved locally.
+  if (isCdpFilePath(rawPath)) {
+    const got = await getBridge()?.goxfCdp?.readFile(rawPath)
+    return got ? { dataBase64: got.dataBase64, mimeType: got.mimeType || part.mimeType || 'application/octet-stream', filename: part.name || got.name } : null
   }
   if (isMuseMedia(accountId, rawPath)) {
     const muse = getBridge()?.muse

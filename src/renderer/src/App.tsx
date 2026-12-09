@@ -16,7 +16,7 @@ import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
 import { getBridge } from '@/lib/bridge'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
-import { addRoom, stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
+import { addRoom, stopRoom, submitBrief, updateRoomConfig, useRooms } from '@/rooms/roomStore'
 import { retryRoomMember } from '@/rooms/roomRetry'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
@@ -34,6 +34,7 @@ const RoomInspectorPanel = lazy(() =>
   import('@/rooms/RoomInspectorPanel').then(({ RoomInspectorPanel }) => ({ default: RoomInspectorPanel }))
 )
 const InfoPanel = lazy(() => import('@/components/info/InfoPanel').then(({ InfoPanel }) => ({ default: InfoPanel })))
+const WorkspaceCanvas = lazy(() => import('@/components/canvas/WorkspaceCanvas').then(({ WorkspaceCanvas }) => ({ default: WorkspaceCanvas })))
 const AddBotDialog = lazy(() => import('@/components/add-bot/AddBotDialog').then(({ AddBotDialog }) => ({ default: AddBotDialog })))
 const OnboardingDialog = lazy(() =>
   import('@/components/onboarding/OnboardingGuide').then(({ OnboardingDialog }) => ({ default: OnboardingDialog }))
@@ -56,6 +57,7 @@ export default function App() {
   usePrefsStore((s) => s.locale)
   useNoticeBusySync()
   const settingsOpen = useBotStore((s) => s.settingsOpen)
+  const canvasOpen = useBotStore((s) => s.canvasOpen)
   const addBotOpen = useBotStore((s) => s.addBotOpen)
   const onboardingOpen = useBotStore((s) => s.onboardingOpen)
   const libraryOpen = usePromptStore((s) => s.libraryOpen)
@@ -73,10 +75,11 @@ export default function App() {
   // 协作 shows the selected group chat, else the first one, else the new-group form.
   const collabRoomId = roomSelected && selectedBotId ? selectedBotId : memberRoomId ?? firstRoomId ?? 'room-create'
   const activeRoom = useRooms((s) => (collabMemberId ? undefined : s.rooms.find((r) => r.id === collabRoomId)))
-  // Details slide open next to a selected bot or active collaboration room (and not while in Settings).
+  // Details slide open next to a selected bot or active collaboration room (and not while in Settings or Canvas).
   const infoOpen = useBotStore(
     (s) =>
       !s.settingsOpen &&
+      !s.canvasOpen &&
       s.infoPanelOpen &&
       view !== 'board' &&
       (view === 'collab' && !collabMemberId ? Boolean(activeRoom) : s.bots.some((b) => b.id === s.selectedBotId))
@@ -260,7 +263,7 @@ export default function App() {
         adapterRegistry,
         // GOXF: room actions for scripts/goxf-fixture.mjs.
         panes: usePanes,
-        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember }
+        roomActions: { addRoom, submitBrief, stopRoom, retryRoomMember, updateRoomConfig }
       }
     })
   }, [])
@@ -276,10 +279,14 @@ export default function App() {
           main={
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {!settingsOpen && <WorkspaceTopBar />}
-              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
+              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : canvasOpen ? 'canvas' : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
                 <Suspense fallback={null}>
                   {settingsOpen ? (
                     <SettingsView />
+                  ) : canvasOpen ? (
+                    <ErrorBoundary surface={desktopCopy("工作台", "Workspace")} resetKey="canvas">
+                      <WorkspaceCanvas />
+                    </ErrorBoundary>
                   ) : view === 'board' ? (
                     <BoardView />
                   ) : view === 'collab' && collabMemberId ? (

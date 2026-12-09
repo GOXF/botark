@@ -193,11 +193,11 @@ function normalizeDotMsgId(rawId: string, role: ChatMessage['role']): string {
   return role === 'user' ? `dot_u_${clean}` : `dot_${clean}`
 }
 
-type DotHistoryRow = Pick<ChatMessage, 'id' | 'role' | 'text' | 'media'> & { createdAtMs: number }
+type DotHistoryRow = Pick<ChatMessage, 'id' | 'role' | 'text' | 'media' | 'richWidgets'> & { createdAtMs: number }
 
 export function dotHistory(data: unknown, botId: string, accountId: string): ChatMessage[] {
   return (asArray(data) as DotHistoryRow[])
-    .filter((row) => (row.text && row.text.trim()) || (row.media && row.media.length > 0))
+    .filter((row) => (row.text && row.text.trim()) || (row.media && row.media.length > 0) || (row.richWidgets && row.richWidgets.length > 0))
     .map((row) => ({
       id: normalizeDotMsgId(row.id, row.role),
       botId,
@@ -206,7 +206,8 @@ export function dotHistory(data: unknown, botId: string, accountId: string): Cha
       text: (row.text || '').trim(),
       createdAt: row.createdAtMs || Date.now(),
       delivery: row.role === 'user' ? 'sent' : undefined,
-      ...(row.media && row.media.length > 0 ? { media: row.media } : {})
+      ...(row.media && row.media.length > 0 ? { media: row.media } : {}),
+      ...(row.richWidgets && row.richWidgets.length > 0 ? { richWidgets: row.richWidgets } : {})
     }))
 }
 
@@ -344,6 +345,9 @@ function hasBody(m: ChatMessage): boolean {
   return Boolean(m.text || m.attachments?.length || m.media?.length)
 }
 
+/** Ids of user turns sent from here: desktop (msg_/opt_) and phones (and_msg_/ios_msg_/mobile_, the clientMessageId). */
+const LOCAL_SEND_ID = /^(msg_|opt_|and_msg_|ios_msg_|mobile_)/
+
 export function mergeHydratedMessages(
   existing: ChatMessage[],
   hydrated: ChatMessage[],
@@ -383,7 +387,7 @@ export function mergeHydratedMessages(
     const live = liveIds.has(localMsg.id)
     if (
       hasBody(localMsg) && localMsg.delivery !== 'failed' &&
-      (live || (localMsg.role === 'user' && (localMsg.id.startsWith('msg_') || localMsg.id.startsWith('opt_'))))
+      (live || (localMsg.role === 'user' && LOCAL_SEND_ID.test(localMsg.id)))
     ) {
       const candidates = fallbackRows.get(fallbackKey(localMsg))
       const match = candidates?.find((remote) => !localByHistoryId.has(remote.id) &&

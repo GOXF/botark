@@ -1,0 +1,79 @@
+{
+  "title": "群文件",
+  "mode": "auto",
+  "limit": 4,
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "text": "甲：首页做好了。@乙 你审一下？",
+            "media": [
+              {
+                "kind": "file",
+                "path": "data:text/html;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWw+PGJvZHk+PGgxPummlumhtTwvaDE+PGJ1dHRvbj7lvIDlp4s8L2J1dHRvbj48L2JvZHk+PC9odG1sPg==",
+                "name": "landing.html",
+                "mimeType": "text/html"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "[FINAL]\n乙：看了 landing.html，按钮可以再大一点。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "请做一个首页",
+      "expect": {
+        "order": [
+          "甲",
+          "乙"
+        ],
+        "final": true,
+        "sentTo": {
+          "fa": 1,
+          "fb": 1
+        },
+        "sentFiles": {
+          "fa": [],
+          "fb": [
+            "landing.html"
+          ]
+        },
+        "sentIncludes": {
+          "fb": [
+            "[文件：landing.html（来自 @甲）]",
+            "随这条消息发给你的附件：landing.html（来自 @甲）"
+          ]
+        },
+        "fileNotes": [
+          "landing.html（来自 @甲）已作附件发给 @乙"
+        ]
+      }
+    }
+  ]
+}

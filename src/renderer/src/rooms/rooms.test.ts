@@ -5,7 +5,7 @@ import type { GrokMainEvent } from '@shared/ipc'
 import type { Bot } from '@/types'
 import { buildRoomJson } from '@/lib/conversationExport'
 import { useBotStore } from '@/store/botStore'
-import { mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
+import { COURTESY_RULE, CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
 import { useRoomLive } from './roomLive'
 import {
   clearRoomTranscript,
@@ -18,7 +18,11 @@ import {
   togglePinRoom,
   updateRoomConfig,
   useRooms,
-  recallRoomMessage
+  continueRoundCap,
+  recallRoomMessage,
+  isRoomPaused,
+  pauseRoomByButton,
+  resumeRoomByButton
 } from './roomStore'
 
 const members = ['Muse', 'Dot'].map((name) => ({ name, botId: name, platform: 'dot' as const, accountId: name, cursor: 0 }))
@@ -29,7 +33,7 @@ function fixture(
   roster: RoomMember[] = members
 ) {
   const room: CollabRoom = { id: 'room', title: 'Review', brief: '', members: roster, mode, limit, messages: [] }
-  useRooms.setState({ rooms: [room], speakers: {}, errors: {}, slackDestinations: {} })
+  useRooms.setState({ rooms: [room], speakers: {}, errors: {}, roundCaps: {}, slackDestinations: {} })
   useBotStore.setState({ bots: roster.map((m) => ({
     id: m.botId, name: m.name, platformId: m.platform,
     accountIds: [m.accountId], activeAccountId: m.accountId, selectedAgentId: m.agentId
@@ -334,7 +338,7 @@ it('renames, updates config, clears transcripts, and removes forked Slack thread
   expect(useRooms.getState().rooms[0]).toMatchObject({
     title: 'Architecture Review',
     mode: 'manual',
-    limit: 24
+    limit: 30
   })
 
   clearRoomTranscript(parent.id)
@@ -367,14 +371,18 @@ it('stops the old identity before accepting its late reply and resets the new se
   expect(room.messages.map((m) => m.author)).toEqual(['User'])
 })
 
-it('honors a lowered turn cap before routing another reply', async () => {
-  fixture('auto', async () => {
+it('GOXF #69: honors a lowered cap on bot-to-bot auto chat before routing another reply', async () => {
+  fixture('auto', async (msg) => {
     updateRoomConfig('room', { limit: 1 })
-    return '@Dot check this'
+    return msg.accountId === 'Muse' ? '@Dot check this' : '@Muse check back'
   })
   await submitBrief('room', '@Muse start')
-  expect(useRooms.getState().rooms[0]!.messages.map((m) => m.author)).toEqual(['User', 'Muse'])
-  expect(useRooms.getState().rooms[0]!.messages[1]?.handoffBotIds).toBeUndefined()
+  const room = useRooms.getState().rooms[0]!
+  // The person's message is free; Muse → Dot is the one auto exchange; Dot → Muse is stopped.
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
+  // GOXF #69: a card instead of an error line.
+  expect(useRooms.getState().errors.room).toBeUndefined()
+  expect(useRooms.getState().roundCaps.room).toMatchObject({ limit: 1, waiting: ['Muse'], afterId: room.messages.at(-1)!.id })
 })
 
 it('records only handoffs that start before a queued peer ends the round', async () => {
@@ -524,14 +532,15 @@ it('continues queued participants after a failed turn without retrying the faile
   fixture('auto', async (msg) => {
     calls.push(msg.accountId)
     if (msg.accountId === 'Muse') throw new Error('transport timeout')
-    expect(msg.text).toContain('Muse 本轮未送达。')
+    // GOXF: a timeout after the send may have reached Muse, so it is not called undelivered.
+    expect(msg.text).toContain('Muse 本轮可能已送达，未确认。')
     return '@Muse retry'
   })
   await submitBrief('room', '@Muse @Dot review')
   expect(calls).toEqual(['Muse', 'Dot'])
   // GOXF: the failure sits on the human message (with 再发一次), not as a red room error.
   const brief = useRooms.getState().rooms[0]!.messages[0]!
-  expect(brief.failures).toEqual([expect.objectContaining({ botId: 'Muse', name: 'Muse', error: 'transport timeout', delivered: false })])
+  expect(brief.failures).toEqual([expect.objectContaining({ botId: 'Muse', name: 'Muse', error: 'transport timeout', delivered: false, uncertain: true })])
   expect(useRooms.getState().errors.room).toBeUndefined()
 })
 
@@ -600,6 +609,46 @@ it('says a delivered turn without a reply was delivered instead of not sent', as
   expect(useRooms.getState().errors.room).toBeUndefined()
 })
 
+it('says a message that never left was not delivered, and keeps no uncertain mark', async () => {
+  fixture('manual', async () => '')
+  vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
+    onMessage: () => () => {},
+    sendMessage: async (): Promise<SendReceipt> => { throw new AdapterError('not-connected', '未连接') }
+  } as unknown as PlatformAdapter)
+  await submitBrief('room', '@Muse review')
+  const room = useRooms.getState().rooms[0]!
+  expect(room.messages.at(-1)?.text).toBe('Muse 本轮未送达。')
+  expect(room.messages[0]!.failures).toEqual([expect.objectContaining({ botId: 'Muse', delivered: false })])
+  expect(room.messages[0]!.failures![0]).not.toHaveProperty('uncertain')
+})
+
+it('says a send that timed out before the platform confirmed may have arrived, and still posts a late reply', async () => {
+  vi.useFakeTimers()
+  try {
+    fixture('manual', async () => '')
+    const listeners = new Set<(msg: IncomingMessage) => void>()
+    let turn = ''
+    vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
+      onMessage: (listener: (msg: IncomingMessage) => void) => { listeners.add(listener); return () => listeners.delete(listener) },
+      sendMessage: async (m: OutgoingMessage): Promise<SendReceipt> => {
+        turn = m.conversationId
+        throw new AdapterError('timeout', '等待确认超时')
+      }
+    } as unknown as PlatformAdapter)
+    await submitBrief('room', '@Muse review')
+    let state = useRooms.getState().rooms[0]!
+    expect(state.messages.at(-1)?.text).toBe('Muse 本轮可能已送达，未确认。')
+    expect(state.messages[0]!.failures).toEqual([expect.objectContaining({ botId: 'Muse', delivered: false, uncertain: true })])
+    for (const listener of listeners) listener({ id: 'late', accountId: 'Muse', conversationId: turn, text: 'late answer', createdAt: 2 } as IncomingMessage)
+    vi.advanceTimersByTime(3_000)
+    state = useRooms.getState().rooms[0]!
+    expect(state.messages[0]!.failures).toEqual([])
+    expect(state.messages.map((m) => m.text)).toEqual(['@Muse review', 'late answer'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('treats an adapter no-reply error as delivered', async () => {
   fixture('manual', async () => '')
   vi.spyOn(adapterRegistry, 'get').mockReturnValue({ getStatus: () => 'online',
@@ -627,18 +676,42 @@ it('returns a delegated failure to the administrator and records only its accept
   expect(roomMarkdown(room)).toContain('partial result')
 })
 
-it('reports an unprocessed handoff or tool at the cap and stays quiet for a completed turn', async () => {
-  const run = vi.fn()
-  vi.stubGlobal('window', { electron: { workspace: { run, manage: async () => ({tools: []}) } } })
-  const replies = ['@Dot review', '[TOOL] {"name":"read","args":{"path":"notes.txt"}}', 'Complete']
+it('GOXF #69: reports an unprocessed handoff at the cap and stays quiet for a completed turn', async () => {
+  const replies = ['@Dot review', '@Muse again', 'Complete']
   fixture('auto', async () => replies.shift()!, 1)
   await submitBrief('room', '@Muse start')
-  expect(useRooms.getState().errors.room).toContain('@Dot')
-  await submitBrief('room', '@Muse read')
-  expect(useRooms.getState().errors.room).toContain('read')
-  expect(run).not.toHaveBeenCalled()
+  expect(useRooms.getState().roundCaps.room?.waiting).toEqual(['Muse'])
   await submitBrief('room', '@Muse finish')
   expect(useRooms.getState().errors.room).toBeUndefined()
+  expect(useRooms.getState().roundCaps.room?.expired).toBe(true)
+})
+
+it('GOXF #77: counts member turns and stops at 本群每天 with a card; 放行这一次 lets one through', async () => {
+  const replies = ['@Dot review', '@Muse again', 'Complete']
+  fixture('auto', async () => replies.shift()!)
+  updateRoomConfig('room', { dailyCap: 2 })
+  await submitBrief('room', '@Muse start')
+  let room = useRooms.getState().rooms[0]!
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
+  const day = room.usage?.at(-1)?.members
+  expect(day?.Muse?.sent).toBe(1)
+  expect(day?.Dot?.sent).toBe(1)
+  const cap = useRooms.getState().roundCaps.room!
+  expect(cap).toMatchObject({ kind: 'daily', limit: 2, waiting: ['Muse'] })
+  expect(useRooms.getState().roundUsage?.room?.sent).toBe(2)
+  await continueRoundCap('room', cap.id)
+  room = useRooms.getState().rooms[0]!
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot', 'Muse'])
+  expect(room.usage?.at(-1)?.members.Muse?.sent).toBe(2)
+})
+
+it('GOXF #69: the person\'s message to many members never hits the cap', async () => {
+  const roster = Array.from({ length: 9 }, (_, i): RoomMember => ({ platform: 'dot', botId: `b${i}`, accountId: `a${i}`, name: `Bot${i}`, cursor: 0 }))
+  const send = vi.fn(async () => 'done')
+  fixture('manual', send, 1, roster)
+  await submitBrief('room', roster.map((m) => '@' + m.name).join(' ') + ' 各说一句')
+  expect(send).toHaveBeenCalledTimes(9)
+  expect(useRooms.getState().errors.room).toBeFalsy()
 })
 
 it('keeps the key of an existing Hermes room until its transcript is cleared', async () => {
@@ -738,7 +811,7 @@ it('includes the exact brief, references and assigning post for Hark after a lon
   const room: CollabRoom = {
     id: 'room', title: 'Review', members: issueRoster, mode: 'auto', limit: 24, brief,
     messages: [request, assignment, ...Array.from({ length: 21 }, (_, index) => ({
-      id: `update-${index}`, author: worker!.name, authorBotId: worker!.botId, text: `Update ${index}.`
+      id: `update-${index}`, author: worker!.name, authorBotId: worker!.botId, text: `Update ${index}. ${'detail '.repeat(60)}`
     }))]
   }
 
@@ -779,6 +852,39 @@ it.each([0, 1])('keeps coordinator dispatch and non-Hark participant prompts (co
   expect(turnPrompt(room, worker)).toContain('Answer the administrator’s request.')
 })
 
+it('gives every framed member the short-reply and credit rules, but not plain assistants (GOXF #51)', () => {
+  const coordinator = issueRoster[0]!
+  const worker = issueRoster[2]!
+  const room: CollabRoom = {
+    id: 'room', title: 'Review', members: issueRoster, mode: 'auto', limit: 8, brief: 'Review the schedule',
+    coordinatorId: coordinator.botId, messages: [{ id: 'b', author: 'User', text: 'Review the schedule' }]
+  }
+  for (const member of [coordinator, worker]) {
+    expect(turnPrompt(room, member)).toContain(SHORT_REPLY_RULE + CREDIT_RULE)
+    expect(turnPrompt(room, member)).toContain(COURTESY_RULE)
+  }
+  const hark: RoomMember = { name: 'HarkBot', botId: 'hark-bot', platform: 'hark', accountId: 'acc-hark', cursor: 0 }
+  expect(turnPrompt({ ...room, coordinatorId: undefined, members: [hark] }, hark)).not.toContain(SHORT_REPLY_RULE)
+  expect(turnPrompt({ ...room, coordinatorId: undefined, members: [hark] }, hark)).not.toContain(COURTESY_RULE)
+})
+
+it('keeps courtesy lines (#98) out of the next prompt', () => {
+  const a: RoomMember = { name: 'A', botId: 'a', platform: 'dot', accountId: 'acc-a', cursor: 0 }
+  const b: RoomMember = { name: 'B', botId: 'b', platform: 'dot', accountId: 'acc-b', cursor: 0 }
+  const room: CollabRoom = {
+    id: 'r', title: 'T', members: [a, b], mode: 'auto', limit: 4, brief: 'Plan',
+    messages: [
+      { id: 'h', author: 'User', text: 'Plan' },
+      { id: 'p', author: 'A', authorBotId: 'a', text: 'Draft ready. @B please add data' },
+      { id: 'c', author: 'B', authorBotId: 'b', text: 'courtesy-only-line', courtesy: true },
+      { id: 'h2', author: 'User', text: '@A one more line' }
+    ]
+  }
+  const prompt = turnPrompt(room, a, room.messages[3])
+  expect(prompt).toContain('one more line')
+  expect(prompt).not.toContain('courtesy-only-line')
+})
+
 it('delivers the exact assigning post and brief after a long queue', async () => {
   const roster = Array.from({ length: 23 }, (_, i): RoomMember => ({
     platform: 'dot', botId: `bot-${i}`, accountId: `account-${i}`, name: `Bot${i}`, cursor: 0
@@ -794,7 +900,8 @@ it('delivers the exact assigning post and brief after a long queue', async () =>
       const targets = roster.slice(1).map(({ botId }) => botId)
       return `[HANDOFF] ${JSON.stringify(targets)}\n${assignment}`
     }
-    return turn === 22 ? '[FINAL]\nComplete' : 'Progress'
+    // GOXF #71: the prompt window is a character budget, so make the queue long in characters too.
+    return turn === 22 ? '[FINAL]\nComplete' : `Progress ${'detail '.repeat(60)}`
   }, 24, roster)
   await submitBrief('room', brief, { references: [{ label: 'source', text: excerpt }] })
   expect(calls).toHaveLength(23)
@@ -974,4 +1081,153 @@ it('starts a fresh Hark project once when Hark answers forbidden for the old one
   expect(room.members[0]!.sessionId).toBe('new-project')
   expect(room.messages.some((m) => m.text === '收到')).toBe(true)
   expect(room.messages.some((m) => m.notice)).toBe(false)
+})
+
+it('GOXF #71: room_memory runs locally, answers only the asker, and does not use a turn', async () => {
+  const run = vi.fn().mockResolvedValue('should not run')
+  vi.stubGlobal('window', { electron: { workspace: { manage: async () => ({ tools: [] }), run } } })
+  const prompts: Array<{ to: string; text: string }> = []
+  const answers = ['@Dot review the SQLite plan', '[TOOL] {"name":"room_memory.search","args":{"query":"SQLite"}}', '[FINAL] Reviewed']
+  fixture('auto', async (msg) => {
+    prompts.push({ to: msg.accountId, text: msg.text })
+    return answers.shift()!
+  }, 2)
+  await submitBrief('room', 'Use SQLite for storage?')
+  const room = useRooms.getState().rooms[0]!
+  expect(run).not.toHaveBeenCalled()
+  expect(useRooms.getState().errors.room).toBeFalsy()
+  const result = room.messages.find((m) => m.author === 'Tool')!
+  expect(result.privateTo).toBe('Dot')
+  expect(result.text).toContain('SQLite')
+  expect(prompts.at(-1)?.to).toBe('Dot')
+  expect(prompts.at(-1)?.text).toContain(result.text)
+  expect(roomMarkdown(room)).toContain('Reviewed')
+})
+
+it('GOXF #67: a reply that is only a placeholder is not posted, and is not resent', async () => {
+  const calls: OutgoingMessage[] = []
+  fixture('manual', async (msg) => {
+    calls.push(msg)
+    return '正在思考…'
+  })
+  await submitBrief('room', '@Muse 你好')
+  const room = useRooms.getState().rooms[0]!
+  expect(calls).toHaveLength(1)
+  expect(room.messages.some((m) => m.authorBotId && m.text.includes('正在思考'))).toBe(false)
+  const brief = room.messages.find((m) => m.text === '@Muse 你好')!
+  expect(brief.failures?.[0]).toMatchObject({ botId: 'Muse', delivered: true })
+  expect(brief.failures?.[0]?.error).toContain('没有写完')
+})
+
+it('GOXF #67: stored placeholder posts never reach another member\'s prompt', () => {
+  const room: CollabRoom = {
+    id: 'room', title: 'Review', brief: '', members, mode: 'manual', limit: 8,
+    messages: [
+      { id: 'a', author: 'User', text: '问题' },
+      { id: 'b', author: 'Muse', authorBotId: 'Muse', text: '努力思考中...' },
+      { id: 'c', author: 'Muse', authorBotId: 'Muse', text: '答案是 42' }
+    ]
+  }
+  const prompt = turnPrompt(room, members[1]!)
+  expect(prompt).toContain('答案是 42')
+  expect(prompt).not.toContain('努力思考中')
+})
+
+it('GOXF #75: 「暂停」 holds the next member; 「继续」 carries on and tells them what was said meanwhile', async () => {
+  const prompts: Record<string, string[]> = { Muse: [], Dot: [] }
+  fixture('auto', async (msg) => {
+    prompts[msg.accountId!]!.push(msg.text)
+    if (msg.accountId === 'Muse') {
+      void submitBrief('room', '暂停')
+      return '@Dot check the date'
+    }
+    return '[FINAL]\nchecked'
+  })
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(useRooms.getState().rooms[0]!.messages.some((m) => m.author === 'Muse')).toBe(true))
+  await new Promise((r) => setTimeout(r, 10))
+  expect(isRoomPaused('room')).toBe(true)
+  expect(prompts.Dot).toHaveLength(0)
+  await submitBrief('room', '补充：日期按北京时间')
+  expect(prompts.Dot).toHaveLength(0)
+  await submitBrief('room', '继续')
+  await round
+  expect(prompts.Muse).toHaveLength(1)
+  expect(prompts.Dot).toHaveLength(1)
+  expect(prompts.Dot[0]).toContain('群聊刚从暂停恢复')
+  expect(prompts.Dot[0]).toContain('补充：日期按北京时间')
+  const notices = useRooms.getState().rooms[0]!.messages.filter((m) => m.notice).map((m) => m.text)
+  expect(notices).toEqual(['已暂停，进度已保留。发「继续」接着做。', '已继续。'])
+  expect(isRoomPaused('room')).toBe(false)
+})
+
+it('GOXF #75: 「继续」 with nothing paused is an ordinary message; a question about pausing is too', async () => {
+  const send = vi.fn(async () => 'ok')
+  fixture('manual', send)
+  await submitBrief('room', '继续')
+  expect(send).not.toHaveBeenCalled() // manual room, no @: nobody, but not a control either
+  expect(useRooms.getState().rooms[0]!.messages.some((m) => m.notice)).toBe(false)
+  await submitBrief('room', '@Muse 怎么暂停？')
+  expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('GOXF #75: stop while paused ends the round', async () => {
+  const send = vi.fn(async (msg: OutgoingMessage) => {
+    if (msg.accountId === 'Muse') { void submitBrief('room', '暂停'); return '@Dot go' }
+    return 'never'
+  })
+  fixture('auto', send)
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(isRoomPaused('room')).toBe(true))
+  stopRoom('room')
+  await round
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(isRoomPaused('room')).toBe(false)
+})
+
+it('GOXF #75: a paused review resumes at the next stage without redoing earlier ones', async () => {
+  const roster = [...members, { ...members[1]!, name: 'Helper', botId: 'helper', accountId: 'helper' }]
+  const calls: string[] = []
+  fixture('auto', async (msg) => {
+    calls.push(msg.accountId!)
+    if (calls.length === 1) void submitBrief('room', '先停一下')
+    return `draft by ${msg.accountId}`
+  }, 8, roster)
+  updateRoomConfig('room', { workflow: 'review' })
+  const round = submitBrief('room', '写一段介绍')
+  await vi.waitFor(() => expect(isRoomPaused('room')).toBe(true))
+  await new Promise((r) => setTimeout(r, 10))
+  expect(calls).toEqual(['Muse'])
+  await submitBrief('room', '继续')
+  await round
+  expect(calls).toEqual(['Muse', 'Dot', 'helper'])
+})
+
+it('GOXF #75: the 暂停 / 继续 buttons leave the gray line; the strip state knows who is next and what waits', async () => {
+  const prompts: Record<string, string[]> = { Muse: [], Dot: [] }
+  fixture('auto', async (msg) => {
+    prompts[msg.accountId!]!.push(msg.text)
+    if (msg.accountId === 'Muse') {
+      pauseRoomByButton('room')
+      return '@Dot check the date'
+    }
+    return '[FINAL]\nchecked'
+  })
+  const round = submitBrief('room', '@Muse start')
+  await vi.waitFor(() => expect(useRooms.getState().paused?.room?.next).toEqual(['Dot']))
+  // Muse's reply is in and nobody is writing while held.
+  expect(useRooms.getState().speakers.room).toBeUndefined()
+  expect(useRooms.getState().paused?.room?.queued).toBe(0)
+  await submitBrief('room', '补充一句')
+  await submitBrief('room', '再补一句')
+  expect(useRooms.getState().paused?.room?.queued).toBe(2)
+  expect(prompts.Dot).toHaveLength(0)
+  expect(resumeRoomByButton('room')).toBe(true)
+  expect(useRooms.getState().paused?.room).toBeUndefined()
+  await round
+  expect(prompts.Dot[0]).toContain('再补一句')
+  const notices = useRooms.getState().rooms[0]!.messages.filter((m) => m.notice).map((m) => m.text)
+  expect(notices).toEqual(['已暂停，进度已保留。发「继续」接着做。', '已继续。'])
+  expect(resumeRoomByButton('room')).toBe(false)
+  expect(pauseRoomByButton('room')).toBe(false)
 })

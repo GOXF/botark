@@ -1,7 +1,7 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import { writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { app, BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, type WebContents } from 'electron'
 import {
   MOBILE_SYNC_CHANNELS,
   type DirectHermesCredential,
@@ -15,15 +15,34 @@ import {
 import { getHermesAccount, listHermesAccountRecords } from '../hermes/hermesStore'
 import {
   defaultMobileSyncDevicesPath,
+  discoverReachableHostEntries,
   MOBILE_SEND_UNCONFIRMED,
   MobileSyncServer,
   SEND_RETRY_TTL_MS
 } from './mobileSyncServer'
+import { MobileSyncRelay } from './mobileSyncRelay'
+import type { MobileQuery, MobileQueryResult } from '@shared/mobileSyncSessions'
+import { readMcpPatch } from '@shared/mobileSyncMcp'
+import { mcpStoreDeps } from './mcp/mcpStore'
 
 let syncServer: MobileSyncServer | null = null
+let relay: MobileSyncRelay | null = null
 let registered = false
 const pendingSends = new Map<string, { contents: WebContents; finish: (result: MobileSendResult) => void }>()
+const pendingQueries = new Map<string, { contents: WebContents; finish: (result: MobileQueryResult) => void }>()
+const QUERY_TIMEOUT_MS = 15_000
 const pendingSnapshots = new Map<WebContents, { id: string; promise: Promise<void>; finish: () => void }>()
+
+/** #95 方案 B: frpc follows the server (on while it listens), and its status rides on the state. */
+function onServerState(state: MobileSyncStateView): void {
+  ensureRelay().sync(state.running ? state.port : null)
+  broadcastState(syncServer ? syncServer.getState() : state)
+}
+
+function ensureRelay(): MobileSyncRelay {
+  if (!relay) relay = new MobileSyncRelay(app.getPath('userData'), () => { if (syncServer) broadcastState(syncServer.getState()) })
+  return relay
+}
 
 function broadcastState(state: MobileSyncStateView): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -69,6 +88,32 @@ function dispatchSendToRenderer(command: MobileSendCommand): Promise<MobileSendR
   })
 }
 
+/** #94: session list / history from the renderer's store and adapters. */
+function queryRenderer(query: MobileQuery): Promise<MobileQueryResult> {
+  const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && !w.webContents.isDestroyed())
+  const unavailable = { ok: false, status: 503, message: '电脑端窗口没有打开' } as const
+  if (!win) return Promise.resolve(unavailable)
+  const contents = win.webContents
+  const id = randomUUID()
+  return new Promise((resolve) => {
+    const onGone = () => finish(unavailable)
+    const timer = setTimeout(onGone, QUERY_TIMEOUT_MS).unref()
+    const finish = (result: MobileQueryResult) => {
+      clearTimeout(timer)
+      pendingQueries.delete(id)
+      contents.removeListener('destroyed', onGone)
+      resolve(result)
+    }
+    pendingQueries.set(id, { contents, finish })
+    contents.once('destroyed', onGone)
+    try {
+      contents.send(MOBILE_SYNC_CHANNELS.query, id, query)
+    } catch {
+      finish(unavailable)
+    }
+  })
+}
+
 function requestRendererSnapshot(preferred?: WebContents): Promise<void> {
   const contents = preferred ?? BrowserWindow.getAllWindows()
     .find((win) => !win.isDestroyed() && !win.webContents.isDestroyed())?.webContents
@@ -98,6 +143,7 @@ function requestRendererSnapshot(preferred?: WebContents): Promise<void> {
 
 async function stopServer(): Promise<MobileSyncStateView> {
   for (const pending of pendingSnapshots.values()) pending.finish()
+  relay?.stop()
   return ensureServer().stop()
 }
 
@@ -129,8 +175,12 @@ function ensureServer(): MobileSyncServer {
       getDirectCredentials: collectDirectHermesCredentials,
       onCommand: dispatchCommandToRenderer,
       onSendMessage: dispatchSendToRenderer,
+      onQuery: queryRenderer,
       refreshSnapshot: requestRendererSnapshot,
-      onStateChange: broadcastState
+      onStateChange: onServerState,
+      discoverHosts: () => [...discoverReachableHostEntries(), ...ensureRelay().hostEntries()],
+      getRelay: () => ensureRelay().view(),
+      mcpStore: mcpStoreDeps(app.getPath('userData'))
     })
   }
   return syncServer
@@ -151,6 +201,32 @@ export function registerMobileSyncIpc(): void {
     if (pending?.contents === event.sender) pending.finish(result)
   })
 
+  ipcMain.on(MOBILE_SYNC_CHANNELS.queryResult, (event, requestId: string, result: MobileQueryResult) => {
+    const pending = pendingQueries.get(requestId)
+    if (pending?.contents === event.sender && result && typeof result === 'object') pending.finish(result)
+  })
+
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.claim, (_event, key: unknown, answer: unknown, label: unknown) => {
+    if (typeof key !== 'string' || typeof answer !== 'string') throw new TypeError('key and answer must be strings')
+    return ensureServer().claimInteraction(key, answer, typeof label === 'string' ? label : undefined)
+  })
+
+  // #96 MCP 控制: the desktop may change anything; the token goes to the clipboard, never to the renderer or a log.
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpUpdate, (_event, patch: unknown) => {
+    const result = ensureServer().mcp.control.update(readMcpPatch(patch && typeof patch === 'object' ? patch as Record<string, unknown> : {}), 'desktop')
+    return result.ok ? ensureServer().getState() : Promise.reject(new Error(result.message))
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpRotate, () => (ensureServer().mcp.control.rotateToken(), ensureServer().getState()))
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpCopyToken, () => (clipboard.writeText(ensureServer().mcp.control.revealToken()), true))
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpDisconnect, (_event, id: unknown) => {
+    if (typeof id === 'string') ensureServer().mcp.control.disconnect(id)
+    return ensureServer().getState()
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.mcpDecide, (_event, id: unknown, allow: unknown, quiet: unknown) => {
+    if (typeof id !== 'string') throw new TypeError('id must be a string')
+    return ensureServer().mcp.control.decide(id, allow === true, 'desktop', quiet === true)
+  })
+
   ipcMain.handle(MOBILE_SYNC_CHANNELS.getState, () => ensureServer().getState())
   ipcMain.handle(MOBILE_SYNC_CHANNELS.start, () => ensureServer().start())
   ipcMain.handle(MOBILE_SYNC_CHANNELS.stop, stopServer)
@@ -158,6 +234,13 @@ export function registerMobileSyncIpc(): void {
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, (_event, enabled: unknown) => {
     return ensureServer().setIncludeDirectCredentials(Boolean(enabled))
+  })
+
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.setRelayToken, (_event, token: unknown) => {
+    ensureRelay().setToken(token)
+    const srv = ensureServer()
+    if (!srv.rescanHosts()) broadcastState(srv.getState())
+    return srv.getState()
   })
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.revokeDevice, (_event, deviceId: unknown) => {

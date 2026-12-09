@@ -1,4 +1,4 @@
-import type { MuseMediaPartView, MuseToolCallView } from '@shared/ipc'
+import type { MuseMediaPartView, MuseRichWidgetView, MuseToolCallView } from '@shared/ipc'
 import { asArray, asObj, str, trimStr } from '@shared/parse'
 import { guessMediaMimeFromName, inferMediaMime } from '../mediaMime'
 import type { DotStoredAccount } from './dotAuth'
@@ -28,6 +28,8 @@ export interface DotRoomAttachment {
   name?: string
   mimeType?: string
   downloadUrl?: string
+  /** GOXF: the raw card object when `type` is a widget / card (sign-in cards, browser previews, …). */
+  widget?: Record<string, unknown>
 }
 
 export interface DotRoomMessage {
@@ -91,7 +93,7 @@ export function inferDotFileMimeType(name?: string, rawMime?: string): string {
 export function isDotAckMessage(msg: DotRoomMessage): boolean {
   if (
     msg.attachments &&
-    msg.attachments.some((a) => a.type === 'file' || a.downloadUrl || a.fileId)
+    msg.attachments.some((a) => a.type === 'file' || a.downloadUrl || a.fileId || a.widget)
   ) {
     return false
   }
@@ -116,7 +118,7 @@ export function dotAttachmentsToMedia(
   if (!attachments || attachments.length === 0) return undefined
   const out: MuseMediaPartView[] = []
   for (const att of attachments) {
-    if (att.type === 'widget' || (!att.downloadUrl && !att.fileId && !att.name)) {
+    if (att.widget || att.type === 'widget' || (!att.downloadUrl && !att.fileId && !att.name)) {
       continue
     }
     const name = att.name || att.fileId || att.attachmentId || 'attachment'
@@ -151,7 +153,11 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
     ...asArray(contentObj['images']),
     ...asArray(contentObj['videos']),
     ...asArray(contentObj['media']),
-    ...asArray(contentObj['files'])
+    ...asArray(contentObj['files']),
+    // GOXF: cards Dot draws under a reply (sign in to continue, a browser preview, a login button, …).
+    ...asArray(contentObj['widgets']).map((w) => tagWidget(w)),
+    ...asArray(contentObj['cards']).map((w) => tagWidget(w)),
+    ...asArray(raw['widgets']).map((w) => tagWidget(w))
   ]
   const seenAtt = new Set<string>()
   const attachments: DotRoomAttachment[] = []
@@ -180,7 +186,10 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
       (typeof ao['url'] === 'string' && ao['url']) ||
       undefined
     const attachmentId = str(ao['attachment_id'] ?? fileObj['id'] ?? fileId)
-    const dedupKey = downloadUrl || fileId || attachmentId || name || ''
+    const widget = isWidgetObject(ao) ? ao : undefined
+    const dedupKey = widget
+      ? `widget:${attachmentId || str(ao['id']) || JSON.stringify(ao).slice(0, 400)}`
+      : downloadUrl || fileId || attachmentId || name || ''
     if (!dedupKey || seenAtt.has(dedupKey)) continue
     seenAtt.add(dedupKey)
     attachments.push({
@@ -189,7 +198,8 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
       fileId,
       name,
       mimeType: inferDotFileMimeType(name, rawMime),
-      downloadUrl
+      downloadUrl,
+      ...(widget ? { widget } : {})
     })
   }
 
@@ -486,4 +496,79 @@ export function dotSnapshotGoal(markdown: string, goal?: string): string | undef
   if (explicit) return explicit
   const match = markdown.match(/##\s*长期目标[^\n]*\n+-\s*([^\n]+)/)
   return match?.[1] ? match[1].trim() : explicit
+}
+
+/* ------------------------------------------------------------------ */
+/* GOXF: Dot cards → info cards                                        */
+/* ------------------------------------------------------------------ */
+
+const WIDGET_TYPES = /widget|card|login|sign_?in|auth|browser|connect|secret|form|approval|action/i
+
+function tagWidget(value: unknown): unknown {
+  const o = asObj(value)
+  return o ? { ...o, __dotWidget: true } : value
+}
+
+function isWidgetObject(o: Record<string, unknown>): boolean {
+  if (o['__dotWidget']) return true
+  const type = str(o['type'])
+  if (!type || /^(file|image|video|audio|media)$/i.test(type)) return false
+  return WIDGET_TYPES.test(type) || Boolean(asObj(o['widget']) || asObj(o['card']))
+}
+
+/** First non-empty string under one of `keys`, searching nested objects a few levels down. */
+function pick(o: Record<string, unknown>, keys: string[], depth = 3): string | undefined {
+  for (const k of keys) {
+    const v = o[k]
+    if (typeof v === 'string' && v.trim()) return v.trim()
+  }
+  if (depth <= 0) return undefined
+  for (const v of Object.values(o)) {
+    const child = asObj(v)
+    if (!child) continue
+    const found = pick(child, keys, depth - 1)
+    if (found) return found
+  }
+  return undefined
+}
+
+const httpUrl = (v?: string) => (v && /^https:\/\//i.test(v) ? v : undefined)
+
+/**
+ * Turn the cards Dot attaches to a reply into BotArk info cards (title, line, picture, one button).
+ * The exact payload is not documented, so this reads the usual field names and falls back to a
+ * plain 「Dot 发来一张卡片」 that opens the Dot web page, rather than dropping the card.
+ */
+export function dotAttachmentsToWidgets(
+  attachments: DotRoomAttachment[] | undefined,
+  messageId: string
+): MuseRichWidgetView[] | undefined {
+  const out: MuseRichWidgetView[] = []
+  attachments?.forEach((att, i) => {
+    const raw = att.widget
+    if (!raw) return
+    const { __dotWidget: _tag, ...w } = raw
+    void _tag
+    const sourceKind = str(w['widget_type'] ?? w['kind'] ?? asObj(w['widget'])?.['type'] ?? w['type'] ?? 'widget')
+    const title = pick(w, ['title', 'header', 'heading', 'label', 'name', 'display_name'])
+    const subtitle = pick(w, ['subtitle', 'description', 'domain', 'host', 'hostname', 'site', 'caption'])
+    const body = pick(w, ['body', 'text', 'message', 'markdown'])
+    const url = httpUrl(pick(w, ['url', 'href', 'link', 'action_url', 'target_url', 'login_url', 'open_url']))
+    const imageUrl = httpUrl(pick(w, ['image_url', 'screenshot_url', 'screenshot', 'thumbnail_url', 'preview_url', 'image']))
+    const buttonObj = asObj(w['button']) ?? asObj(w['cta']) ?? asObj(asObj(w['widget'])?.['button'])
+    const button = (buttonObj && pick(buttonObj, ['label', 'text', 'title'], 0)) ||
+      pick(w, ['button_label', 'button_text', 'cta_label', 'cta', 'action_label'])
+    out.push({
+      kind: 'info_card',
+      widgetId: `${messageId}:w${att.attachmentId || i}`,
+      sourceKind,
+      title: title || 'Dot 发来一张卡片',
+      ...(subtitle && subtitle !== title ? { subtitle } : {}),
+      ...(body && body !== title && body !== subtitle ? { body: body.slice(0, 600) } : {}),
+      ...(url ? { url } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+      buttonLabel: button || (url ? '打开' : '在 Dot 网页查看')
+    })
+  })
+  return out.length > 0 ? out : undefined
 }

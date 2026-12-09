@@ -1,6 +1,7 @@
 import type { GoxfUpdateBridge } from './goxfUpdate'
 import type { GoxfDownloadBridge } from './goxfDownload'
 import type { GoxfOpenFileBridge } from './goxfOpenFile'
+import type { CdpBridge } from './cdpFallback'
 import type { GoxfPopoutBridge } from './goxfPopout'
 import type { GoxfNoticeBridge } from './goxfNotice'
 import type { GoxfInAppBridge } from './goxfInApp'
@@ -292,6 +293,8 @@ export interface MobileSyncBridge {
   stop(): Promise<MobileSyncStateView>
   rotatePairing(): Promise<MobileSyncStateView>
   setIncludeDirectCredentials(enabled: boolean): Promise<MobileSyncStateView>
+  /** #95 方案 B: save the relay (frp) token on this computer; empty clears it. */
+  setRelayToken(token: string): Promise<MobileSyncStateView>
   revokeDevice(deviceId: string): Promise<MobileSyncStateView>
   exportOfflineBundle(): Promise<
     | { canceled: true }
@@ -302,6 +305,16 @@ export interface MobileSyncBridge {
   onStateChanged(listener: (state: MobileSyncStateView) => void): () => void
   onCommand(listener: (command: MobileRelayCommand) => void): () => void
   onSendCommand(listener: (command: MobileSendCommand) => MobileSendResult): () => void
+  /** #94: answer the phone's session list / history requests (optional: older preloads lack it). */
+  onQuery?(listener: (query: import('./mobileSyncSessions').MobileQuery) => Promise<import('./mobileSyncSessions').MobileQueryResult>): () => void
+  /** #94: claim an option / approval before running it; the result says who answered first. */
+  claim?(key: string, answer: string, label?: string): Promise<{ won: boolean; record: import('./mobileSyncSessions').InteractionRecord }>
+  /** #96 MCP 控制 (desktop may change anything; the token only ever goes to the clipboard). */
+  mcpUpdate?(patch: import('./mobileSyncMcp').McpSettingsPatch): Promise<MobileSyncStateView>
+  mcpRotate?(): Promise<MobileSyncStateView>
+  mcpCopyToken?(): Promise<boolean>
+  mcpDisconnect?(clientId: string): Promise<MobileSyncStateView>
+  mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
 }
 
 export interface VaultBridge {
@@ -347,6 +360,8 @@ export interface BotHubBridge {
   readonly goxfDownloads?: GoxfDownloadBridge
   /** GOXF fork: open a chat file with the system (browser for HTML). */
   readonly goxfOpenFile?: GoxfOpenFileBridge
+  /** GOXF GX-021 网页补充取数（默认关）。 */
+  readonly goxfCdp?: CdpBridge
   /** GOXF fork: session panes popped out into their own windows. */
   readonly goxfPopout?: GoxfPopoutBridge
   readonly goxfNotice?: GoxfNoticeBridge

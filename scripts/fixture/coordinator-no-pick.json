@@ -94,9 +94,12 @@
         ],
         "final": true,
         "routedLines": [
-          "交给总控 @总控 · 没选出合适成员"
+          "交给总控 总控 · 没人匹配"
         ]
       }
     }
-  ]
+  ],
+  "config": {
+    "routeMode": "score"
+  }
 }

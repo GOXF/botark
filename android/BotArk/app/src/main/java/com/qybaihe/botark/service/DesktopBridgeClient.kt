@@ -2,7 +2,14 @@ package com.qybaihe.botark.service
 
 import android.os.Build
 import com.qybaihe.botark.model.DirectHermesCredential
+import com.qybaihe.botark.model.HistoryPage
+import com.qybaihe.botark.model.HostRouting
+import com.qybaihe.botark.model.InteractionResponse
+import com.qybaihe.botark.model.McpResponse
+import com.qybaihe.botark.model.SessionsPage
 import com.qybaihe.botark.model.MobileOutboundAttachment
+import com.qybaihe.botark.model.MobileSendCommand
+import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.MobileWsEnvelope
 import com.qybaihe.botark.model.PairApiResponse
 import com.qybaihe.botark.model.PairedDesktopInfo
@@ -18,9 +25,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,22 +49,24 @@ private data class PairRequestBody(
 )
 
 @Serializable
-private data class SendMessageBody(
-    val text: String,
-    val clientMessageId: String,
-    val attachments: List<MobileOutboundAttachment>? = null
-)
-
-@Serializable
 private data class ApprovalDecisionBody(
     val platformId: String,
     val decision: String
 )
 
 @Serializable
+private data class OptionPickBody(val text: String, val index: Int)
+
+@Serializable
 private data class DesktopCommandResponse(val messageId: String? = null, val message: String? = null)
 
 class DesktopBridgeClient internal constructor(private val client: OkHttpClient) {
+    private companion object {
+        /** Tells the desktop this app decodes any platform id (PlatformIdSerializer), so it may send gemini/external. */
+        const val CAPS_HEADER = "X-BotArk-Caps"
+        const val CAPS = "open-platforms,sessions-widgets,mcp-control"
+    }
+
     constructor() : this(
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -84,7 +94,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         val deferred = candidates.map { host ->
             async(Dispatchers.IO) {
                 val req = Request.Builder()
-                    .url("http://$host:$port/api/mobile/v1/ping")
+                    .url("${HostRouting.httpBase(host, port)}/api/mobile/v1/ping")
                     .get()
                     .build()
                 runCatching {
@@ -105,7 +115,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     ): Triple<PairedDesktopInfo, WorkspaceSnapshot, List<DirectHermesCredential>> = withContext(Dispatchers.IO) {
         val activeHost = probeBestHost(payload.hosts, payload.port)
             ?: throw DesktopBridgeException(
-                "无法连接电脑端（${payload.hosts.joinToString(", ")}），请确认在同一 Wi-Fi / Tailscale 下"
+                "无法连接电脑端（${payload.hosts.joinToString(", ")}），请确认在同一 Wi-Fi / Tailscale 下，或电脑端中转已连"
             )
 
         val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim()
@@ -118,7 +128,8 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         )
 
         val req = Request.Builder()
-            .url("http://$activeHost:${payload.port}/api/mobile/v1/pair")
+            .url("${HostRouting.httpBase(activeHost, payload.port)}/api/mobile/v1/pair")
+            .header(CAPS_HEADER, CAPS)
             .post(bodyJson.toRequestBody(jsonMedia))
             .build()
 
@@ -154,8 +165,9 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
 
     suspend fun fetchSnapshot(desktop: PairedDesktopInfo): WorkspaceSnapshot = withContext(Dispatchers.IO) {
         val req = Request.Builder()
-            .url("http://${desktop.activeHost}:${desktop.port}/api/mobile/v1/snapshot")
+            .url("${HostRouting.httpBase(desktop.activeHost, desktop.port)}/api/mobile/v1/snapshot")
             .header("Authorization", "Bearer ${desktop.deviceToken}")
+            .header(CAPS_HEADER, CAPS)
             .get()
             .build()
 
@@ -175,13 +187,16 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         botId: String,
         text: String,
         clientMessageId: String,
-        attachments: List<MobileOutboundAttachment> = emptyList()
+        attachments: List<MobileOutboundAttachment> = emptyList(),
+        reply: ReplyDraft? = null
     ): String? {
         val body = json.encodeToString(
-            SendMessageBody(
+            MobileSendCommand(
                 text = text,
                 clientMessageId = clientMessageId,
-                attachments = attachments.takeIf { it.isNotEmpty() }
+                attachments = attachments.takeIf { it.isNotEmpty() },
+                replyToId = reply?.messageId,
+                replyQuote = reply?.quote
             )
         )
         return postCommand(desktop, "bots", botId, "send", failure = "发送失败", body = body.toRequestBody(jsonMedia))?.messageId
@@ -191,22 +206,95 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         postCommand(desktop, "bots", botId, "stop", failure = "停止生成失败")
     }
 
+    /** Desktop re-delivers a failed / unanswered message in place (no duplicate bubble). */
+    suspend fun retryMessage(desktop: PairedDesktopInfo, botId: String, messageId: String) {
+        postCommand(desktop, "bots", botId, "messages", messageId, "retry", failure = "重发失败")
+    }
+
+    /** #92 撤回: desktop stops the turn, hides the bubble and notes the next send (goxfRecall). */
+    suspend fun recallMessage(desktop: PairedDesktopInfo, botId: String, messageId: String) {
+        postCommand(desktop, "bots", botId, "messages", messageId, "recall", failure = "撤回失败")
+    }
+
     suspend fun startNewSession(desktop: PairedDesktopInfo, botId: String) {
         postCommand(desktop, "bots", botId, "new-session", failure = "新建会话失败")
     }
 
+    /** #94: the desktop answers with the first decision (ours, or the desktop's if it was quicker). */
     suspend fun decideApproval(
         desktop: PairedDesktopInfo,
         accountId: String,
         platformId: PlatformId,
         approvalId: String,
         decision: String
-    ) {
+    ): InteractionResponse {
         val body = json.encodeToString(ApprovalDecisionBody(platformId.wireId, decision))
-        postCommand(
-            desktop, "approvals", accountId, approvalId,
-            failure = "审批提交失败", body = body.toRequestBody(jsonMedia)
-        )
+        return call<InteractionResponse>(desktop, "POST", listOf("approvals", accountId, approvalId), failure = "审批提交失败", body = body)
+    }
+
+    /** #94 past sessions, newest first; [offset] from the previous page's nextOffset. */
+    suspend fun listSessions(desktop: PairedDesktopInfo, botId: String, offset: Int, query: String): SessionsPage =
+        call(desktop, "GET", listOf("bots", botId, "sessions"), failure = "读取历史会话失败",
+            params = mapOf("offset" to "$offset", "limit" to "20", "q" to query))
+
+    /** #94 one session's history; [before] = the previous page's start (null: newest page). */
+    suspend fun loadHistory(desktop: PairedDesktopInfo, botId: String, sessionId: String, before: Int?): HistoryPage =
+        call(desktop, "GET", listOf("bots", botId, "sessions", sessionId, "messages"), failure = "读取会话记录失败",
+            params = buildMap { put("limit", "40"); if (before != null) put("before", "$before") })
+
+    /** #94: tell the desktop which session this phone looks at (null: back to the current one). */
+    suspend fun setViewing(desktop: PairedDesktopInfo, botId: String, sessionId: String?) {
+        call<InteractionResponse>(desktop, "POST", listOf("bots", botId, "viewing"), failure = "同步会话失败",
+            body = if (sessionId == null) "{}" else json.encodeToString(mapOf("sessionId" to sessionId)))
+    }
+
+    suspend fun pickOption(desktop: PairedDesktopInfo, botId: String, messageId: String, widgetId: String, text: String, index: Int): InteractionResponse =
+        call(desktop, "POST", listOf("bots", botId, "messages", messageId, "options", widgetId), failure = "选择没有送到电脑",
+            body = json.encodeToString(OptionPickBody(text, index)))
+
+    /** #96 MCP 控制. The desktop refuses (403) any change a phone may not make. */
+    suspend fun mcpState(desktop: PairedDesktopInfo): McpResponse = call(desktop, "GET", listOf("mcp"), failure = "读取 MCP 状态失败")
+
+    suspend fun mcpToken(desktop: PairedDesktopInfo): String =
+        call<McpResponse>(desktop, "GET", listOf("mcp", "token"), failure = "读取口令失败").token ?: throw DesktopBridgeException("读取口令失败")
+
+    suspend fun mcpSettings(desktop: PairedDesktopInfo, patch: Map<String, JsonPrimitive>): McpResponse =
+        call(desktop, "POST", listOf("mcp", "settings"), failure = "改设置失败", body = json.encodeToString(JsonObject(patch)))
+
+    suspend fun mcpRotate(desktop: PairedDesktopInfo): McpResponse = call(desktop, "POST", listOf("mcp", "token", "rotate"), failure = "换口令失败")
+
+    suspend fun mcpDisconnect(desktop: PairedDesktopInfo, clientId: String): McpResponse =
+        call(desktop, "POST", listOf("mcp", "clients", clientId, "disconnect"), failure = "断开失败")
+
+    suspend fun mcpConfirm(desktop: PairedDesktopInfo, id: String, allow: Boolean, quiet: Boolean): McpResponse =
+        call(desktop, "POST", listOf("mcp", "confirm", id), failure = "确认没有送到电脑",
+            body = json.encodeToString(JsonObject(mapOf("allow" to JsonPrimitive(allow), "quiet" to JsonPrimitive(quiet)))))
+
+    private suspend inline fun <reified T> call(
+        desktop: PairedDesktopInfo,
+        method: String,
+        path: List<String>,
+        failure: String,
+        params: Map<String, String> = emptyMap(),
+        body: String? = null
+    ): T = withContext(Dispatchers.IO) {
+        val url = HostRouting.httpBase(desktop.activeHost, desktop.port).toHttpUrl().newBuilder()
+            .addPathSegments("api/mobile/v1")
+            .apply { path.forEach { addPathSegment(it) }; params.forEach { (k, v) -> addQueryParameter(k, v) } }
+            .build()
+        val req = Request.Builder().url(url)
+            .header("Authorization", "Bearer ${desktop.deviceToken}")
+            .header(CAPS_HEADER, CAPS)
+            .method(method, body?.toRequestBody(jsonMedia) ?: if (method == "POST") ByteArray(0).toRequestBody() else null)
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (resp.code == 401) throw DesktopBridgeException("授权已失效", unauthorized = true)
+            val raw = resp.body?.string().orEmpty()
+            val err = runCatching { json.decodeFromString<DesktopCommandResponse>(raw) }.getOrNull()
+            if (resp.code == 404 && (err == null || err.message == "Not found")) throw DesktopBridgeException("电脑端版本较旧，请先更新电脑端")
+            if (!resp.isSuccessful) throw DesktopBridgeException(err?.message ?: "$failure（HTTP ${resp.code}）")
+            runCatching { json.decodeFromString<T>(raw.ifBlank { "{}" }) }.getOrElse { throw DesktopBridgeException(failure) }
+        }
     }
 
     private suspend fun postCommand(
@@ -215,10 +303,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         failure: String,
         body: RequestBody = ByteArray(0).toRequestBody()
     ) = withContext(Dispatchers.IO) {
-        val url = HttpUrl.Builder()
-            .scheme("http")
-            .host(desktop.activeHost)
-            .port(desktop.port)
+        val url = HostRouting.httpBase(desktop.activeHost, desktop.port).toHttpUrl().newBuilder()
             .addPathSegments("api/mobile/v1")
             .apply { path.forEach { addPathSegment(it) } }
             .build()
@@ -244,7 +329,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
     ) {
         disconnectWebSocket()
         val req = Request.Builder()
-            .url("ws://${desktop.activeHost}:${desktop.port}/api/mobile/v1/ws?token=${desktop.deviceToken}")
+            .url("${HostRouting.wsBase(desktop.activeHost, desktop.port)}/api/mobile/v1/ws?token=${desktop.deviceToken}&caps=$CAPS")
             .build()
         activeSocket = client.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {

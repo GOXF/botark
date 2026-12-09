@@ -1,4 +1,5 @@
 import { thoughtTools } from '@adapters/gemini/adapter'
+import { OlderHistoryEnds, oldestHarkId } from './olderHistory'
 import { create } from 'zustand'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { shallow } from 'zustand/shallow'
@@ -168,6 +169,8 @@ export interface BotHubState {
   /** GOXF: Hark's live browser docked as a column beside the chat (HarkBrowserCard portals into #hark-side-slot). */
   harkSideOpen?: boolean
   setHarkSideOpen: (open: boolean) => void
+  /** Open the unified Workspace Canvas (Needs you + Working now + Artifacts) in the main pane. */
+  canvasOpen: boolean
   /** Open the dedicated Grok Bot-style Settings view in the main pane. */
   settingsOpen: boolean
   settingsTab:
@@ -227,6 +230,8 @@ export interface BotHubState {
   toggleWebSession: () => void
   openWebSessionAt: (url?: string | null) => void
   closeWebSession: () => void
+  openCanvas: () => void
+  closeCanvas: () => void
   setSettingsOpen: (
     open: boolean,
     tab?:
@@ -598,8 +603,8 @@ export const useBotStore = create<BotHubState>()(
     })
 
   const pendingHarkSelections = new Map<string, symbol>()
-  /** GOXF: `${botId}:${sessionId}` whose Hark history has nothing older left. */
-  const olderHistoryEnd = new Set<string>()
+  /** GOXF: `${botId}:${sessionId}` whose Hark history has nothing older than the message it was found for. */
+  const olderHistoryEnd = new OlderHistoryEnds()
   const loadHarkSession = async (bot: Bot, sessionId: string | undefined, selection: symbol | undefined) => {
     const accountId = bot.activeAccountId
     if (sessionId === HARK_DRAFT_SESSION) return // nothing on Hark yet
@@ -886,9 +891,18 @@ export const useBotStore = create<BotHubState>()(
   const quoteForBot = (m: ChatMessage) =>
     m.replyThumb && /^https?:/i.test(m.replyThumb) ? `${m.replyQuote} ${m.replyThumb}` : m.replyQuote ?? ''
 
-  const enqueueUserMessage = (bot: Bot, text: string, attachments?: AttachmentMeta[], clientMessageId?: string) => {
+  const enqueueUserMessage = (
+    bot: Bot,
+    text: string,
+    attachments?: AttachmentMeta[],
+    clientMessageId?: string,
+    mobileReply?: { replyToId?: string; replyQuote: string }
+  ) => {
     const botId = bot.id
-    const replyTarget = clientMessageId ? undefined : get().replyingTo[botId]
+    // GOXF #92: a phone's quote arrives with the command; the desktop composer's own target stays put.
+    const replyTarget = clientMessageId
+      ? mobileReply && { entryId: mobileReply.replyToId, quote: mobileReply.replyQuote, thumb: undefined }
+      : get().replyingTo[botId]
     const message: ChatMessage = {
       id: clientMessageId ?? createId('msg'),
       botId,
@@ -1053,6 +1067,7 @@ export const useBotStore = create<BotHubState>()(
     webSessionOpen: false,
     webSessionByBot: {},
     webSessionTargetUrl: null,
+    canvasOpen: false,
     settingsOpen: false,
     settingsTab: 'overview',
     activeDocument: null,
@@ -1114,6 +1129,7 @@ export const useBotStore = create<BotHubState>()(
         return {
           selectedBotId: botId,
           settingsOpen: false,
+          canvasOpen: false,
           webSessionOpen: nextWebSessionOpen,
           webSessionByBot: rememberedMap,
           webSessionTargetUrl: state.selectedBotId === botId ? state.webSessionTargetUrl : null,
@@ -1205,15 +1221,16 @@ export const useBotStore = create<BotHubState>()(
 
     olderHistoryDone: (botId) => {
       const bot = get().bots.find((b) => b.id === botId)
-      return !bot || bot.platformId !== 'hark' || olderHistoryEnd.has(`${botId}:${bot.activeSessionId}`)
+      return !bot || bot.platformId !== 'hark' ||
+        olderHistoryEnd.done(`${botId}:${bot.activeSessionId}`, oldestHarkId(get().messages[botId] ?? []))
     },
     loadOlderHistory: async (botId) => {
       const bot = get().bots.find((b) => b.id === botId)
       const sessionId = bot?.activeSessionId
       if (!bot || bot.platformId !== 'hark' || !sessionId || sessionId === HARK_DRAFT_SESSION) return 0
       const endKey = `${botId}:${sessionId}`
-      if (olderHistoryEnd.has(endKey)) return 0
       const list = get().messages[botId] ?? []
+      if (olderHistoryEnd.done(endKey, oldestHarkId(list))) return 0
       const oldest = list.find((m) => /^hark_(u_)?/.test(m.id))
       if (!oldest) return 0
       const res = await electronBridge()?.hark?.rpc({
@@ -1236,7 +1253,7 @@ export const useBotStore = create<BotHubState>()(
         added = older.length
         return added ? { messages: { ...state.messages, [botId]: [...older, ...now] } } : state
       })
-      if (!hasMore || added === 0) olderHistoryEnd.add(endKey)
+      if (!hasMore || added === 0) olderHistoryEnd.mark(endKey, oldest.id)
       return added
     },
     reorderBot: (botId, groupId, beforeId) =>
@@ -1327,10 +1344,14 @@ export const useBotStore = create<BotHubState>()(
     },
 
     setHarkSideOpen: (open) => set({ harkSideOpen: open }),
+    openCanvas: () => set({ canvasOpen: true, settingsOpen: false }),
+
+    closeCanvas: () => set({ canvasOpen: false }),
 
     setSettingsOpen: (open, tab) =>
       set((state) => ({
         settingsOpen: open,
+        canvasOpen: open ? false : state.canvasOpen,
         settingsTab: tab ?? state.settingsTab
       })),
 
@@ -1525,7 +1546,7 @@ export const useBotStore = create<BotHubState>()(
       await deliver(botId, enqueueUserMessage(bot, trimmed, outgoing))
     },
 
-    queueMobileMessage: ({ botId, text, clientMessageId, attachments }) => {
+    queueMobileMessage: ({ botId, text, clientMessageId, attachments, replyToId, replyQuote }) => {
       const state = get()
       const bot = state.bots.find((b) => b.id === botId)
       if (!bot) return { ok: false, status: 404, message: 'Bot no longer exists on the desktop' }
@@ -1563,7 +1584,8 @@ export const useBotStore = create<BotHubState>()(
         bot,
         trimmed,
         validAttachments.length > 0 ? validAttachments : undefined,
-        clientMessageId
+        clientMessageId,
+        replyQuote ? { replyToId, replyQuote } : undefined
       )
       void deliver(botId, messageId)
       return { ok: true, messageId }

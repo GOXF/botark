@@ -1,6 +1,7 @@
 import { getEventBot } from './sessionEvents'
 import { adapterRegistry } from "@adapters/registry"
-import type { AdapterEvent, PlatformId } from "@adapters/types"
+import type { AdapterEvent, IncomingMessage, PlatformId } from "@adapters/types"
+import { considerCdpFallback } from "./cdpFallback"
 import { useBotStore } from "@/store/botStore"
 import { replyWatchdog as watchdog } from "@/store/replyWatchdog"
 import { noteHarkRun, startHarkWork } from "./harkWork"
@@ -15,6 +16,29 @@ function checkStalledReplies(): void {
     return Boolean(bot && store.activity[bot.activeAccountId]?.busy)
   })
   for (const botId of stalled) store.finishReply(botId, true)
+}
+
+/** GOXF GX-021: a reply that says it made a file but came without one may get it from the platform's web page. */
+function considerWebFiles(platformId: PlatformId, botId: string, message: IncomingMessage): void {
+  const find = () => useBotStore.getState().messages[botId]?.find((m) => m.id === message.id && m.accountId === message.accountId)
+  considerCdpFallback(
+    { platform: platformId, accountId: message.accountId, sessionId: message.sessionId, messageId: message.id,
+      text: message.text, mediaCount: message.media?.length ?? 0, createdAt: message.createdAt },
+    () => {
+      const current = find()
+      return current && !current.media?.length ? { text: current.text } : undefined
+    },
+    (media) => useBotStore.setState((state) => {
+      const list = state.messages[botId]
+      if (!list?.some((m) => m.id === message.id && m.accountId === message.accountId && !m.media?.length)) return state
+      return {
+        messages: {
+          ...state.messages,
+          [botId]: list.map((m) => m.id === message.id && m.accountId === message.accountId ? { ...m, media } : m)
+        }
+      }
+    })
+  )
 }
 
 function electronBridge(): Window["electron"] | undefined {
@@ -40,6 +64,7 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       if (!bot) return
       watchdog.touch(bot.id)
       store.receiveMessage({ ...message, conversationId: bot.id })
+      considerWebFiles(platformId, bot.id, message)
       break
     }
     case "typing": {

@@ -19,6 +19,7 @@ import { startPerfLog } from './goxfPerf'
 import { registerDownloadIpc } from './goxfDownload'
 import { registerOpenFileIpc } from './goxfOpenFile'
 import { registerImageIpc } from './goxfImage'
+import { registerCdpIpc } from './cdp/cdpElectron'
 // GOXF: subscription proxies (registers the Mihomo pool runtime before applyAllStoredProxies).
 import { registerProxySubsIpc, stopProxySubs } from './goxfProxySubs'
 import { registerDefaultProxyIpc } from './goxfDefaultProxy'
@@ -394,6 +395,7 @@ app.whenReady().then(async () => {
   registerDownloadIpc()
   registerOpenFileIpc()
   registerImageIpc()
+  registerCdpIpc() // GOXF GX-021 网页补充取数（默认关）
   registerGrokIpc()
   registerHarkIpc()
   registerDotIpc()

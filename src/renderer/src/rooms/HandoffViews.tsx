@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ArrowRight, Check, CircleDashed, Loader2, X } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ArrowRight, Check, CircleDashed, Loader2, Paperclip, X } from 'lucide-react'
 import { Section } from '@/components/info/Section'
 import { MarkdownText } from '@/components/chat/MarkdownText'
 import { Button } from '@/components/ui/Button'
@@ -12,6 +12,7 @@ import type { CollabRoom, RoomMessage } from './model'
 import { clock, handOffFinal, handoffSteps, openHandoffSource } from './handoff'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { useRooms } from './roomStore'
+import { carryCandidates, defaultCarryIds, type RoomFile } from './roomFiles'
 
 /** 交给其他群组: pick a group, add a note, optionally let its administrator start. */
 export function HandoffPicker({ room, message, onClose }: {
@@ -25,12 +26,17 @@ export function HandoffPicker({ room, message, onClose }: {
   const [note, setNote] = useState('')
   const [autoStart, setAutoStart] = useState(true)
   const [error, setError] = useState('')
+  // GOXF #83「一起带过去」：逐个开关，默认勾上 [FINAL] 自己带的和正文里点到名字的文件。
+  const candidates = useMemo(() => carryCandidates(room, message.id), [room, message.id])
+  const [carry, setCarry] = useState<Set<string>>(() => new Set(defaultCarryIds(candidates, message)))
   const target = others.find((r) => r.id === targetId)
   // A manual-@ group without an administrator has nobody to route an unaddressed requirement to.
   const canAutoStart = Boolean(target && (target.coordinatorId || target.mode === 'auto'))
 
   const submit = () => {
-    const res = handOffFinal(room.id, message.id, targetId, { note, autoStart: autoStart && canAutoStart })
+    const res = handOffFinal(room.id, message.id, targetId, {
+      note, autoStart: autoStart && canAutoStart, fileIds: candidates.filter((f) => carry.has(f.id)).map((f) => f.id)
+    })
     if (res.ok) onClose()
     else setError(res.error ?? '交接失败')
   }
@@ -76,6 +82,10 @@ export function HandoffPicker({ room, message, onClose }: {
           })}
         </div>
       )}
+      {candidates.length > 0 && (
+        <CarryFiles files={candidates} picked={carry}
+          onToggle={(id, on) => setCarry((prev) => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })} />
+      )}
       <TextInput
         value={note}
         onChange={(e) => setNote(e.target.value)}
@@ -87,7 +97,7 @@ export function HandoffPicker({ room, message, onClose }: {
       <label className="flex items-center gap-2 text-[12px] text-ink-secondary">
         <SwitchPill size="sm" checked={autoStart && canAutoStart} disabled={!canAutoStart} onCheckedChange={setAutoStart} aria-label="自动开工" />
         {target && !canAutoStart
-          ? `${target.title}是手动 @ 模式，收到后由你点名`
+          ? `${target.title}是手动派人，收到后由你点名`
           : `由${target?.title ?? '对方'}${target?.coordinatorId ? '管理员' : ''}自动开工`}
       </label>
       {error && <p role="alert" className="text-[12px] text-status-error">{error}</p>}
@@ -97,6 +107,32 @@ export function HandoffPicker({ room, message, onClose }: {
           交给{target?.title ?? '群组'}
         </Button>
       </div>
+    </div>
+  )
+}
+
+const carryFrom = (f: RoomFile) =>
+  `来自 ${f.fromBotId ? '@' : ''}${f.fromName}${f.versions > 1 ? ` · 第 ${f.version} 版` : ''}`
+
+/**
+ * GOXF #83「一起带过去」：每个文件一个开关。
+ * 效果图的框在深色下和菜单面同色（sunken = surface = #262626），这里改用 main 底 + line-strong 边，提示字用 ink-muted。
+ */
+function CarryFiles({ files, picked, onToggle }: { files: RoomFile[]; picked: ReadonlySet<string>; onToggle: (id: string, on: boolean) => void }) {
+  const count = files.filter((f) => picked.has(f.id)).length
+  return (
+    <div role="group" aria-label="一起带过去" className="flex flex-col gap-1 rounded-lg border border-line-strong bg-main px-2.5 py-2">
+      <p className="text-[12px] font-medium text-ink-secondary">一起带过去 · {count}</p>
+      <div className="flex max-h-40 flex-col overflow-y-auto">
+        {files.map((f) => (
+          <label key={f.id} className="flex cursor-pointer items-center gap-2 py-0.5">
+            <SwitchPill size="sm" checked={picked.has(f.id)} onCheckedChange={(on) => onToggle(f.id, on)} aria-label={`带上 ${f.name}`} />
+            <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{f.name}</span>
+            <span className="max-w-[45%] shrink-0 truncate text-[11px] text-ink-muted">{carryFrom(f)}</span>
+          </label>
+        ))}
+      </div>
+      <p className="text-[11px] text-ink-muted">默认勾上 [FINAL] 里提到的文件</p>
     </div>
   )
 }
@@ -134,6 +170,16 @@ export function HandoffMessage({ message }: { message: RoomMessage }) {
             <div className="max-h-64 overflow-y-auto text-[13px] leading-5 text-ink">
               <MarkdownText text={ref.text} />
             </div>
+          </div>
+        )}
+        {message.carriedFiles && message.carriedFiles.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5" aria-label="带过来的文件">
+            {message.carriedFiles.map((f, i) => (
+              <span key={`${f.name}:${i}`} title={`来自 ${f.fromName}`}
+                className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-hover px-2 text-[12px] text-ink-secondary">
+                <Paperclip className="size-3 shrink-0" aria-hidden /><span className="truncate">{f.name}</span>
+              </span>
+            ))}
           </div>
         )}
       </div>

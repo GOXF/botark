@@ -28,12 +28,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.R
 import com.qybaihe.botark.model.BridgeConnectionState
+import com.qybaihe.botark.model.HostRouting
 import com.qybaihe.botark.model.PlatformId
 import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.ui.components.BotAvatar
@@ -284,7 +287,7 @@ private fun InlineConnectionChip(
         else -> if (state.hasStandaloneBots) palette.emerald else palette.textTertiary
     }
     val label = when (val cs = state.connectionState) {
-        is BridgeConnectionState.Connected -> cs.hostName
+        is BridgeConnectionState.Connected -> "${cs.hostName} · ${HostRouting.routeOf(cs.activeHost).label}"
         is BridgeConnectionState.Connecting -> "连接中"
         is BridgeConnectionState.Offline -> if (state.hasStandaloneBots) "独立运行" else "${cs.hostName} 离线"
         is BridgeConnectionState.Unpaired -> if (state.hasStandaloneBots) "独立运行" else "未配对"
@@ -654,7 +657,7 @@ private fun EditorialBotGroupCard(
 }
 
 @Composable
-private fun EditorialBotRow(
+internal fun EditorialBotRow(
     bot: SyncedBot,
     state: BotArkUiState,
     onClick: () -> Unit
@@ -663,6 +666,8 @@ private fun EditorialBotRow(
     val status = state.status(bot)
     val lastMsg = state.snapshot.messages[bot.id]?.lastOrNull()
     val isTyping = state.typingByBotId[bot.id] == true
+    // #93: an unsent draft shows as 「草稿：」 + text + attachment count (mock p93-3).
+    val draft = LocalChatDrafts.current?.drafts?.collectAsState()?.value?.get(bot.id)?.takeIf { !isTyping }
     val pendingCount = state.snapshot.approvals[bot.activeAccountId]
         .orEmpty()
         .count { it.status == "pending" }
@@ -705,7 +710,9 @@ private fun EditorialBotRow(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
+                if (draft != null) {
+                    DraftPreview(draft.text, draft.attachments.size, Modifier.weight(1f))
+                } else Text(
                     text = when {
                         isTyping -> "正在生成..."
                         bot.isStandaloneWeb -> {
@@ -733,6 +740,23 @@ private fun EditorialBotRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DraftPreview(text: String, files: Int, modifier: Modifier) {
+    val palette = ArkColors.current
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Text("草稿：", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.accent, maxLines = 1)
+        Text(
+            cleanPreview(text).orEmpty(), fontSize = 12.5.sp, color = palette.textSecondary, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+        )
+        if (files > 0) {
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.Rounded.AttachFile, null, tint = palette.textSecondary, modifier = Modifier.size(13.dp))
+            Text("$files", fontSize = 11.5.sp, color = palette.textSecondary)
         }
     }
 }

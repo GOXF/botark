@@ -15,6 +15,7 @@ import { WorkspaceTools } from './WorkspaceTools'
 import { ReferenceList, saveImage, type ImagePreview } from './RoomTranscript'
 import { mentionCandidatesFor, RoomMentionMenu, withMention } from './RoomMentionMenu'
 import { RoomConnectionNotice } from './RoomConnectionNotice'
+import { RoomRunStatusStrip } from './RoomRunControls'
 import { attachmentWarnings } from './roomAttachments'
 import {
   onRoomEvent,
@@ -155,6 +156,8 @@ export function RoomComposer({ room, speaker, audience }: {
     <div className="shrink-0 px-6 pt-2 pb-5">
       <div className="relative mx-auto max-w-[820px] px-2">
         <RoomConnectionNotice members={room.members} />
+        {/* GOXF #75: 进行中 / 已暂停 状态条 */}
+        <RoomRunStatusStrip roomId={id} />
         {prompts.menu}
         <RoomMentionMenu candidates={mentionCandidates} cursor={mentionCursor} onHover={setMentionCursor} onPick={insertMention} />
         {preview && (
@@ -255,8 +258,8 @@ export function RoomComposer({ room, speaker, audience }: {
               }}
               placeholder={
                 !room.coordinatorId && room.mode === 'manual'
-                  ? desktopCopy("当前为手动 @ 模式，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
-                  : desktopCopy("发消息，或输入 @ 点名接力…", "Send a message or @mention a member…")
+                  ? desktopCopy("当前为手动派人，输入 @ 成员名点名回复…", "Manual mode: @mention a member to get a reply…")
+                  : desktopCopy("发消息，或输入 @ 点名成员…", "Send a message or @mention a member…")
               }
               aria-label={desktopCopy("发消息到 {0}", "Message {0}", [(room.title)])}
               className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"

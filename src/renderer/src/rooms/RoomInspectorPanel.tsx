@@ -1,11 +1,12 @@
 import { RoomCoordinatorPick } from './RoomCoordinatorPicker'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
 import { adapterRegistry } from '@adapters/registry'
-import { ArrowRightLeft, ArrowUpRight, Pencil, Plus, RotateCcw, Trash2, UserMinus, X } from 'lucide-react'
+import { ArrowRightLeft, ArrowUpRight, Pencil, Plus, RotateCcw, Trash2, UserMinus, UserRoundCog, X } from 'lucide-react'
 import { Section } from '@/components/info/Section'
 import { AddRoomMembersDialog } from './AddRoomMembersDialog'
+import { RoomRebindDialog } from './RoomRebindDialog'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkExportDocSvg,
@@ -20,12 +21,16 @@ import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { RoomWorkflowSetting } from './RoomWorkflowSetting'
+import { MemberBriefHint, RoomRouteModeSetting } from './RoomRouteModeSetting'
+import { needsBrief } from './roomRouteMode'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
+import { deriveRoomTasks } from '@/workspace/roomTasks'
 import { isGlobalAdmin, roomRecipient, type CollabRoom } from './model'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
+import { collectOnlineBotIds } from './RoomGoalStrip'
 import { exportRoomMarkdownFile } from './roomExport'
 export { exportRoomMarkdownFile }
 import {
@@ -37,17 +42,26 @@ import {
   roomSlackDestination,
   setGroupAdministrator,
   updateRoomConfig,
-  useRooms
+  useRooms,
+  MAX_ROOM_LIMIT
 } from './roomStore'
 import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
 import { HandoffPanel } from './HandoffViews'
+import { RoomFilesPanel } from './RoomFilesPanel'
 import { WorkspaceTools } from './WorkspaceTools'
 import { useMemberStatuses } from './memberStatus'
 import { MemberStatusLine } from './RoomMemberStatus'
 import { RoomContextSections } from './RoomContextSections'
+import { RoomMemorySection } from './RoomMemoryUi'
+// GOXF #66: 成员最近一次失败
+import { latestMemberFailures } from './memberFailure'
+import { failureAdvice } from './failureKind'
+import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
+import { RoomHourlyCapSetting } from './RoomHourlyCapSetting'
+import { RoomBudgetSettings, RoomUsageSection } from './RoomUsageBudget'
 
-type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
+type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff' | 'files'
 
 export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   useDesktopLocale()
@@ -57,6 +71,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const selectBot = useBotStore((s) => s.selectBot)
   const speaker = useRooms((s) => s.speakers[room.id])
   const statuses = useMemberStatuses(room.id, room.members, speaker)
+  const lastFailures = useMemo(() => latestMemberFailures(room.messages), [room.messages])
   const busyCount = Object.values(statuses).filter((st) => st.column === 'run').length
   const audience = useRooms((s) => s.externalAudiences[room.id])
   const slackDestination = roomSlackDestination(room)
@@ -65,6 +80,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [rebindBotId, setRebindBotId] = useState<string | null>(null)
   const [movingBotId, setMovingBotId] = useState<string | null>(null)
   const [targetRoomId, setTargetRoomId] = useState('')
   const [memberFeedback, setMemberFeedback] = useState<{
@@ -82,6 +98,15 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
 
   const otherRooms = allRooms.filter((r) => r.id !== room.id && !r.coordinatorId)
   const hermesAccount = room.members.find((m) => m.platform === 'hermes')?.accountId
+  const onlineBotIds = useMemo(() => collectOnlineBotIds(accounts, bots), [accounts, bots])
+  const taskSnapshot = useMemo(
+    () => deriveRoomTasks(room, { speaker, onlineBotIds }),
+    [room, speaker, onlineBotIds]
+  )
+  const memberStatusByBot = useMemo(
+    () => new Map(taskSnapshot.members.map((m) => [m.botId, m])),
+    [taskSnapshot]
+  )
 
   return (
     <>
@@ -139,7 +164,9 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               { value: 'overview' as const, label: desktopCopy("编排", "Coordination"), icon: <ArkRelayOrbSvg /> },
               { value: 'workspace' as const, label: desktopCopy("工作区", "Workspace"), icon: <ArkWorkspaceVaultSvg /> },
               ...(isGlobalAdmin(room) ? [] : [{ value: 'slack' as const, label: 'Slack', icon: <ArkSlackWeaveSvg /> }]),
-              { value: 'handoff' as const, label: '交接', icon: undefined }
+              { value: 'handoff' as const, label: '交接', icon: undefined },
+              // GOXF #83 群文件：第 5 页。
+              { value: 'files' as const, label: desktopCopy('文件', 'Files'), icon: undefined }
             ])}
           />
         </div>
@@ -159,8 +186,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       size="xs"
                       // Three options don't fit the narrow panel with an icon ("自主…"), so none carries one.
                       options={[
-                        { value: 'auto', label: desktopCopy("自主接力", "Automatic handoff") },
-                        { value: 'manual', label: desktopCopy("手动 @", "Manual @mentions") },
+                        { value: 'auto', label: desktopCopy("自动派人", "Auto-assign") },
+                        { value: 'manual', label: desktopCopy("手动派人", "Manual") },
                         { value: 'admin', label: '群管理员' }
                       ]}
                     />
@@ -176,6 +203,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       </>
                     )}
                     {!room.coordinatorId && <RoomCoordinatorPick room={room} />}
+                    <RoomRouteModeSetting room={room} />
                     <RoomWorkflowSetting room={room} />
                   </>}
 
@@ -185,18 +213,25 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                       value={room.limit}
                       onChange={(limit) => updateRoomConfig(room.id, { limit })}
                       min={1}
-                      max={24}
+                      max={MAX_ROOM_LIMIT}
                       suffix={desktopCopy("轮", " rounds")}
                       aria-label={desktopCopy("单轮上限", "Per-turn limit")}
                     />
                   </div>
+                  <RoomHourlyCapSetting room={room} />
+                  <RoomBudgetSettings room={room} />
                 </div>
               </Section>
+
+              <RoomUsageSection room={room} />
 
               <Section title={busyCount ? desktopCopy("成员 · {0} 位在忙", "Members · {0} busy", [String(busyCount)]) : desktopCopy("成员", "Members")} count={room.members.length} flush
                 action={<IconButton size="sm" label={isGlobalAdmin(room) ? '管理员调度自动同步 Bot 列表' : '添加成员'}
                   disabled={isGlobalAdmin(room)} onClick={() => setAdding(true)}><Plus aria-hidden /></IconButton>}>
                 <AddRoomMembersDialog roomId={room.id} open={adding} onOpenChange={setAdding} />
+                {rebindBotId && (
+                  <RoomRebindDialog roomId={room.id} botId={rebindBotId} open onOpenChange={(v) => { if (!v) setRebindBotId(null) }} />
+                )}
                 {memberFeedback && (
                   <p
                     role={memberFeedback.kind === 'error' ? 'alert' : 'status'}
@@ -223,7 +258,11 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           : (acc?.status ?? 'offline')
                     const isSpeaking = speaker === m.name || statuses[m.botId]?.column === 'run'
                     const platform = getPlatform(m.platform)
+                    const memberTaskStatus = memberStatusByBot.get(m.botId)
                     const isMoving = movingBotId === m.botId
+                    // GOXF #66: 有建议的失败替换状态行（效果图 v39-room-failure）；成员在答时照常显示状态。
+                    const failure = lastFailures[m.botId]
+                    const failureShown = Boolean(failure && !isSpeaking && failureAdvice(failure.kind))
                     const cannotRemove = isGlobalAdmin(room) || room.members.length <= 1
                     const eligibleTargets = otherRooms.filter(
                       (r) =>
@@ -249,7 +288,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           isSpeaking ? 'bg-accent-50/70' : 'hover:bg-hover'
                         )}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className={cn('flex gap-2.5', failureShown ? 'items-start' : 'items-center')}>
                           <BotAvatar
                             emoji={bot?.emoji ?? '🤖'}
                             seed={bot?.id ?? m.botId}
@@ -263,11 +302,35 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                             ringClassName="ring-main"
                           />
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
-                            <MemberStatusLine status={statuses[m.botId]}
-                              fallback={`${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
+                              {memberTaskStatus?.role === 'coordinator' && (
+                                <span className="shrink-0 rounded-full bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-600">
+                                  {desktopCopy("管理员", "Coordinator")}
+                                </span>
+                              )}
+                              {failure && <MemberFailureChip kind={failure.kind} />}
+                            </div>
+                            {failureShown ? (
+                              <div className="mt-0.5"><MemberFailureAdvice roomId={room.id} member={m} failure={failure!} /></div>
+                            ) : (
+                              <MemberStatusLine status={statuses[m.botId]}
+                                fallback={`${m.takeover ? desktopCopy('接手 @{0} · ', 'Took over from @{0} · ', [m.takeover.fromName]) : ''}${platform.name}${acc?.handle && acc.handle !== m.name ? ` · ${acc.handle}` : ''}`} />
+                            )}
                           </div>
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                            {!isGlobalAdmin(room) && (
+                              <button
+                                type="button"
+                                title={desktopCopy("换一个 Bot 接手 {0}", "Hand {0} over to another Bot", [m.name])}
+                                aria-label={desktopCopy("换一个 Bot 接手 {0}", "Hand {0} over to another Bot", [m.name])}
+                                disabled={isSpeaking}
+                                onClick={() => setRebindBotId(m.botId)}
+                                className={cn('press-icon grid size-6 place-items-center rounded-full text-ink-muted hover:bg-active hover:text-ink', isSpeaking && 'opacity-50')}
+                              >
+                                <UserRoundCog className="size-3.5" />
+                              </button>
+                            )}
                             {bot && (
                               <button
                                 type="button"
@@ -339,6 +402,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                           </div>
                         </div>
 
+                        {bot && !isGlobalAdmin(room) && needsBrief(room, bot.description) && <MemberBriefHint member={m} />}
+
                         {isMoving && (
                           <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-surface p-2 text-[11.5px]">
                             {otherRooms.length === 0 ? (
@@ -404,6 +469,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                 </ul>
               </Section>
 
+              {/* GOXF #71 群记忆 */}
+              {!isGlobalAdmin(room) && <RoomMemorySection room={room} />}
               {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>
@@ -461,6 +528,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
           )}
 
           {tab === 'handoff' && <HandoffPanel room={room} />}
+
+          {tab === 'files' && <RoomFilesPanel room={room} />}
 
           {tab === 'slack' && !room.coordinatorId &&
             (room.slackParent ? (

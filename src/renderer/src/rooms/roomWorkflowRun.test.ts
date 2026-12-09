@@ -41,7 +41,8 @@ function harness(room: Partial<CollabRoom> & Pick<CollabRoom, 'members'>, trigge
     },
     post: (member, reply, stage, final) => { log.posts.push({ name: member.name, text: reply.text, stage, final }) },
     fail: (member) => { log.failed.push(member.name) },
-    setError: (text) => { log.errors.push(text) }
+    setError: (text) => { log.errors.push(text) },
+    notice: (text) => { log.errors.push('提示：' + text) }
   }
   return { run: () => runRoomWorkflow(deps), log }
 }
@@ -101,10 +102,10 @@ describe('评审', () => {
 })
 
 describe('接力', () => {
-  it('按 @ 接力，visited 防绕圈，最多 N 跳，只传前 600 字', async () => {
+  it('按 @ 接力，visited 防绕圈，最多 N 跳，长回复只给开头和结尾（GOXF #80）', async () => {
     const members = [m('A'), m('B'), m('C'), m('D'), m('E')]
     const replies: Record<string, string> = {
-      A: '@B @C 你们接着\n' + 'z'.repeat(900),
+      A: '@B @C 你们接着\n' + 'z'.repeat(2000) + '\n交付清单：大纲',
       B: '@A @D 回去', // A 已走过
       C: '@E 接', // 本跳只剩 1 个名额（D 已被 B 点）
       D: '@A @B @C 再来', // 第 2 跳 = 上限，不再接
@@ -115,7 +116,9 @@ describe('接力', () => {
     expect(log.posts.map((p) => [p.name, p.stage.index])).toEqual([['A', 0], ['B', 1], ['C', 1], ['D', 2], ['E', 2]])
     const toB = log.sent.find((s) => s.name === 'B')!.turn.prompt
     expect(toB).toContain('@A 把任务接力给你')
-    expect(toB).not.toContain('z'.repeat(700))
+    expect(toB).not.toContain('z'.repeat(1700))
+    expect(toB).toContain('中间省略')
+    expect(toB).toContain('交付清单：大纲')
     expect(log.sent.find((s) => s.name === 'D')!.turn.prompt).toContain('最后一棒')
   })
   it('[FINAL] 结束接力', async () => {
@@ -137,4 +140,37 @@ it('default 模式什么都不做', async () => {
   const { run, log } = harness({ members: [m('A')] }, 'hi', () => 'x')
   await run()
   expect(log.sent).toEqual([])
+})
+
+describe('GOXF #76 评审返工与复验', () => {
+  const members = [m('A'), m('B'), m('C')]
+  it('不通过 → 作者改 → 同一审阅者复验通过 → 定稿', async () => {
+    let rechecks = 0
+    const { run, log } = harness({ workflow: 'review', members }, '写介绍', (member, turn) => {
+      if (turn.stage.kind === 'review') return '第 2 段日期错了\n结论：不通过'
+      if (turn.stage.kind === 'recheck') { rechecks++; return '改好了\n结论：通过' }
+      if (turn.stage.kind === 'repair') return '新稿：日期已改'
+      return `${member.name} 的稿`
+    })
+    await run()
+    expect(log.sent.map((s) => `${s.name}:${s.turn.stage.kind}`)).toEqual(['A:draft', 'B:review', 'A:repair', 'B:recheck', 'C:final'])
+    expect(rechecks).toBe(1)
+    expect(log.sent[2]!.turn.prompt).toContain('第 2 段日期错了')
+    expect(log.sent[4]!.turn.prompt).toContain('新稿：日期已改')
+    expect(log.errors).toEqual([])
+  })
+  it('连续两次不通过：带意见进入定稿并提示；返工不占轮数上限', async () => {
+    const { run, log } = harness({ workflow: 'review', members, limit: 3 }, '写介绍', (member, turn) =>
+      turn.stage.kind === 'review' || turn.stage.kind === 'recheck' ? '还是不对\n**结论：不通过**' : `${member.name} 的稿`)
+    await run()
+    expect(log.sent.map((s) => `${s.name}:${s.turn.stage.kind}`)).toEqual(
+      ['A:draft', 'B:review', 'A:repair', 'B:recheck', 'A:repair', 'B:recheck', 'C:final'])
+    expect(log.errors).toEqual(['提示：审阅 #1 返工 2 次仍未通过，已带意见继续。'])
+  })
+  it('没有结论行：按通过处理（提示在气泡上，群里不加行）', async () => {
+    const { run, log } = harness({ workflow: 'review', members }, '写介绍', (member) => `${member.name} 的意见`)
+    await run()
+    expect(log.sent.map((s) => s.turn.stage.kind)).toEqual(['draft', 'review', 'final'])
+    expect(log.errors).toEqual([])
+  })
 })

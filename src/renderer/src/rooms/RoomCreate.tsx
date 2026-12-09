@@ -22,7 +22,9 @@ import {
   type CollabRoom
 } from './model'
 import {
-  addRoom
+  addRoom,
+  DEFAULT_ROOM_LIMIT,
+  MAX_ROOM_LIMIT
 } from './roomStore'
 import {} from './WorkspaceTools'
 
@@ -71,7 +73,7 @@ export function CreateRoom() {
   const [ids, setIds] = useState<string[]>(() => onlineBots.slice(0, 3).map((b) => b.id))
   const [title, setTitle] = useState('')
   const [mode, setMode] = useState<CollabRoom['mode']>('auto')
-  const [limit, setLimit] = useState(8)
+  const [limit, setLimit] = useState(DEFAULT_ROOM_LIMIT)
   const [error, setError] = useState('')
   const [pokeMap, setPokeMap] = useState<Record<string, number>>({})
 
@@ -280,8 +282,8 @@ export function CreateRoom() {
               size="sm"
               aria-label={desktopCopy("发言模式", "Reply mode")}
               options={[
-                { value: 'auto', label: desktopCopy("自主接力", "Automatic handoff"), icon: <ArkPromptSparkSvg /> },
-                { value: 'manual', label: desktopCopy("手动 @", "Manual @mentions") }
+                { value: 'auto', label: desktopCopy("自动派人", "Auto-assign"), icon: <ArkPromptSparkSvg /> },
+                { value: 'manual', label: desktopCopy("手动派人", "Manual") }
               ]}
             />
             <div className="flex items-center gap-2">
@@ -290,7 +292,7 @@ export function CreateRoom() {
                 value={limit}
                 onChange={setLimit}
                 min={1}
-                max={24}
+                max={MAX_ROOM_LIMIT}
                 suffix={desktopCopy("轮", " rounds")}
                 aria-label={desktopCopy("轮数上限", "Maximum number of rounds")}
               />

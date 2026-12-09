@@ -36,6 +36,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,15 +53,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.PlatformId
+import com.qybaihe.botark.ui.components.GoxfUpdatePrompt
 import com.qybaihe.botark.ui.screens.AddBotPickerSheet
 import com.qybaihe.botark.ui.screens.AddHermesDialog
 import com.qybaihe.botark.ui.screens.AddStandaloneWebBotSheet
 import com.qybaihe.botark.ui.screens.ApprovalsScreen
 import com.qybaihe.botark.ui.screens.BotListScreen
 import com.qybaihe.botark.ui.screens.ChatScreen
+import com.qybaihe.botark.ui.screens.LocalChatDrafts
+import com.qybaihe.botark.service.ChatDraftStore
+import java.io.File
 import com.qybaihe.botark.ui.screens.QRScannerSheet
 import com.qybaihe.botark.ui.screens.StandaloneWebScreen
 import com.qybaihe.botark.ui.screens.SyncSettingsScreen
+import com.qybaihe.botark.ui.screens.McpConfirmOverlay
+import com.qybaihe.botark.ui.screens.McpEntry
+import com.qybaihe.botark.ui.screens.McpRoute
 import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.ui.theme.ArkMonoFamily
 import com.qybaihe.botark.ui.theme.ArkSansFamily
@@ -75,6 +83,8 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BotArkViewModel by viewModels()
+    // #93 drafts per conversation, app-private files (survive leaving the chat and process death).
+    private val drafts by lazy { ChatDraftStore(File(filesDir, "drafts")).also { it.load() } }
 
     private val initialTabState = mutableStateOf(MainTab.CHATS)
     private val initialOpenBotState = mutableStateOf<String?>(null)
@@ -89,11 +99,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             BotArkTheme {
-                BotArkRoot(
-                    viewModel = viewModel,
-                    initialTab = initialTabState.value,
-                    initialOpenBotId = initialOpenBotState.value
-                )
+                CompositionLocalProvider(LocalChatDrafts provides drafts) {
+                    BotArkRoot(
+                        viewModel = viewModel,
+                        initialTab = initialTabState.value,
+                        initialOpenBotId = initialOpenBotState.value
+                    )
+                }
             }
         }
     }
@@ -144,10 +156,13 @@ private fun BotArkRoot(
     val palette = ArkColors.current
     val state by viewModel.uiState.collectAsState()
     val commandSnackbar = remember { SnackbarHostState() }
+    val draftStore = LocalChatDrafts.current
 
     var currentTab by remember { mutableStateOf(initialTab) }
     var activeBotId by remember { mutableStateOf(initialOpenBotId) }
     var showScanner by remember { mutableStateOf(false) }
+    var showMcp by remember { mutableStateOf(false) }
+    val mcpUi by viewModel.mcp.state.collectAsState()
     var showAddHermes by remember { mutableStateOf(false) }
     var showAddPicker by remember { mutableStateOf(false) }
     var pendingWebPlatform by remember { mutableStateOf<PlatformId?>(null) }
@@ -187,10 +202,17 @@ private fun BotArkRoot(
                     state = state,
                     botId = activeBotId!!,
                     onBack = { activeBotId = null },
-                    onSend = { bot, text, attachments -> viewModel.sendMessage(bot, text, attachments) },
+                    onSend = { bot, text, attachments, reply -> viewModel.sendMessage(bot, text, attachments, reply) },
                     onStop = { bot -> viewModel.stopGeneration(bot) },
                     onNewSession = { bot -> viewModel.startNewSession(bot) },
-                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecideApproval = { item, dec -> viewModel.decideApproval(item, dec) },
+                    canRetry = viewModel::canRetry,
+                    onRetry = { bot, msg -> viewModel.retryMessage(bot, msg) },
+                    canResend = viewModel::canResend,
+                    onResend = { bot, msg -> viewModel.resendMessage(bot, msg) },
+                    canRecall = viewModel::canRecall,
+                    onRecall = { bot, msg -> viewModel.recallMessage(bot, msg) },
+                    sessions = viewModel.sessions
                 )
             }
         } else {
@@ -207,14 +229,15 @@ private fun BotArkRoot(
                     state = state,
                     onDecide = { item, dec -> viewModel.decideApproval(item, dec) }
                 )
-                MainTab.SYNC -> SyncSettingsScreen(
+                MainTab.SYNC -> if (showMcp) McpRoute(viewModel, state, mcpUi) { showMcp = false } else SyncSettingsScreen(
                     state = state,
                     onOpenScanner = { showScanner = true },
                     onReconnect = { viewModel.reconnectDesktop() },
                     onUnpair = { viewModel.unpairDesktop() },
                     onOpenAddHermes = { showAddHermes = true },
                     onImportBundle = { bytes, key -> viewModel.importOfflineBundle(bytes, key) },
-                    onWipeAll = { viewModel.wipeAllLocalData() }
+                    onWipeAll = { viewModel.wipeAllLocalData(); draftStore?.clearAll() },
+                    mcpEntry = { McpEntry(mcpUi, state.snapshot.supportsMcp) { showMcp = true; viewModel.mcp.refresh() } }
                 )
             }
         }
@@ -237,11 +260,14 @@ private fun BotArkRoot(
                 }
             )
         }
+        McpConfirmOverlay(mcpUi.pending) { id, allow, quiet -> viewModel.mcp.decide(id, allow, quiet) }
         SnackbarHost(
             hostState = commandSnackbar,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (activeBotId == null) 72.dp else 0.dp)
         )
     }
+
+    GoxfUpdatePrompt()
 
     if (showScanner) {
         QRScannerSheet(

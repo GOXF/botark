@@ -5,6 +5,7 @@ import {
   type AdapterListener,
   type ConnectionStatus,
   type IncomingMessage,
+  type MuseMediaPart,
   type OutgoingMessage,
   type PlatformAccount,
   type PlatformAdapter,
@@ -21,13 +22,17 @@ import {
  */
 export type FakeStep =
   /** Reply with this text (may contain [FINAL] or @someone). */
-  | { kind?: 'reply'; text: string; delayMs?: number }
+  | { kind?: 'reply'; text: string; delayMs?: number; /** GOXF #83: files the reply carries. */ media?: MuseMediaPart[] }
   /** Take the message, stay quiet for delayMs, then report no reply (as a real platform's wait running out). */
   | { kind: 'silent'; delayMs?: number }
   /** The platform ends the turn by itself with these words (not the person's 停止). */
   | { kind: 'abort'; text?: string; delayMs?: number }
   /** The send fails before the platform takes it. */
   | { kind: 'error'; text: string; delayMs?: number }
+  /** The send goes out but times out before the platform confirms it; `text`, if any, arrives later as a late reply. */
+  | { kind: 'lost'; text?: string; delayMs?: number; lateMs?: number }
+  /** GOXF #82: report no reply after delayMs, then send this text lateMs later (a reply that comes back late). */
+  | { kind: 'late'; text: string; delayMs?: number; lateMs?: number }
 
 export interface FakeAccount {
   id: string
@@ -47,7 +52,7 @@ export class FakeAdapter implements PlatformAdapter {
   readonly id: PlatformId
   readonly name = 'Fake'
   /** Every message the app sent, per account, for the run to check. */
-  readonly sent: { accountId: string; text: string }[] = []
+  readonly sent: { accountId: string; text: string; files?: string[] }[] = []
   private readonly accounts = new Map<string, FakeAccount>()
   private readonly queues = new Map<string, FakeStep[]>()
   private readonly statuses = new Map<string, ConnectionStatus>()
@@ -91,11 +96,20 @@ export class FakeAdapter implements PlatformAdapter {
   async sendMessage(message: OutgoingMessage): Promise<SendReceipt> {
     const { accountId, conversationId, signal } = message
     if (!this.accounts.has(accountId)) throw new AdapterError('unknown-account', `No fake account ${accountId}`)
-    this.sent.push({ accountId, text: message.text })
+    this.sent.push({ accountId, text: message.text, ...(message.attachments?.length ? { files: message.attachments.map((a) => a.name) } : {}) })
     const step: FakeStep = this.queues.get(accountId)?.shift() ?? { text: OUT_OF_SCRIPT }
     if (step.kind === 'error') {
       await wait(step.delayMs ?? 0, signal)
       throw new AdapterError('network', step.text)
+    }
+    if (step.kind === 'lost') {
+      await wait(step.delayMs ?? 500, signal)
+      const late = step.text
+      if (late) setTimeout(() => this.emit({
+        type: 'message',
+        message: { id: createId('fake_in'), conversationId, accountId, text: late, createdAt: Date.now() }
+      }), step.lateMs ?? 1_000)
+      throw new AdapterError('timeout', '等待确认超时')
     }
     const receipt: SendReceipt = { messageId: createId('fake_out'), acceptedAt: Date.now() }
     message.onAccepted?.()
@@ -105,11 +119,20 @@ export class FakeAdapter implements PlatformAdapter {
         await wait(step.delayMs ?? message.replyTimeoutMs ?? 60_000, signal)
         throw new AdapterError('no-reply', 'No reply')
       }
+      if (step.kind === 'late') {
+        await wait(step.delayMs ?? 300, signal)
+        setTimeout(() => this.emit({
+          type: 'message',
+          message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId }
+        }), step.lateMs ?? 1_000)
+        throw new AdapterError('no-reply', 'No reply')
+      }
       await wait(step.delayMs ?? 300, signal)
       if (step.kind === 'abort') throw new AdapterError('network', step.text ?? 'Aborted')
+      const media = !step.kind || step.kind === 'reply' ? step.media : undefined
       this.emit({
         type: 'message',
-        message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId }
+        message: { id: createId('fake_in'), conversationId, accountId, text: step.text, createdAt: Date.now(), replyTo: receipt.messageId, ...(media?.length ? { media } : {}) }
       })
       return receipt
     } finally {

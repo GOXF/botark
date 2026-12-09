@@ -15,6 +15,7 @@ import { GOXF_NOTICE_CHANNELS } from '@shared/goxfNotice'
 import { GOXF_INAPP_CHANNELS } from '@shared/goxfInApp'
 import { GOXF_TRAY_CHANNELS } from '@shared/goxfTray'
 import { GOXF_IMAGE_CHANNELS } from '@shared/goxfImage'
+import { CDP_CHANNELS } from '@shared/cdpFallback'
 import { GOXF_PROXYSUB_CHANNELS, type MihomoKernelEvent } from '@shared/goxfProxySubs'
 import {
   ANTIGRAVITY_CHANNELS,
@@ -177,6 +178,10 @@ const bridge: BotHubBridge = {
   },
   goxfImage: {
     fetch: (url) => ipcRenderer.invoke(GOXF_IMAGE_CHANNELS.fetch, url)
+  },
+  goxfCdp: {
+    fetchFiles: (req) => ipcRenderer.invoke(CDP_CHANNELS.fetchFiles, req),
+    readFile: (path) => ipcRenderer.invoke(CDP_CHANNELS.readFile, path)
   },
   goxfProxySubs: {
     kernelStatus: () => ipcRenderer.invoke(GOXF_PROXYSUB_CHANNELS.kernelStatus),
@@ -407,6 +412,7 @@ const bridge: BotHubBridge = {
     rotatePairing: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.rotatePairing),
     setIncludeDirectCredentials: (enabled) =>
       ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, enabled),
+    setRelayToken: (token) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.setRelayToken, token),
     revokeDevice: (deviceId) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.revokeDevice, deviceId),
     exportOfflineBundle: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.exportOfflineBundle),
     pushSnapshot: (snapshot) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.pushSnapshot, snapshot),
@@ -433,7 +439,22 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
-    }
+    },
+    onQuery: (listener) => {
+      const handler = (_event: unknown, requestId: string, query: Parameters<typeof listener>[0]) => {
+        void Promise.resolve().then(() => listener(query))
+          .catch(() => ({ ok: false as const, status: 503 as const, message: '电脑端处理失败' }))
+          .then((result) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.queryResult, requestId, result))
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.query, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.query, handler)
+    },
+    claim: (key, answer, label) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.claim, key, answer, label),
+    mcpUpdate: (patch) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpUpdate, patch),
+    mcpRotate: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpRotate),
+    mcpCopyToken: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpCopyToken),
+    mcpDisconnect: (id) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDisconnect, id),
+    mcpDecide: (id, allow, quiet) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDecide, id, allow, quiet)
   },
   rooms: {
     load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),

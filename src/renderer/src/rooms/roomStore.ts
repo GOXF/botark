@@ -1,11 +1,20 @@
 import { create } from 'zustand'
-import { turnErrorText } from './unaskedStop'
+import { looksLikeAbort, turnErrorText } from './unaskedStop'
+import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
+import { isTransientReply } from './transientReply'
+import { courtesyApplies, isCourtesyReply } from './courtesyReply'
+import { normalizeHandoffAllow } from './handoffAllow'
+import { normalizeHourlyCap } from './hourlyCap'
+import { dailyCapReached, normalizeDailyCap, normalizeRoundMinutes, normalizeUsage, recordUsage, roundMinutesReached } from './usage'
+import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
+import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
 import { seatContext, withRoute, type SeatContext } from './roomSeats'
 import { persist, type PersistStorage } from 'zustand/middleware'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
+import { handoffPack, rebindMember } from './roomRebind'
 import { getBridge } from '@/lib/bridge'
 import { cancelPlatformTurn, useBotStore } from '@/store/botStore'
 import { createSafeStorage } from '@/store/delivery'
@@ -15,6 +24,8 @@ import {
   freshRoomSession,
   isGlobalAdmin,
   isHumanRoomMessage,
+  DEFAULT_ROOM_LIMIT,
+  MAX_ROOM_LIMIT,
   isFinal,
   mentions,
   normalizeMentionName,
@@ -29,15 +40,31 @@ import {
   type RoomReference
 } from './model'
 import { requestedTool } from './toolRequests'
+import { MEMORY_CALLS_PER_TURN, isRoomMemoryTool, memoryCallLabel, normalizeRoomMemory, runRoomMemoryQuery } from './roomMemory'
 import { snapshotMembers, teamStatusBlock } from './adminContext'
 import { clearRoomLive, trackGrokRoomStream, trackRoomTurn } from './roomLive'
 import { joinReplyParts, postedBodies } from './replyParts'
 import { createWidgetCollector, dropInlineWidgetData, hasWidgets, sanitizeStoredWidgets } from './replyWidgets'
 import { attachmentOnlyText, sendableAttachments } from './roomAttachments'
+import { fileDeliveryBlock, fileNotices, turnFiles, type CarriedFile } from './roomFiles'
+import { deliverRoomFiles } from './roomFileBytes'
+import { considerCdpFallback } from '@/services/cdpFallback'
 import { normalizeMemberRoles, normalizeSharedContext, normalizeSharedSkills, roomContextFingerprint, withRoomContext } from './roomContext'
 import { clampRelayHops, storedWorkflow, workflowOf } from './roomWorkflow'
 import { runRoomWorkflow, type WorkflowDeps, type WorkflowTurn } from './roomWorkflowRun'
 import { selectRoomsBacking, type RoomsBacking } from './roomFileBacking'
+import { failedSendKind, roomFailureNotice, type RoomDeliveryKind } from './roomDeliveryKind'
+import { roundCapLive, type RoomRoundCap } from './roundCap'
+import { bumpRelayGeneration, relayGeneration, relayTargets } from './relayGeneration'
+
+/** GOXF #75: what the paused-run strip shows: who is up next and how many messages wait for the resume. */
+export interface RoomPause {
+  at: number
+  /** Messages the person sent while paused, told to the next member on resume. */
+  queued: number
+  /** Who is asked next once resumed, when known. */
+  next?: string[]
+}
 
 export interface RoomTurnProgress {
   turn: number
@@ -60,6 +87,12 @@ interface RoomState {
   /** GOXF: tool calls of the reply being written right now, per room. */
   liveTools: Record<string, MuseToolCall[] | undefined>
   errors: Record<string, string | undefined>
+  /** GOXF #69: the 「继续 / 调高并继续」 card of the round that stopped at the auto chat limit, per room (memory only). */
+  roundCaps: Record<string, RoomRoundCap | undefined>
+  /** GOXF #77: the latest round per room — when it started and how many member turns it sent (memory only). */
+  roundUsage?: Record<string, { startedAt: number; sent: number } | undefined>
+  /** GOXF #75: the room's paused run, for the status strip (not saved; a restart drops the run anyway). */
+  paused?: Record<string, RoomPause | undefined>
 }
 
 function legacyRoomStorage(): Storage | undefined {
@@ -130,6 +163,7 @@ export const useRooms = create<RoomState>()(
       turnProgress: {},
       liveTools: {},
       errors: {},
+      roundCaps: {},
       slackDestinations: {},
       externalAudiences: {}
     }),
@@ -157,7 +191,7 @@ export const useRooms = create<RoomState>()(
                   sanitizeStoredWidgets(r.finalId && m?.id === r.finalId ? { ...m, final: true } : m)
                 ) : [],
                 mode: r.mode === 'manual' ? ('manual' as const) : ('auto' as const),
-                limit: typeof r.limit === 'number' && r.limit > 0 ? r.limit : 6,
+                limit: typeof r.limit === 'number' && r.limit > 0 ? Math.min(MAX_ROOM_LIMIT, Math.round(r.limit)) : DEFAULT_ROOM_LIMIT,
                 brief: typeof r.brief === 'string' ? r.brief : '',
                 coordinatorId: typeof r.coordinatorId === 'string' ? r.coordinatorId : undefined,
                 adminScope: r.adminScope === 'room' && typeof r.coordinatorId === 'string' ? ('room' as const) : undefined,
@@ -170,11 +204,18 @@ export const useRooms = create<RoomState>()(
                 handoffChain: Array.isArray(r.handoffChain) ? r.handoffChain.filter((x): x is string => typeof x === 'string') : undefined,
                 handoffUnread: r.handoffUnread === true ? true : undefined,
                 memberRoles: normalizeMemberRoles(r.memberRoles),
+                handoffAllow: normalizeHandoffAllow(r.handoffAllow),
+                hourlyCap: normalizeHourlyCap(r.hourlyCap),
+                dailyCap: normalizeDailyCap(r.dailyCap),
+                roundMinutes: normalizeRoundMinutes(r.roundMinutes),
+                usage: normalizeUsage(r.usage),
                 sharedSkills: normalizeSharedSkills(r.sharedSkills),
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
+                routeMode: r.routeMode === 'simple' || r.routeMode === 'score' ? (r.routeMode as 'simple' | 'score') : undefined,
                 workflow: storedWorkflow(r.workflow),
-                relayHops: clampRelayHops(r.relayHops)
+                relayHops: clampRelayHops(r.relayHops),
+                memory: normalizeRoomMemory(r.memory)
               }))
           : []
         return { ...current, rooms: safeRooms }
@@ -185,6 +226,69 @@ export const useRooms = create<RoomState>()(
 
 const isConnectedStatus = (status?: ConnectionStatus) =>
   status === 'online' || status === 'attention' || status === 'busy'
+
+export { DEFAULT_ROOM_LIMIT, MAX_ROOM_LIMIT }
+/** A hard stop for one run whatever counts, so nothing loops forever. */
+const RUN_SAFETY_TURNS = 200
+const WORKFLOW_SAFETY_STEPS = 200
+
+/** Does this queued turn count against the room's limit? Only replies to another bot's message do. */
+export function isAutoTurn(item: { trigger: RoomMessage }): boolean {
+  const t = item.trigger
+  if (t.author === 'Tool') return false
+  return Boolean(t.authorBotId || t.notice)
+}
+
+/** GOXF #69: stop at the limit with a card (who is waiting, 继续 / 调高并继续) and keep the queue for it. */
+function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slackDestination?: SlackDestination, kind?: RoomRoundCap['kind']) {
+  const capId = createId('cap')
+  const waiting = [...new Set(queue.map(({ member }) => member.name))]
+  const afterId = roomById(id)?.messages.at(-1)?.id
+  bumpRelayGeneration(id, 'cap')
+  capQueues.set(id, { capId, queue: [...queue], slackDestination })
+  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: {
+    id: capId, waiting, afterId,
+    ...(kind === 'daily' ? { kind, limit: room.dailyCap ?? 0 } : kind === 'minutes' ? { kind, limit: room.roundMinutes ?? 0 } : { limit: room.limit })
+  } } }))
+}
+
+/** GOXF #77: count one member turn in the room's usage (saved) and the current round (memory). */
+function noteUsage(id: string, botId: string, turn: { waitMs: number } | 'failed') {
+  update(id, (r) => ({ ...r, usage: recordUsage(r.usage, botId, turn) }))
+  if (turn === 'failed') return
+  useRooms.setState((s) => {
+    const round = s.roundUsage?.[id]
+    return round ? { roundUsage: { ...s.roundUsage, [id]: { ...round, sent: round.sent + 1 } } } : {}
+  })
+}
+
+/**
+ * GOXF #69: the limit card's buttons. Resumes the stopped round from the members still waiting, counting
+ * from zero; with `raiseTo`, first sets the room's limit (群设置) to it. Only the card of the round that just
+ * stopped works (pibot checks `roundLimitId`); an old card folds away and returns false.
+ */
+export async function continueRoundCap(id: string, capId: string, raiseTo?: number): Promise<boolean> {
+  const state = useRooms.getState()
+  const cap = state.roundCaps?.[id]
+  const room = roomById(id)
+  const pending = capQueues.get(id)
+  const running = runs.has(id) || Boolean(state.speakers[id])
+  if (!room || !cap || cap.id !== capId || pending?.capId !== capId || !pending.queue.length ||
+      !roundCapLive(cap, room.messages, running) || (raiseTo !== undefined && raiseTo <= cap.limit)) {
+    if (cap?.id === capId) expireRoundCap(id)
+    return false
+  }
+  if (raiseTo !== undefined) {
+    updateRoomConfig(id, cap.kind === 'daily' ? { dailyCap: raiseTo } : cap.kind === 'minutes' ? { roundMinutes: raiseTo } : { limit: raiseTo })
+  }
+  const anchor = room.messages.at(-1)!
+  await submitBrief(id, anchor.text || '…', {
+    author: anchor.author, messageId: anchor.id, resumeQueue: pending.queue, slackDestination: pending.slackDestination,
+    // GOXF #77 「放行这一次」: the waiting member gets one turn past the budget, then it stops again.
+    ...(cap.kind && raiseTo === undefined ? { budgetPass: 1 } : {})
+  })
+  return true
+}
 
 function turnLockKey(member: Pick<RoomMember, 'accountId' | 'agentId'>): string {
   return member.agentId ? `${member.accountId}::${member.agentId}` : member.accountId
@@ -326,7 +430,7 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   const room: CollabRoom = {
     id: createId('room'), title: owner.name + ' · 管理员调度', coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
-    messages: [], brief: '', mode: 'auto', limit: 8, createdAt: Date.now()
+    messages: [], brief: '', mode: 'auto', limit: DEFAULT_ROOM_LIMIT, createdAt: Date.now()
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room.id
@@ -388,10 +492,16 @@ type RoomRun = {
   /** The running turn queue and who is answering now, so a follow-up can join this round. */
   queue?: RoomQueueItem[]
   speaker?: RoomMember
+  /** GOXF 谁在忙：工作流这一批同时发言的成员（并行 / 接力同一跳）。 */
+  batch?: RoomMember[]
+  /** GOXF #75: set while paused; the run waits on it before sending the next turn. */
+  pause?: { promise: Promise<void>; release: () => void; at: number; posts: RoomMessage[] }
 }
 /** GOXF: seat = this turn answers as the 总控 / 备用总控 (roomCoordinator.ts); why = its reason. */
 type RoomQueueItem = { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string }
 const runs = new Map<string, RoomRun>()
+/** GOXF #69: who was still waiting when a round stopped at the limit, keyed by room; only the card with this id may resume it. */
+const capQueues = new Map<string, { capId: string; queue: RoomQueueItem[]; slackDestination?: SlackDestination }>()
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
@@ -410,6 +520,49 @@ function update(id: string, fn: (room: CollabRoom) => CollabRoom) {
   useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
 }
 
+/** GOXF GX-021: a member reply that says it made a file but came without one may get it from the platform's web page. */
+function considerRoomWebFiles(roomId: string, member: RoomMember, post: RoomMessage, sessionId?: string) {
+  if (post.localOnly) return
+  const missing = (m: RoomMessage) => m.id === post.id && !m.media?.length
+  considerCdpFallback(
+    { platform: member.platform, accountId: member.accountId, sessionId, messageId: post.id,
+      text: post.text, mediaCount: post.media?.length ?? 0, createdAt: post.createdAt ?? Date.now() },
+    () => {
+      const current = roomById(roomId)?.messages.find(missing)
+      return current ? { text: current.text } : undefined
+    },
+    (media) => update(roomId, (room) => room.messages.some(missing) ? {
+      ...room,
+      messages: room.messages.map((m) => missing(m) ? {
+        ...m, media, mediaSource: { accountId: member.accountId, platform: member.platform, agentId: member.agentId, sessionId }
+      } : m)
+    } : room)
+  )
+}
+
+/** GOXF 谁在忙：本轮回复中 / 排队的其他成员（quietReply.ts）。 */
+function busyNow(roomId: string, member: RoomMember) {
+  const run = runs.get(roomId)
+  if (!run) return []
+  return busyMembers(member, run.batch ?? (run.speaker ? [run.speaker] : []), (run.queue ?? []).map((q) => q.member))
+}
+
+/** GOXF 静默：成员只回了 [[NO_REPLY]]——不发进群，游标照常前进，在本轮的消息下记「@X 没有补充」。 */
+function markQuiet(id: string, member: RoomMember, reply: { sessionId?: string; hermesSessionKey?: string; contextFingerprint?: string }, routeMessageId: string) {
+  const step: RouteStep = { botId: member.botId, name: member.name, seat: 'member', reason: 'quiet' }
+  useRooms.setState((s) => ({
+    rooms: s.rooms.map((r) => r.id === id ? {
+      ...r,
+      messages: r.messages.map((m) => m.id === routeMessageId ? withRoute(m, step) : m),
+      members: r.members.map((m) => m.botId === member.botId ? {
+        ...m, cursor: reply.sessionId || reply.hermesSessionKey ? r.messages.length : 0,
+        sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+      } : m)
+    } : r),
+    liveReplies: { ...s.liveReplies, [id]: undefined }
+  }))
+}
+
 function recordHandoff(roomId: string, post: RoomMessage, botId: string) {
   update(roomId, (room) => ({ ...room, messages: room.messages.map((message) =>
     message.id === post.id && !message.handoffBotIds?.includes(botId)
@@ -418,9 +571,98 @@ function recordHandoff(roomId: string, post: RoomMessage, botId: string) {
   ) }))
 }
 
-export function stopRoom(id: string) {
+/** GOXF #69: the room moved on, so its limit card folds its buttons away. */
+function expireRoundCap(id: string) {
+  capQueues.delete(id)
+  const cap = useRooms.getState().roundCaps?.[id]
+  if (cap && !cap.expired) useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { ...cap, expired: true } } }))
+}
+
+/**
+ * GOXF #75: pause the running round. The reply already being written is still taken in; nobody
+ * new is sent anything until resumeRoom. Where the round stood (queue, workflow stage) stays as is.
+ */
+export function pauseRoom(id: string): boolean {
+  const run = runs.get(id)
+  if (!run || run.pause) return false
+  bumpRelayGeneration(id, 'pause')
+  let release!: () => void
+  const promise = new Promise<void>((resolve) => { release = resolve })
+  run.pause = { promise, release, at: Date.now(), posts: [] }
+  const next = run.queue?.[0]?.member.name
+  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: { at: run.pause!.at, queued: 0, ...(next ? { next: [next] } : {}) } } }))
+  return true
+}
+
+const PAUSED_NOTE = '已暂停，进度已保留。发「继续」接着做。'
+
+function postNotice(id: string, text: string) {
+  update(id, (r) => ({ ...r, messages: [...r.messages, { id: createId('post'), author: 'BotArk', notice: true, text, createdAt: Date.now() }] }))
+}
+
+/** GOXF #75: the 暂停 / 继续 buttons; leave the same gray line in the room as typing 「暂停」「继续」 does. */
+export function pauseRoomByButton(id: string): boolean {
+  if (!pauseRoom(id)) return false
+  postNotice(id, PAUSED_NOTE)
+  return true
+}
+
+export function resumeRoomByButton(id: string): boolean {
+  if (!resumeRoom(id)) return false
+  postNotice(id, '已继续。')
+  return true
+}
+
+/** GOXF #75: carry on from where the round was paused; what was finished is not redone. */
+export function resumeRoom(id: string): boolean {
+  const run = runs.get(id)
+  const pause = run?.pause
+  if (!run || !pause) return false
+  run.pause = undefined
+  if (pause.posts.length) resumeNotes.set(id, resumeNote(pause.posts))
+  useRooms.setState((s) => ({ paused: { ...s.paused, [id]: undefined } }))
+  pause.release()
+  return true
+}
+
+export const isRoomPaused = (id: string) => Boolean(runs.get(id)?.pause)
+
+/** Told once to the next member asked after a resume. */
+const resumeNotes = new Map<string, string>()
+
+function resumeNote(posts: RoomMessage[]): string {
+  return `群聊刚从暂停恢复。暂停期间用户发了这些消息：\n${posts.map((m) => `[${m.author}] ${m.text}`).join('\n')}`
+}
+
+/**
+ * While held here the finished reply is in and nobody is writing: drop the speaker so the room no
+ * longer reads as 「正在写」, and record who goes next for the strip.
+ */
+async function waitIfPaused(id: string, signal: AbortSignal, next?: string[]) {
+  if (runs.get(id)?.pause) {
+    useRooms.setState((s) => {
+      const held = s.paused?.[id]
+      return {
+        speakers: { ...s.speakers, [id]: undefined },
+        ...(held ? { paused: { ...s.paused, [id]: { ...held, ...(next?.length ? { next } : {}) } } } : {})
+      }
+    })
+  }
+  for (let pause = runs.get(id)?.pause; pause; pause = runs.get(id)?.pause) {
+    await Promise.race([pause.promise, new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))])
+    signal.throwIfAborted()
+  }
+}
+
+/** GOXF #82: `keepRelay` only when a new round continues from a late reply or the limit card (not a person's stop). */
+export function stopRoom(id: string, keepRelay = false) {
+  if (!keepRelay) bumpRelayGeneration(id, 'stop')
+  expireRoundCap(id)
   const run = runs.get(id)
   runs.delete(id)
+  resumeNotes.delete(id)
+  run?.pause?.release()
+  if (run?.pause) useRooms.setState((s) => ({ paused: { ...s.paused, [id]: undefined } }))
   run?.controller.abort()
   run?.finish()
   useRooms.setState((s) => ({
@@ -446,15 +688,19 @@ export function togglePinRoom(id: string) {
 
 export function updateRoomConfig(
   id: string,
-  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops'>>
+  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode' | 'hourlyCap' | 'dailyCap' | 'roundMinutes'>>
 ) {
   update(id, (r) => ({
     ...r,
+    ...(patch.routeMode === 'simple' || patch.routeMode === 'score' ? { routeMode: patch.routeMode } : {}),
     ...('workflow' in patch ? { workflow: storedWorkflow(patch.workflow) } : {}),
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
+    ...('hourlyCap' in patch ? { hourlyCap: normalizeHourlyCap(patch.hourlyCap) } : {}),
+    ...('dailyCap' in patch ? { dailyCap: normalizeDailyCap(patch.dailyCap) } : {}),
+    ...('roundMinutes' in patch ? { roundMinutes: normalizeRoundMinutes(patch.roundMinutes) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
     ...(patch.limit !== undefined
-      ? { limit: Math.max(1, Math.min(24, Math.round(patch.limit))) }
+      ? { limit: Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(patch.limit))) }
       : {})
   }))
 }
@@ -471,6 +717,7 @@ export function setGroupAdministrator(id: string, botId: string) {
 export function clearRoomTranscript(id: string) {
   stopRoom(id)
   setError(id, undefined)
+  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: undefined } }))
   update(id, (r) => ({
     ...r,
     messages: [],
@@ -544,7 +791,7 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     }
   })
   if (members.length < 2) throw new Error('请至少选择 2 位成员')
-  if (!Number.isInteger(limit) || limit < 1 || limit > 24) throw new Error('轮数应为 1–24')
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ROOM_LIMIT) throw new Error(`自动来回上限应为 1–${MAX_ROOM_LIMIT}`)
   const room: CollabRoom = {
     id: createId('room'),
     title: title.trim() || members.map((m) => m.name).join(' · '),
@@ -553,7 +800,9 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     mode,
     limit,
     brief: '',
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    // GOXF #70: new rooms start on 简单派人; older rooms (no field) keep the score.
+    routeMode: 'simple'
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
   return room
@@ -562,6 +811,12 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
 /** A group chat's administrator leaving the room turns the room back to plain relay. */
 const dropAdmin = (r: CollabRoom, botId: string) =>
   r.coordinatorId === botId && !isGlobalAdmin(r) ? { coordinatorId: undefined, adminScope: undefined } : {}
+
+/** GOXF #102：成员离群时也从所有人的可交给名单里去掉。 */
+function withoutMember(r: CollabRoom, botId: string): CollabRoom {
+  const members = r.members.filter((m) => m.botId !== botId)
+  return { ...r, members, ...dropAdmin(r, botId), handoffAllow: normalizeHandoffAllow(r.handoffAllow, members) }
+}
 
 export function removeMember(roomId: string, botId: string): { ok: boolean; error?: string } {
   const room = roomById(roomId)
@@ -578,7 +833,7 @@ export function removeMember(roomId: string, botId: string): { ok: boolean; erro
   }
   useRooms.setState((s) => ({
     rooms: s.rooms.map((r) =>
-      r.id === roomId ? { ...r, members: r.members.filter((m) => m.botId !== botId), ...dropAdmin(r, botId) } : r
+      r.id === roomId ? withoutMember(r, botId) : r
     ),
     errors: { ...s.errors, [roomId]: undefined }
   }))
@@ -586,6 +841,35 @@ export function removeMember(roomId: string, botId: string): { ok: boolean; erro
 }
 
 /** Add a sidebar bot to an existing group chat (used by drag-and-drop). */
+/** GOXF #84: 这位成员换人后还没标过「接手」的话，返回前任名字。 */
+function takeoverTag(room: CollabRoom | undefined, botId: string): string | undefined {
+  const t = room?.members.find((m) => m.botId === botId)?.takeover
+  return t?.tag ? t.fromName : undefined
+}
+const takeoverTagged = (m: RoomMember, tagOf: string | undefined): Partial<RoomMember> =>
+  tagOf && m.takeover ? { takeover: { ...m.takeover, tag: false } } : {}
+
+/** GOXF #84 换人接手：保留座位，换一个 Bot。这一轮还在进行时不许换（先停下）。 */
+export function rebindRoomMember(roomId: string, fromBotId: string, toBotId: string): { ok: boolean; error?: string } {
+  const room = roomById(roomId)
+  if (!room) return { ok: false, error: '未找到该群聊' }
+  if (isGlobalAdmin(room)) return { ok: false, error: '管理员调度自动同步 Bot 列表' }
+  if (runs.has(roomId) || useRooms.getState().speakers[roomId]) return { ok: false, error: '这一轮还在进行，先停下再换' }
+  const { bots, accounts } = useBotStore.getState()
+  const bot = bots.find((b) => b.id === toBotId)
+  if (!bot) return { ok: false, error: '未找到该 Bot' }
+  const storeStatus = accounts[bot.activeAccountId]?.status
+  const adapterStatus = adapterRegistry.get(bot.platformId)?.getStatus(bot.activeAccountId)
+  if (!isConnectedStatus(storeStatus) && !isConnectedStatus(adapterStatus)) return { ok: false, error: '请先连接该 Bot' }
+  const result = rebindMember(room, fromBotId, {
+    botId: bot.id, accountId: bot.activeAccountId, platform: bot.platformId, agentId: bot.selectedAgentId,
+    name: bot.name?.trim() || accounts[bot.activeAccountId]?.displayName?.trim() || bot.id
+  })
+  if (!result.ok) return result
+  update(roomId, () => result.room)
+  return { ok: true }
+}
+
 export function addMemberToRoom(roomId: string, botId: string): { ok: boolean; error?: string } {
   const room = roomById(roomId)
   if (!room) return { ok: false, error: '未找到该群聊' }
@@ -674,7 +958,7 @@ export function moveMemberToRoom(
   useRooms.setState((s) => ({
     rooms: s.rooms.map((r) => {
       if (r.id === sourceRoomId) {
-        return { ...r, members: r.members.filter((m) => m.botId !== botId), ...dropAdmin(r, botId) }
+        return withoutMember(r, botId)
       }
       if (r.id === targetRoomId) {
         return { ...r, members: [...r.members, movedMember] }
@@ -691,6 +975,8 @@ export function moveMemberToRoom(
 }
 
 export const NO_REPLY_ERROR = '已送达，但没有收到回复'
+/** GOXF #67: the platform stopped on a placeholder (正在思考…); the reply never finished. */
+export const UNFINISHED_REPLY_ERROR = '已送达，但回复没有写完（只收到「正在思考」之类的占位话）'
 
 /** GOXF: how long a group turn waits in silence for a reply once the member took the message. */
 export const ROOM_REPLY_TIMEOUT_MS = 10 * 60_000
@@ -701,15 +987,32 @@ const LATE_REPLY_WINDOW_MS = 20 * 60_000
 
 /** GOXF: a turn that failed, and whether the member had already taken the message. */
 export class RoomTurnError extends Error {
-  constructor(message: string, readonly delivered: boolean) {
+  /**
+   * GOXF #66: failureKind.ts; app-made failures are 'app', never guessed from text.
+   * GOXF #61: `uncertain` = it went out but the platform never confirmed it (roomDeliveryKind.ts).
+   */
+  constructor(message: string, readonly delivered: boolean, readonly kind: FailureKind = 'app', readonly uncertain = false) {
     super(message)
     this.name = 'RoomTurnError'
   }
 }
 
-/** The line posted in the group when a member did not answer: delivered and silent reads differently from not delivered. */
-export function roomFailureNotice(name: string, delivered: boolean): string {
-  return delivered ? `${name} 已收到消息，本轮还没有回复。` : `${name} 本轮未送达。`
+export { roomFailureNotice }
+
+/** A failed turn's delivery: a RoomTurnError says; anything else failed before the send. */
+function turnDelivery(error: unknown): RoomDeliveryKind {
+  if (!(error instanceof RoomTurnError)) return 'not-sent'
+  return error.delivered ? 'received' : error.uncertain ? 'uncertain' : 'not-sent'
+}
+
+function failureRecord(member: Pick<RoomMember, 'botId' | 'name'>, error: string, turnError: unknown, noticeId: string) {
+  const delivery = turnDelivery(turnError)
+  // GOXF #66: errors thrown before sending (busy, left the room) are the app's own.
+  const kind: FailureKind = turnError instanceof RoomTurnError ? turnError.kind : 'app'
+  return {
+    botId: member.botId, name: member.name, error, delivered: delivery === 'received',
+    ...(delivery === 'uncertain' ? { uncertain: true } : {}), noticeId, kind
+  }
 }
 
 /**
@@ -722,7 +1025,8 @@ function watchLateReply(
   member: RoomMember,
   adapter: NonNullable<ReturnType<typeof adapterRegistry.get>>,
   conversationId: string,
-  triggerId: string
+  triggerId: string,
+  sentAt: number
 ) {
   const texts = new Map<string, string>()
   const widgets = createWidgetCollector()
@@ -736,12 +1040,21 @@ function watchLateReply(
     stop()
     const room = roomById(roomId)
     if (!room) return
-    const joined = joinReplyParts([...texts.values()], postedBodies(room.messages, member.botId))
+    // GOXF 静默：迟到的 [[NO_REPLY]] 不发；夹带的标记去掉。
+    const joined = stripQuietMarker(joinReplyParts([...texts.values()].filter((t) => !isTransientReply(t)), postedBodies(room.messages, member.botId)))
     const classified = joined.trim() ? classifyRoomReply(joined, member.botId, room.members, room) : undefined
     const text = classified?.text.trim()
-    const targets = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
+    const named = classified?.kind === 'post' ? classified.botIds.filter((b) => b !== member.botId) : []
     // A late reply that is only cards still posts.
-    if (widgets.empty && (!classified || (!text && !targets.length))) return
+    if (widgets.empty && (!classified || (!text && !named.length))) return
+    // GOXF #82: stopped / paused / new topic / limit since this turn was sent: post it, but hand nothing on.
+    // GOXF #98：迟到的客套话同样折成一行、不派人。
+    const lateTrigger = room.messages.find((m) => m.id === triggerId)
+    const courtesy = widgets.empty && courtesyApplies({
+      triggerFromBot: Boolean(lateTrigger?.authorBotId), triggerText: lateTrigger?.text ?? '',
+      toCoordinator: Boolean(room.coordinatorId && room.coordinatorId !== member.botId)
+    }) && isCourtesyReply(joined)
+    const { targets, note } = relayTargets(roomId, sentAt, courtesy ? [] : named)
     const postId = createId('post')
     update(roomId, (r) => {
       if (classified?.kind === 'final') r = { ...r, finalId: postId }
@@ -758,8 +1071,12 @@ function watchLateReply(
           {
             id: postId, author: member.name, authorBotId: member.botId, text: classified?.text ?? '', createdAt: Date.now(),
             ...(classified?.kind === 'final' ? { final: true } : {}),
+            ...(courtesy ? { courtesy: true } : {}),
+            ...(!courtesy && classified?.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
+            ...(!courtesy && classified?.kind === 'post' && classified.capped?.length ? { handoffCapped: classified.capped } : {}),
             ...widgets.snapshot()
-          }
+          },
+          ...(note ? [{ id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] : [])
         ]
       }
     })
@@ -813,6 +1130,8 @@ function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sess
 }
 
 async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal, seat?: SeatTurn, stage?: WorkflowTurn) {
+  // GOXF #82: the room's generation when this turn went out; a late reply from an older one hands nothing on.
+  const sentAt = relayGeneration(room.id)
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
     .getState()
@@ -921,13 +1240,31 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     const contextMember = member.sessionId || hermesSessionKey ? member : { ...member, cursor: 0 }
     // GOXF 工作流：阶段提示词由 roomWorkflow.ts 给出，不走 turnPrompt，也不挂工具协议。
     let prompt = stage ? stage.prompt : turnPrompt(room, contextMember, trigger, seat)
+    // GOXF #84 换人接手：新 Bot 第一次发言带交接包（只带一次）。
+    const pack = handoffPack(room, member)
+    if (pack) {
+      prompt = `${pack}\n\n${prompt}`
+      update(room.id, (r) => ({
+        ...r,
+        members: r.members.map((m) => (m.botId === member.botId && m.takeover ? { ...m, takeover: { ...m.takeover, pack: false } } : m))
+      }))
+    }
     // GOXF 群共享背景：只在指纹变了或会话新建/重置时整段注入（roomContext.ts）。
     prompt = withRoomContext(prompt, room, contextMember, sessionId ?? hermesSessionKey, refusesRoomFrame(member.platform))
+    // GOXF #75: the first member asked after a resume hears what the person said meanwhile.
+    const resumed = resumeNotes.get(room.id)
+    if (resumed) {
+      resumeNotes.delete(room.id)
+      prompt = `${resumed}\n\n${prompt}`
+    }
     // GOXF: the administrator (or the 总控 seat) sees what each teammate is doing, so it can summarise and reassign.
     if (!stage && (member.botId === room.coordinatorId || seat)) {
       const team = teamStatusBlock(snapshotMembers(room.members, member.botId))
       if (team) prompt += '\n\n' + team
     }
+    // GOXF 谁在忙：Hark 走普通助手框架，不加。
+    const busy = refusesRoomFrame(member.platform) ? '' : busyLine(busyNow(room.id, member))
+    if (busy) prompt += '\n\n' + busy
     if (refusesRoomFrame(member.platform)) {
       // Hark refuses another app's tool protocol: upstream's plain-language frame (in turnPrompt)
       // plus the hardened workspace portal it can reach with its own web tools.
@@ -942,6 +1279,25 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           'Use paths relative to the workspace directory and use "." for the workspace root (never "/workspace" or "~/workspace"). Available tools: ' +
           JSON.stringify(workspace.tools.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema })))
       }
+    }
+    // GOXF #83 群文件：这位上次发言之后别人产出的文件——平台收得了作附件，收不了改发摘要（roomFiles.ts）。
+    const roomFileList = stage ? [] : turnFiles(roomById(room.id) ?? room, member, trigger)
+    const fileDelivery = roomFileList.length ? await deliverRoomFiles(member.platform, roomFileList) : undefined
+    const fileBlock = fileDelivery ? fileDeliveryBlock(fileDelivery) : ''
+    if (fileBlock) prompt += '\n\n' + fileBlock
+    const outgoingFiles = [
+      ...sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments),
+      ...(fileDelivery?.attach.map((a) => a.attachment) ?? [])
+    ]
+    let filesNoted = false
+    const noteFiles = () => {
+      if (filesNoted || !fileDelivery) return
+      filesNoted = true
+      const notes = fileNotices(fileDelivery, member)
+      if (notes.length) update(room.id, (r) => ({
+        ...r,
+        messages: [...r.messages, ...notes.map((n) => ({ id: createId('post'), author: 'BotArk', notice: true, fileNote: n.kind, text: n.text, createdAt: Date.now() }))]
+      }))
     }
     signal.throwIfAborted()
     signal.addEventListener('abort', cancel, { once: true })
@@ -964,16 +1320,15 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
           workspaceScope: room.id,
           text: prompt,
           replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
-          onAccepted: () => { accepted = true },
-          // GOXF: only the files this platform takes; the rest reach it by name in the prompt.
-          ...(sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments).length
-            ? { attachments: sendableAttachments(member.platform, stage ? stage.attachments : trigger.attachments) }
-            : {}),
+          onAccepted: () => { accepted = true; noteFiles() },
+          // GOXF: only the files this platform takes; the rest reach it by name in the prompt (#83: plus 群文件).
+          ...(outgoingFiles.length ? { attachments: outgoingFiles } : {}),
           signal
         })
         .then(
           (res) => {
             accepted = true
+            noteFiles()
             signal.removeEventListener('abort', onAbort)
             resolve(res)
           },
@@ -984,17 +1339,24 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
         )
     })
     signal.throwIfAborted()
-    const text = joinReplyParts([...replies.values()], postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    // GOXF #67: placeholder bubbles (正在思考… / Thinking…) are not the reply; a reply that is only placeholders is unfinished.
+    const parts = [...replies.values()]
+    const settled = parts.filter((part) => !isTransientReply(part))
+    const joined = joinReplyParts(settled, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    // GOXF 静默：整条只有 [[NO_REPLY]] 不算「没收到回复」；夹带的标记去掉后照常发。
+    const quiet = isQuietReply(joined) && !media.length && widgets.empty
+    const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
     if (!text && !media.length && widgets.empty) {
-      watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-      throw new RoomTurnError(NO_REPLY_ERROR, true)
+      watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
+      // Delivered either way: never resend, the platform may still be writing.
+      throw new RoomTurnError(settled.length < parts.length ? UNFINISHED_REPLY_ERROR : NO_REPLY_ERROR, true)
     }
     const resolvedSessionId = receipt.sessionId || sessionId
     // Upstream #89: a Grok [FINAL] in its own last bubble still ends the round, keeping the bubbles before it.
     const tail = [...incoming.values()].findLast((m) => m.text.trim())?.text
     const finalBubble = member.platform === 'grok' && tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {
-      text, finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
+      text, quiet, finalBubble: quiet ? undefined : finalBubble, sessionId: resolvedSessionId, hermesSessionKey,
       contextFingerprint: roomContextFingerprint(room, member.botId, resolvedSessionId ?? hermesSessionKey) || undefined,
       mediaSource: roomMediaSource([...incoming.values()], member, resolvedSessionId),
       tools: [...tools.values()], media, widgets: widgets.snapshot()
@@ -1003,8 +1365,12 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     if (signal.aborted || error instanceof RoomTurnError) throw error
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
-    if (delivered) watchLateReply(room.id, member, adapter, conversationId, trigger.id)
-    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered)
+    // GOXF #61: sent but never confirmed (timed out, connection dropped) may still have arrived.
+    const uncertain = !delivered && !signal.aborted && failedSendKind(error) === 'uncertain'
+    // A message that may have arrived can still be answered: keep listening for it too.
+    if (delivered || uncertain) watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
+    const kind: FailureKind = signal.aborted || looksLikeAbort(error) ? 'app' : failureKindOf(error)
+    throw new RoomTurnError(turnErrorText(error, signal.aborted), delivered, kind, uncertain)
   } finally {
     unsubscribe()
     clearRoomLive(room.id, member.botId)
@@ -1086,7 +1452,7 @@ function takeSeat(roomId: string, seat: RoomMember): RoomMember {
 /** Who takes over after `member` failed: 总控 for a member, 备用 / best member for a seat. */
 function seatTakeover(
   roomId: string, routing: SeatContext, item: RoomQueueItem, member: RoomMember, detail: string,
-  text: string, failed: ReadonlySet<string>, auto: boolean
+  text: string, failed: ReadonlySet<string>, auto: boolean, kind?: FailureKind
 ): { member: RoomMember; seat?: SeatTurn['seat']; step: RouteStep } | undefined {
   const { seats } = routing
   if (!item.seat) {
@@ -1099,7 +1465,7 @@ function seatTakeover(
   }
   const after = nextSeat({
     failedSeat: item.seat, failed: member, detail, seats, text,
-    profiles: routing.profiles, lastBotId: routing.lastBotId, tried: failed
+    profiles: routing.profiles, lastBotId: routing.lastBotId, tried: failed, kind
   })
   if (!after) return undefined
   const seat = after.step.seat === 'backup' ? takeSeat(roomId, after.member) : after.member
@@ -1111,19 +1477,23 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
   let turns = 0
   return {
     signal, trigger,
+    waitIfPaused: (next) => (runs.get(id)?.pause ? waitIfPaused(id, signal, next.map((m) => m.name)) : undefined),
     room: () => roomById(id),
     isOnline: (m) => isConnectedStatus(useBotStore.getState().accounts?.[m.accountId]?.status),
     lockKey: turnLockKey,
+    // GOXF #69: planned workflow steps (parallel / review / relay hops) are not bot-to-bot auto chat,
+    // so they never count against the room's limit; WORKFLOW_SAFETY_STEPS only stops a runaway.
     claimTurn: (batch) => {
-      const limit = roomById(id)?.limit ?? 0
-      if (turns + batch.length > limit) {
-        setError(id, `已达 ${limit} 轮上限，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
+      if (turns + batch.length > WORKFLOW_SAFETY_STEPS) {
+        setError(id, `工作流已跑了 ${turns} 步，已停下，待回复：${batch.map((m) => '@' + m.name).join('、')}`)
         return false
       }
       turns += batch.length
+      const run = runs.get(id)
+      if (run) run.batch = batch
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: batch.map((m) => m.name).join('、') },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turns, limit } }
+        turnProgress: { ...s.turnProgress, [id]: undefined }
       }))
       return true
     },
@@ -1144,8 +1514,10 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
     },
     post: (member, reply, stage, final) => {
       const r = reply as Awaited<ReturnType<typeof memberReply>>
+      const tagOf = takeoverTag(roomById(id), member.botId)
       const post: RoomMessage = {
         id: createId('post'), author: member.name, authorBotId: member.botId, text: r.text, stage,
+        ...(tagOf ? { takeoverOf: tagOf } : {}),
         ...(final ? { final: true } : {}),
         ...(r.tools?.length ? { tools: r.tools } : {}),
         ...(r.media?.length ? { media: r.media } : {}),
@@ -1160,20 +1532,20 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
           messages: [...room.messages, post],
           members: room.members.map((m) => m.botId === member.botId ? {
             ...m, cursor: r.sessionId || r.hermesSessionKey ? room.messages.length + 1 : 0,
-            sessionId: r.sessionId, hermesSessionKey: r.hermesSessionKey
+            sessionId: r.sessionId, hermesSessionKey: r.hermesSessionKey, ...takeoverTagged(m, tagOf)
           } : m)
         } : room),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
+      considerRoomWebFiles(id, member, post, r.sessionId)
     },
     fail: (member, error) => {
       if (signal.aborted) return
       const detail = error instanceof Error ? error.message : String(error)
-      const delivered = error instanceof RoomTurnError && error.delivered
       const notice: RoomMessage = {
-        id: createId('post'), author: 'BotArk', notice: true, text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+        id: createId('post'), author: 'BotArk', notice: true, text: roomFailureNotice(member.name, turnDelivery(error)), createdAt: Date.now()
       }
-      const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id }
+      const failure = failureRecord(member, detail, error, notice.id)
       update(id, (r) => ({
         ...r,
         messages: [...r.messages.map((m) => m.id === trigger.id
@@ -1181,18 +1553,24 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
           : m), notice]
       }))
     },
-    setError: (text) => setError(id, text)
+    setError: (text) => setError(id, text),
+    quiet: (member, reply) => markQuiet(id, member, reply as Awaited<ReturnType<typeof memberReply>>, trigger.id),
+    notice: (text) => update(id, (r) => ({
+      ...r, messages: [...r.messages, { id: createId('post'), author: 'BotArk', notice: true, text, createdAt: Date.now() }]
+    }))
   }
 }
 
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0 }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
     attachments?: AttachmentMeta[]
+    /** GOXF #83: files another group's handoff brings along (「一起带过去」). */
+    carriedFiles?: CarriedFile[]
     slackDestination?: SlackDestination
     handoff?: RoomMessage['handoff']
     /** false: only post the requirement, nobody starts on it. */
@@ -1201,6 +1579,10 @@ export async function submitBrief(
     followUp?: boolean
     /** GOXF: the post is already in the room (a late reply); start a round with these members on it. */
     continueFrom?: RoomMember[]
+    /** GOXF #69: resume exactly these queued turns (the members waiting when the limit card was shown); counting starts over. */
+    resumeQueue?: RoomQueueItem[]
+    /** GOXF #77: member turns allowed past 本群每天 / 单轮最长 (「放行这一次」 = 1). */
+    budgetPass?: number
   } = {}
 ) {
   reconcileRooms(id)
@@ -1211,10 +1593,34 @@ export async function submitBrief(
     id: messageId, author, text, createdAt: Date.now(),
     ...(references.length ? { references } : {}),
     ...(attachments.length ? { attachments } : {}),
+    ...(carriedFiles.length ? { carriedFiles } : {}),
     ...(handoff ? { handoff } : {})
   }
   if (!start) {
+    expireRoundCap(id)
     update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
+    return
+  }
+  // GOXF #75: 「暂停」「继续」typed as the whole message control the round and reach no member.
+  const running = runs.get(id)
+  const control = author === 'User' && !attachments.length && !references.length && !continueFrom ? parseChatControl(text) : undefined
+  if (control === 'pause' || (control === 'resume' && running?.pause)) {
+    const done = control === 'pause' ? pauseRoom(id) : resumeRoom(id)
+    const note = control === 'pause'
+      ? done ? PAUSED_NOTE : running?.pause ? '已经是暂停状态。发「继续」接着做。' : '现在没有进行中的任务，不用暂停。'
+      : '已继续。'
+    update(id, (r) => ({ ...r, messages: [...r.messages, message, { id: createId('post'), author: 'BotArk', notice: true, text: note, createdAt: Date.now() }] }))
+    return
+  }
+  // GOXF #75: while paused, what the person types waits for the resume instead of stopping the round.
+  if (running?.pause && !continueFrom) {
+    running.pause.posts.push(message)
+    const queued = running.pause.posts.length
+    useRooms.setState((s) => {
+      const held = s.paused?.[id]
+      return held ? { paused: { ...s.paused, [id]: { ...held, queued } } } : {}
+    })
+    update(id, (r) => ({ ...r, messages: [...r.messages, message] }))
     return
   }
   const live = followUp ? runs.get(id) : undefined
@@ -1227,7 +1633,7 @@ export async function submitBrief(
     live.queue.splice(0, live.queue.length, { member: target, trigger: message }, ...rest)
     return
   }
-  stopRoom(id)
+  stopRoom(id, Boolean(continueFrom || resumeQueue?.length))
   setError(id)
   const controller = new AbortController()
   let finish!: () => void
@@ -1237,7 +1643,7 @@ export async function submitBrief(
   const signal = controller.signal
   runs.set(id, run)
   try {
-    const existing = continueFrom && room.messages.find((m) => m.id === messageId)
+    const existing = (continueFrom || resumeQueue?.length) && room.messages.find((m) => m.id === messageId)
     if (existing) update(id, (r) => ({ ...r, finalId: undefined }))
     else update(id, (r) => ({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
     const coordinator = room.members.find((m) => m.botId === room.coordinatorId)
@@ -1250,12 +1656,12 @@ export async function submitBrief(
     // GOXF「谁来答」: only for rooms without the older per-room / global administrator.
     const routing: SeatContext | undefined = existing || coordinator || isGlobalAdmin(room) ? undefined : seatContext(room)
     const routeId = message.id
-    const initial: RoomMember[] = existing ? [...continueFrom] : coordinator ? [coordinator] : []
+    const initial: RoomMember[] = existing ? [...(continueFrom ?? [])] : coordinator ? [coordinator] : []
     let initialSeat: Pick<RoomQueueItem, 'seat' | 'why'> = {}
     if (routing) {
       const decision = decideRoute({
         text, references, members: room.members, profiles: routing.profiles, lastBotId: routing.lastBotId,
-        auto: room.mode === 'auto', seats: routing.seats
+        auto: room.mode === 'auto', seats: routing.seats, simple: room.routeMode === 'simple'
       })
       if (decision.kind === 'members') {
         initial.push(...decision.members)
@@ -1275,7 +1681,7 @@ export async function submitBrief(
         ?? room.members[0]
       if (first) initial.push(first)
     }
-    const queue: RoomQueueItem[] =
+    const queue: RoomQueueItem[] = existing && resumeQueue?.length ? [...resumeQueue] :
       initial.map((member) => ({ member, trigger: existing || message, ...(existing ? { handoff: existing } : {}), ...initialSeat }))
     run.queue = queue
     if (room.members.length === 0) {
@@ -1285,7 +1691,7 @@ export async function submitBrief(
     if (!queue.length && room.mode === 'manual') {
       setError(
         id,
-        `当前为「手动 @」模式，请用 @成员名 指定回复的成员（如 @${room.members[0]?.name ?? '成员'}）`
+        `当前为「手动派人」模式，请用 @成员名 指定回复的成员（如 @${room.members[0]?.name ?? '成员'}）`
       )
       return
     }
@@ -1293,17 +1699,41 @@ export async function submitBrief(
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
     const freshRetried = new Set<string>()
+    const memoryCalls = new Map<string, number>()
+    // GOXF #69: only bot-to-bot auto chat counts (a member @-ing / handing off to another, the 总控's follow-ups
+    // after a failure). The person's message and a member continuing after its own tool result are free.
+    let auto = 0
+    // GOXF #77: 单轮最长 counts from here; 「放行这一次」 lets `pass` turns through the budget.
+    const roundStart = Date.now()
+    let pass = budgetPass
+    useRooms.setState((s) => ({ roundUsage: { ...s.roundUsage, [id]: { startedAt: roundStart, sent: 0 } } }))
     for (let turn = 0; queue.length; turn++) {
+      // Only await while paused: an extra await here would let a Stop slip in before the first send.
+      if (runs.get(id)?.pause) await waitIfPaused(id, signal, queue[0] ? [queue[0].member.name] : undefined)
+      if (!queue.length) break
       const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
       const previous = pendingTurns.get(pendingKey)
       if (previous) await previous.catch(() => {})
       signal.throwIfAborted()
       const current = roomById(id)
       if (!current) break
-      if (turn >= current.limit) {
-        setError(id, `已达 ${current.limit} 轮上限，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
+      const counts = isAutoTurn(queue[0]!)
+      if (turn >= RUN_SAFETY_TURNS) {
+        setError(id, `本次已跑了 ${turn} 步，已停下，待回复：${queue.map(({ member }) => '@' + member.name).join('、')}`)
         break
       }
+      if (counts && auto >= current.limit) {
+        // GOXF #69: a card with 「继续 / 调高并继续」 instead of an error line.
+        showRoundCap(id, current, queue, destination)
+        break
+      }
+      const budget = dailyCapReached(current) ? 'daily' as const : roundMinutesReached(current, roundStart) ? 'minutes' as const : undefined
+      if (budget && pass <= 0) {
+        showRoundCap(id, current, queue, destination, budget)
+        break
+      }
+      if (budget) pass--
+      if (counts) auto++
       const next = queue.shift()!
       const member = current.members.find((m) => m.botId === next.member.botId)
       if (!member) continue
@@ -1312,15 +1742,17 @@ export async function submitBrief(
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
-        turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit: current.limit } }
+        turnProgress: { ...s.turnProgress, [id]: { turn: auto, limit: current.limit } }
       }))
       const postId = createId('post')
       const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
       const pending = memberReply(current, member, next.trigger, signal, seatTurn)
       pendingTurns.set(pendingKey, pending)
       let reply: Awaited<typeof pending>
+      const sentAt = Date.now()
       try {
         reply = await pending
+        noteUsage(id, member.botId, { waitMs: Date.now() - sentAt })
       } catch (error) {
         signal.throwIfAborted()
         // GOXF: Hark refused this member's project (403 forbidden: deleted, archived or not
@@ -1330,19 +1762,23 @@ export async function submitBrief(
           update(id, (r) => ({ ...r, members: r.members.map((m) => m.botId === member.botId ? { ...m, ...freshRoomSession(m.platform) } : m) }))
           queue.unshift({ ...next, member: { ...member, ...freshRoomSession(member.platform) } })
           turn--
+          if (isAutoTurn(next)) auto--
           continue
         }
+        noteUsage(id, member.botId, 'failed')
         if (isCoordinator) throw error
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)
         const delivered = error instanceof RoomTurnError && error.delivered
+        // GOXF #66: errors thrown before sending (busy, left the room) are the app's own.
+        const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
-          text: roomFailureNotice(member.name, delivered), createdAt: Date.now()
+          text: roomFailureNotice(member.name, turnDelivery(error)), createdAt: Date.now()
         }
         // GOXF: a human message shows who did not answer under itself, with 再发一次.
         if (isHumanRoomMessage(next.trigger)) {
-          const failure = { botId: member.botId, name: member.name, error: detail, delivered, noticeId: notice.id }
+          const failure = failureRecord(member, detail, error, notice.id)
           update(id, (r) => ({
             ...r,
             messages: r.messages.map((m) => m.id === next.trigger.id
@@ -1350,10 +1786,12 @@ export async function submitBrief(
               : m)
           }))
         } else {
-          setError(id, `@${member.name}：${detail}`)
+          // GOXF #66: 平台原文只进日志，群里只用白名单文字；应用自己的报错照原文。
+          if (kind !== 'app') console.warn('[rooms] member turn failed', member.name, detail)
+          setError(id, `@${member.name}：${kind === 'app' ? detail : FAILURE_LABEL[kind]}`)
         }
         // A delivered turn was read: move the cursor so the next turn does not resend the same history.
-        const read = (delivered || detail === NO_REPLY_ERROR) && member.sessionId
+        const read = (delivered || detail === NO_REPLY_ERROR || detail === UNFINISHED_REPLY_ERROR) && member.sessionId
         update(id, (r) => ({
           ...r,
           messages: [...r.messages, notice],
@@ -1362,10 +1800,12 @@ export async function submitBrief(
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
           // GOXF「谁来答」: a stalled member goes to the 总控; a failed seat to the next seat.
-          const takeover = seatTakeover(id, routing, next, member, detail, text, failed, room.mode === 'auto')
+          const takeover = seatTakeover(id, routing, next, member, detail, text, failed, room.mode === 'auto', kind)
           if (takeover && !isQueued(takeover.member.botId)) {
             addRoute(id, routeId, takeover.step)
             queue.unshift({ member: takeover.member, trigger: next.trigger, seat: takeover.seat, why: routeWhy(takeover.step) })
+          } else if (!takeover && next.seat && !queue.length) {
+            setError(id, `${next.seat === 'backup' ? '备用总控' : '总控'} @${member.name} ${FAILURE_LABEL[kind]}，没有匹配的成员接手，请 @ 一位成员`)
           }
         }
         continue
@@ -1373,6 +1813,34 @@ export async function submitBrief(
         if (pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
       }
       signal.throwIfAborted()
+      // GOXF 静默：只回了 [[NO_REPLY]]，不发、不算失败，记在本轮「谁来答」那行。
+      if (reply.quiet) {
+        markQuiet(id, member, reply, routeId)
+        continue
+      }
+      // GOXF #98：回给另一位成员的整条客套话——折成一行灰字，不派人、不进上下文、不计 #69 次数。
+      const courtesyRoom = roomById(id)
+      if (courtesyApplies({
+        triggerFromBot: Boolean(next.trigger.authorBotId), triggerText: next.trigger.text,
+        toCoordinator: Boolean(courtesyRoom?.coordinatorId && courtesyRoom.coordinatorId !== member.botId)
+      }) && !reply.finalBubble && !reply.media.length && !hasWidgets(reply.widgets) &&
+        !reply.tools.length && isCourtesyReply(reply.text)) {
+        const courtesy: RoomMessage = {
+          id: postId, author: member.name, authorBotId: member.botId, text: reply.text.trim(), courtesy: true, createdAt: Date.now()
+        }
+        useRooms.setState((s) => ({
+          rooms: s.rooms.map((r) => r.id === id ? {
+            ...r,
+            messages: [...r.messages, courtesy],
+            members: r.members.map((m) => m.botId === member.botId ? {
+              ...m, cursor: reply.sessionId || reply.hermesSessionKey ? r.messages.length + 1 : 0,
+              sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+            } : m)
+          } : r),
+          liveReplies: { ...s.liveReplies, [id]: undefined }
+        }))
+        continue
+      }
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
@@ -1385,16 +1853,20 @@ export async function submitBrief(
         ? [done ? '[FINAL]' : '', reply.text.slice(0, -reply.finalBubble.length).trimEnd(),
             done ? stripFinalPrefix(classified.text) : classified.text].filter(Boolean).join('\n\n')
         : classified.text
+      const tagOf = toolRequest ? undefined : takeoverTag(latest, member.botId)
       const post: RoomMessage = {
         id: postId,
         author: member.name,
         authorBotId: member.botId,
+        ...(tagOf ? { takeoverOf: tagOf } : {}),
         ...(done ? { final: true } : {}),
         ...(toolRequest ? { localOnly: true } : {}),
         text: postText,
         ...(reply.tools.length ? { tools: reply.tools } : {}),
         ...(reply.media.length ? { media: reply.media } : {}),
         ...(reply.mediaSource ? { mediaSource: reply.mediaSource } : {}),
+        ...(classified.kind === 'post' && classified.blocked?.length ? { handoffBlocked: classified.blocked } : {}),
+        ...(classified.kind === 'post' && classified.capped?.length ? { handoffCapped: classified.capped } : {}),
         ...reply.widgets,
         createdAt: Date.now()
       }
@@ -1402,9 +1874,11 @@ export async function submitBrief(
       const cursor = reply.sessionId || reply.hermesSessionKey ? latest.messages.length + Number(appendPost) : 0
       const storedMember = currentMembers.get(member.botId)
       const members = storedMember && (storedMember.cursor !== cursor || storedMember.sessionId !== reply.sessionId ||
-        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.contextFingerprint !== reply.contextFingerprint)
+        storedMember.hermesSessionKey !== reply.hermesSessionKey || storedMember.contextFingerprint !== reply.contextFingerprint ||
+        (tagOf && appendPost))
         ? latest.members.map((m) => m === storedMember ? {
-          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint
+          ...m, cursor, sessionId: reply.sessionId, hermesSessionKey: reply.hermesSessionKey, contextFingerprint: reply.contextFingerprint,
+          ...takeoverTagged(m, appendPost ? tagOf : undefined)
         } : m)
         : latest.members
       useRooms.setState((s) => ({
@@ -1416,8 +1890,37 @@ export async function submitBrief(
         } : r),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
+      if (appendPost) considerRoomWebFiles(id, member, post, reply.sessionId)
       // A follow-up typed during this turn still gets its answer.
       if (done && !queue.some(({ trigger }) => isHumanRoomMessage(trigger))) break
+      // GOXF 群记忆：room_memory.* 在本地查，不弹批准、不占轮数，结果只回给这位成员。
+      const memoryTool = toolRequest ? (() => { try { return requestedTool(post.text) } catch { return undefined } })() : undefined
+      if (memoryTool && isRoomMemoryTool(memoryTool.name)) {
+        const used = (memoryCalls.get(member.botId) ?? 0) + 1
+        memoryCalls.set(member.botId, used)
+        let resultText: string
+        let hitCount: number | undefined
+        try {
+          if (used > MEMORY_CALLS_PER_TURN) {
+            resultText = `本轮查询次数已用完（每轮最多 ${MEMORY_CALLS_PER_TURN} 次），请用已有信息继续。`
+          } else {
+            const found = runRoomMemoryQuery(latest, memoryTool.name, memoryTool.args)
+            resultText = found.text
+            hitCount = found.count
+          }
+        } catch (error) {
+          resultText = `群记忆查询失败：${error instanceof Error ? error.message : String(error)}`
+        }
+        signal.throwIfAborted()
+        const result: RoomMessage = {
+          id: createId('post'), author: 'Tool', text: resultText, createdAt: Date.now(),
+          localOnly: true, privateTo: member.botId,
+          references: [{ label: 'Requested tool', text: memoryCallLabel(member, memoryTool.name, memoryTool.args, hitCount) }]
+        }
+        update(id, (r) => ({ ...r, messages: [...r.messages, result] }))
+        queue.unshift({ member, trigger: result })
+        continue
+      }
       if (toolRequest) {
         let resultText: string
         let toolFailed = false
@@ -1427,8 +1930,8 @@ export async function submitBrief(
           const tool = requestedTool(post.text)
           if (!tool) throw new Error('无效的工具请求')
           requestedToolName = tool.name
-          if (turn + 1 >= latest.limit) {
-            setError(id, `已达 ${latest.limit} 轮上限，工具 ${tool.name} 尚未执行。`)
+          if (turn + 1 >= RUN_SAFETY_TURNS) {
+            setError(id, `本次已跑了 ${turn + 1} 步，工具 ${tool.name} 尚未执行。`)
             break
           }
           const bridge = getBridge()?.workspace
@@ -1456,7 +1959,7 @@ export async function submitBrief(
           queue.unshift({ member, trigger: result })
         } else if (coordinator && !isCoordinator) {
           if (!isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: result })
-        } else if (!queue.length && turn + 1 < latest.limit && !toolRecovery.has(member.botId)) {
+        } else if (!queue.length && turn + 1 < RUN_SAFETY_TURNS && !toolRecovery.has(member.botId)) {
           toolRecovery.add(member.botId)
           queue.push({ member, trigger: result })
         }
@@ -1479,7 +1982,9 @@ export async function submitBrief(
   } finally {
     if (runs.get(id) === run) {
       runs.delete(id)
+      resumeNotes.delete(id)
       useRooms.setState((s) => ({
+        paused: { ...s.paused, [id]: undefined },
         speakers: { ...s.speakers, [id]: undefined },
         turnProgress: { ...s.turnProgress, [id]: undefined },
         liveTools: { ...s.liveTools, [id]: undefined }
