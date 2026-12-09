@@ -4,7 +4,7 @@ import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { Button } from '@/components/ui/Button'
 import { NumberStepper } from '@/components/ui/Controls'
 import { continueRoundCap, useRooms } from './roomStore'
-import { roundCapLive, roundCapRaise, roundStripText, type RoomRoundCap } from './roundCap'
+import { roundCapLive, roundCapRaise, roundCapText, roundStripText, type RoomRoundCap } from './roundCap'
 
 /**
  * GOXF #69 (v39-room-cap): under the message where members' auto chat hit the limit.
@@ -20,7 +20,7 @@ export function RoomRoundCapCard({ roomId, afterId }: { roomId: string; afterId:
 function RoundCapCard({ roomId, cap }: { roomId: string; cap: RoomRoundCap }) {
   useDesktopLocale()
   const live = useRooms((s) => roundCapLive(cap, s.rooms.find((r) => r.id === roomId)?.messages ?? [], Boolean(s.speakers[roomId])))
-  const raise = roundCapRaise(cap.limit)
+  const raise = roundCapRaise(cap.limit, cap.kind)
   const [limit, setLimit] = useState(raise?.initial ?? cap.limit)
   return (
     <div role="status" className="mx-auto w-full max-w-[780px] animate-veil-in">
@@ -28,7 +28,7 @@ function RoundCapCard({ roomId, cap }: { roomId: string; cap: RoomRoundCap }) {
         <div className="flex items-start gap-2">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-status-attention" aria-hidden />
           <div className="min-w-0 flex-1 text-[13px] text-ink">
-            {desktopCopy('成员之间已自动来回 {0} 次（上限），已停下。', 'Members went back and forth {0} times (the limit) and stopped.', [cap.limit])}
+            {roundCapText(cap)}
             {cap.waiting.length > 0 && (
               <div className="mt-0.5 text-[12px] text-ink-muted">
                 {desktopCopy('待回复：{0}', 'Waiting to reply: {0}', [cap.waiting.map((n) => '@' + n).join('、')])}
@@ -39,12 +39,12 @@ function RoundCapCard({ roomId, cap }: { roomId: string; cap: RoomRoundCap }) {
         {live ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" onClick={() => void continueRoundCap(roomId, cap.id)}>
-              {desktopCopy('继续', 'Continue')}
+              {cap.kind ? desktopCopy('放行这一次', 'Allow once') : desktopCopy('继续', 'Continue')}
             </Button>
             {raise && (
               <div className="flex items-center gap-1.5">
                 <NumberStepper value={limit} onChange={setLimit} min={raise.min} max={raise.max}
-                  suffix={desktopCopy('次', '')} aria-label={desktopCopy('新上限', 'New limit')} />
+                  suffix={cap.kind === 'daily' ? desktopCopy('条', '') : cap.kind === 'minutes' ? desktopCopy('分钟', ' min') : desktopCopy('次', '')} aria-label={desktopCopy('新上限', 'New limit')} />
                 <Button size="sm" onClick={() => void continueRoundCap(roomId, cap.id, limit)}>
                   {desktopCopy('调高并继续', 'Raise and continue')}
                 </Button>

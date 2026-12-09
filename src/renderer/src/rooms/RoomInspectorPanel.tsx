@@ -57,6 +57,7 @@ import { latestMemberFailures } from './memberFailure'
 import { failureAdvice } from './failureKind'
 import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
 import { RoomHourlyCapSetting } from './RoomHourlyCapSetting'
+import { RoomBudgetSettings, RoomUsageSection } from './RoomUsageBudget'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff'
 
@@ -213,8 +214,11 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                     />
                   </div>
                   <RoomHourlyCapSetting room={room} />
+                  <RoomBudgetSettings room={room} />
                 </div>
               </Section>
+
+              <RoomUsageSection room={room} />
 
               <Section title={busyCount ? desktopCopy("成员 · {0} 位在忙", "Members · {0} busy", [String(busyCount)]) : desktopCopy("成员", "Members")} count={room.members.length} flush
                 action={<IconButton size="sm" label={isGlobalAdmin(room) ? '管理员调度自动同步 Bot 列表' : '添加成员'}

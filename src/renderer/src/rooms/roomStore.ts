@@ -5,6 +5,7 @@ import { isTransientReply } from './transientReply'
 import { courtesyApplies, isCourtesyReply } from './courtesyReply'
 import { normalizeHandoffAllow } from './handoffAllow'
 import { normalizeHourlyCap } from './hourlyCap'
+import { dailyCapReached, normalizeDailyCap, normalizeRoundMinutes, normalizeUsage, recordUsage, roundMinutesReached } from './usage'
 import { QUIET_MARKER, busyLine, busyMembers, isQuietReply, stripQuietMarker } from './quietReply'
 import { parseChatControl } from './chatControl'
 import { decideRoute, nextSeat, routeWhy, type RouteStep } from './roomCoordinator'
@@ -84,6 +85,8 @@ interface RoomState {
   errors: Record<string, string | undefined>
   /** GOXF #69: the 「继续 / 调高并继续」 card of the round that stopped at the auto chat limit, per room (memory only). */
   roundCaps: Record<string, RoomRoundCap | undefined>
+  /** GOXF #77: the latest round per room — when it started and how many member turns it sent (memory only). */
+  roundUsage?: Record<string, { startedAt: number; sent: number } | undefined>
   /** GOXF #75: the room's paused run, for the status strip (not saved; a restart drops the run anyway). */
   paused?: Record<string, RoomPause | undefined>
 }
@@ -199,6 +202,9 @@ export const useRooms = create<RoomState>()(
                 memberRoles: normalizeMemberRoles(r.memberRoles),
                 handoffAllow: normalizeHandoffAllow(r.handoffAllow),
                 hourlyCap: normalizeHourlyCap(r.hourlyCap),
+                dailyCap: normalizeDailyCap(r.dailyCap),
+                roundMinutes: normalizeRoundMinutes(r.roundMinutes),
+                usage: normalizeUsage(r.usage),
                 sharedSkills: normalizeSharedSkills(r.sharedSkills),
                 sharedContext: normalizeSharedContext(r.sharedContext),
                 topicStartId: typeof r.topicStartId === 'string' ? r.topicStartId : undefined,
@@ -230,13 +236,26 @@ export function isAutoTurn(item: { trigger: RoomMessage }): boolean {
 }
 
 /** GOXF #69: stop at the limit with a card (who is waiting, 继续 / 调高并继续) and keep the queue for it. */
-function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slackDestination?: SlackDestination) {
+function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slackDestination?: SlackDestination, kind?: RoomRoundCap['kind']) {
   const capId = createId('cap')
   const waiting = [...new Set(queue.map(({ member }) => member.name))]
   const afterId = roomById(id)?.messages.at(-1)?.id
   bumpRelayGeneration(id, 'cap')
   capQueues.set(id, { capId, queue: [...queue], slackDestination })
-  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: { id: capId, limit: room.limit, waiting, afterId } } }))
+  useRooms.setState((s) => ({ roundCaps: { ...s.roundCaps, [id]: {
+    id: capId, waiting, afterId,
+    ...(kind === 'daily' ? { kind, limit: room.dailyCap ?? 0 } : kind === 'minutes' ? { kind, limit: room.roundMinutes ?? 0 } : { limit: room.limit })
+  } } }))
+}
+
+/** GOXF #77: count one member turn in the room's usage (saved) and the current round (memory). */
+function noteUsage(id: string, botId: string, turn: { waitMs: number } | 'failed') {
+  update(id, (r) => ({ ...r, usage: recordUsage(r.usage, botId, turn) }))
+  if (turn === 'failed') return
+  useRooms.setState((s) => {
+    const round = s.roundUsage?.[id]
+    return round ? { roundUsage: { ...s.roundUsage, [id]: { ...round, sent: round.sent + 1 } } } : {}
+  })
 }
 
 /**
@@ -255,10 +274,14 @@ export async function continueRoundCap(id: string, capId: string, raiseTo?: numb
     if (cap?.id === capId) expireRoundCap(id)
     return false
   }
-  if (raiseTo !== undefined) updateRoomConfig(id, { limit: raiseTo })
+  if (raiseTo !== undefined) {
+    updateRoomConfig(id, cap.kind === 'daily' ? { dailyCap: raiseTo } : cap.kind === 'minutes' ? { roundMinutes: raiseTo } : { limit: raiseTo })
+  }
   const anchor = room.messages.at(-1)!
   await submitBrief(id, anchor.text || '…', {
-    author: anchor.author, messageId: anchor.id, resumeQueue: pending.queue, slackDestination: pending.slackDestination
+    author: anchor.author, messageId: anchor.id, resumeQueue: pending.queue, slackDestination: pending.slackDestination,
+    // GOXF #77 「放行这一次」: the waiting member gets one turn past the budget, then it stops again.
+    ...(cap.kind && raiseTo === undefined ? { budgetPass: 1 } : {})
   })
   return true
 }
@@ -641,7 +664,7 @@ export function togglePinRoom(id: string) {
 
 export function updateRoomConfig(
   id: string,
-  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode' | 'hourlyCap'>>
+  patch: Partial<Pick<CollabRoom, 'mode' | 'limit' | 'workflow' | 'relayHops' | 'routeMode' | 'hourlyCap' | 'dailyCap' | 'roundMinutes'>>
 ) {
   update(id, (r) => ({
     ...r,
@@ -649,6 +672,8 @@ export function updateRoomConfig(
     ...('workflow' in patch ? { workflow: storedWorkflow(patch.workflow) } : {}),
     ...('relayHops' in patch ? { relayHops: clampRelayHops(patch.relayHops) } : {}),
     ...('hourlyCap' in patch ? { hourlyCap: normalizeHourlyCap(patch.hourlyCap) } : {}),
+    ...('dailyCap' in patch ? { dailyCap: normalizeDailyCap(patch.dailyCap) } : {}),
+    ...('roundMinutes' in patch ? { roundMinutes: normalizeRoundMinutes(patch.roundMinutes) } : {}),
     ...(patch.mode && !isGlobalAdmin(r) ? { mode: patch.mode, coordinatorId: undefined, adminScope: undefined } : {}),
     ...(patch.limit !== undefined
       ? { limit: Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(patch.limit))) }
@@ -1456,7 +1481,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0 }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
@@ -1471,6 +1496,8 @@ export async function submitBrief(
     continueFrom?: RoomMember[]
     /** GOXF #69: resume exactly these queued turns (the members waiting when the limit card was shown); counting starts over. */
     resumeQueue?: RoomQueueItem[]
+    /** GOXF #77: member turns allowed past 本群每天 / 单轮最长 (「放行这一次」 = 1). */
+    budgetPass?: number
   } = {}
 ) {
   reconcileRooms(id)
@@ -1590,6 +1617,10 @@ export async function submitBrief(
     // GOXF #69: only bot-to-bot auto chat counts (a member @-ing / handing off to another, the 总控's follow-ups
     // after a failure). The person's message and a member continuing after its own tool result are free.
     let auto = 0
+    // GOXF #77: 单轮最长 counts from here; 「放行这一次」 lets `pass` turns through the budget.
+    const roundStart = Date.now()
+    let pass = budgetPass
+    useRooms.setState((s) => ({ roundUsage: { ...s.roundUsage, [id]: { startedAt: roundStart, sent: 0 } } }))
     for (let turn = 0; queue.length; turn++) {
       // Only await while paused: an extra await here would let a Stop slip in before the first send.
       if (runs.get(id)?.pause) await waitIfPaused(id, signal, queue[0] ? [queue[0].member.name] : undefined)
@@ -1610,6 +1641,12 @@ export async function submitBrief(
         showRoundCap(id, current, queue, destination)
         break
       }
+      const budget = dailyCapReached(current) ? 'daily' as const : roundMinutesReached(current, roundStart) ? 'minutes' as const : undefined
+      if (budget && pass <= 0) {
+        showRoundCap(id, current, queue, destination, budget)
+        break
+      }
+      if (budget) pass--
       if (counts) auto++
       const next = queue.shift()!
       const member = current.members.find((m) => m.botId === next.member.botId)
@@ -1626,8 +1663,10 @@ export async function submitBrief(
       const pending = memberReply(current, member, next.trigger, signal, seatTurn)
       pendingTurns.set(pendingKey, pending)
       let reply: Awaited<typeof pending>
+      const sentAt = Date.now()
       try {
         reply = await pending
+        noteUsage(id, member.botId, { waitMs: Date.now() - sentAt })
       } catch (error) {
         signal.throwIfAborted()
         // GOXF: Hark refused this member's project (403 forbidden: deleted, archived or not
@@ -1640,6 +1679,7 @@ export async function submitBrief(
           if (isAutoTurn(next)) auto--
           continue
         }
+        noteUsage(id, member.botId, 'failed')
         if (isCoordinator) throw error
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)

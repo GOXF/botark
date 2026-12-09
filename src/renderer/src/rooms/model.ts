@@ -10,6 +10,7 @@ import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
 import { allowPromptLine, splitByAllow } from './handoffAllow'
 import { splitByHourly, type CappedHandoff } from './hourlyCap'
+import type { RoomUsageDay } from './usage'
 import { TASK_RULE, assignerCheckSection, receiverTaskSection } from './taskContract'
 import { QUIET_LINE } from './quietReply'
 
@@ -135,6 +136,12 @@ export interface CollabRoom {
   handoffAllow?: Record<string, string[]>
   /** GOXF 每人每小时上限：没有 = 不限；N = 每位成员最近 60 分钟最多回 N 条（hourlyCap.ts）。 */
   hourlyCap?: number
+  /** GOXF #77 本群每天最多发出 N 条：没有 = 不限（usage.ts）。 */
+  dailyCap?: number
+  /** GOXF #77 单轮最长 T 分钟：没有 = 不限。 */
+  roundMinutes?: number
+  /** GOXF #77 每天每位成员发出 / 等待 / 失败，只在本机，保留 30 天。 */
+  usage?: RoomUsageDay[]
   sharedSkills?: SharedSkill[]
   /** 群背景文字，上限 8000 字。 */
   sharedContext?: string
