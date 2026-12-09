@@ -46,7 +46,8 @@ import {
   setWorkspacePortalTunnelEnabled,
   stopWorkspacePortals
 } from './workspacePortal'
-import { registerWorkspaceIpc, stopWorkspaces } from './hub'
+import { registerWorkspaceIpc, setSshConnectorForTests, stopWorkspaces } from './hub'
+import { FakeFs, fakeServer } from './sftpFake.testkit'
 
 const sender = { mainFrame: {} }
 const win = { webContents: sender }
@@ -169,6 +170,25 @@ describe('workspace portal', () => {
     expect(writeEnv.status).toBe(403)
     expect(mocks.confirm).not.toHaveBeenCalled()
     expect(await readFile(join(root, '.env'), 'utf-8')).toBe('SECRET_TOKEN=supersecret\n')
+  })
+
+  it('GOXF #78: routes an SSH-bound scope to the SFTP backend and refuses writes while it is read-only', async () => {
+    const server = fakeServer(new FakeFs().file('/srv/app/notes.txt', 'remote portal\n').file('/srv/app/.env', 'SECRET=1\n'))
+    setSshConnectorForTests(server.connector, { idleMs: 0 })
+    const ssh = { host: '10.0.8.21', port: 22, username: 'ro', auth: 'password', password: 'pw-SECRET', root: '/srv/app', readOnly: true }
+    const first = (await workspaceOp('room-ssh', { op: 'bindSsh', ssh })) as { pendingHost?: { fingerprint: string } }
+    await workspaceOp('room-ssh', { op: 'bindSsh', ssh: { ...ssh, trustFingerprint: first.pendingHost!.fingerprint } })
+    const state = await portalRequest({ op: 'open', scope: 'room-ssh' })
+    expect(state.running).toBe(true)
+    expect(state.root).toBe('SSH：10.0.8.21:/srv/app')
+    const tok = tokenOf(state)
+    expect(await (await fetch(`${state.localUrl}/raw?path=notes.txt&token=${tok}`)).text()).toContain('remote portal')
+    expect((await fetch(`${state.localUrl}/raw?path=.env&token=${tok}`)).status).toBe(403)
+    mocks.confirm.mockClear()
+    const write = await fetch(`${state.localUrl}/write`, { method: 'POST', body: new URLSearchParams({ path: 'x.txt', text: 'no', token: tok }) })
+    expect(write.status).toBe(400)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(server.fs.text('/srv/app/x.txt')).toBeUndefined()
   })
 
   it('rejects requests without a valid token', async () => {

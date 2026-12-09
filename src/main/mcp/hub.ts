@@ -16,6 +16,13 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } fr
 import { parseDocument } from 'yaml'
 import {
   WORKSPACE_CHANNEL,
+  WORKSPACE_FILES_CHANNEL,
+  WORKSPACE_PEEK_MAX_BYTES,
+  type SshBindInput,
+  type WorkspaceFileEntry,
+  type WorkspaceFilesRequest,
+  type WorkspaceFilesResult,
+  type WorkspaceSourceView,
   type DetectedMcpConfig,
   type McpConfigScope,
   type McpServerConfigInput,
@@ -50,7 +57,21 @@ import {
   savePersistedServersBatch,
   saveScopeDirectory
 } from './mcpStore'
-import { fileTools, workspaceFile } from './workspaceFiles'
+import { fileTools, fileToolsFor, localTree, WRITE_TOOLS, workspaceFile } from './workspaceFiles'
+import { grepTreeHits } from './workspaceGrep'
+import { HostKeyError, sshLabel, SshSession, type HostKeyInfo, type SshConnector, type SshSecrets } from './sshWorkspace'
+import { ssh2Connector } from './sshConnector'
+import {
+  decryptSecrets,
+  encryptSecrets,
+  knownHostSync,
+  loadSources,
+  removeScopeSources,
+  saveLocalReadOnly,
+  saveSshSource,
+  trustHost,
+  type StoredSshSource
+} from './workspaceSources'
 
 const GLOBAL_SCOPE = '__global__'
 const CONNECT_TIMEOUT_MS = process.env['VITEST'] ? 2_500 : 12_000
@@ -84,8 +105,21 @@ interface External {
   closing?: Promise<void>
 }
 
+interface SshState {
+  stored: StoredSshSource
+  session: SshSession
+  status: WorkspaceSourceView['status']
+  error?: string
+  known?: HostKeyInfo
+  presented?: HostKeyInfo
+}
+
 interface Binding {
   root?: string
+  /** GOXF #78: an SSH server instead of a local folder (never both). */
+  ssh?: SshState
+  /** GOXF #78: local folders are writable by default; this switch hides write / patch. */
+  readOnly?: boolean
   trusted: boolean
   revision: number
   servers: Map<string, External>
@@ -152,6 +186,8 @@ async function ensureHydrated(): Promise<void> {
         )
       }
     }
+    const sources = await loadSources()
+    if (generation !== registryGeneration) throw new Error('工作区已关闭')
     for (const [scopeId, stored] of reg.scopes) {
       const binding = getOrCreateBinding(scopeId)
       if (!binding.root && stored.directory) {
@@ -167,8 +203,137 @@ async function ensureHydrated(): Promise<void> {
         }
       }
     }
+    for (const [scopeId, stored] of sources.ssh) {
+      const binding = getOrCreateBinding(scopeId)
+      if (!binding.root && !binding.ssh) binding.ssh = sshState(stored)
+    }
+    for (const [scopeId, readOnly] of sources.localReadOnly) {
+      const binding = scopes.get(scopeId)
+      if (binding) binding.readOnly = readOnly
+    }
     hydrated = true
   })
+}
+
+/* ───────────── GOXF #78 资料来源（本机目录 / SSH） ───────────── */
+
+let sshConnector: SshConnector = ssh2Connector
+let sshTimeoutMs: number | undefined
+let sshIdleMs: number | undefined
+
+/** Test hook: drive the SSH backend with an in-memory SFTP fake. */
+export function setSshConnectorForTests(connector: SshConnector, options?: { timeoutMs?: number; idleMs?: number }): void {
+  sshConnector = connector
+  sshTimeoutMs = options?.timeoutMs
+  sshIdleMs = options?.idleMs
+}
+
+function sshState(stored: StoredSshSource): SshState {
+  const session = new SshSession(
+    { host: stored.host, port: stored.port, username: stored.username, root: stored.root, readOnly: stored.readOnly },
+    {
+      connector: (...args) => sshConnector(...args),
+      secrets: () => decryptSecrets(stored.credEnc),
+      knownHost: () => knownHostSync(stored.host, stored.port),
+      ...(sshTimeoutMs !== undefined ? { timeoutMs: sshTimeoutMs } : {}),
+      ...(sshIdleMs !== undefined ? { idleMs: sshIdleMs } : {})
+    }
+  )
+  return { stored, session, status: 'ready' }
+}
+
+/** Record the outcome of an SSH call on the binding, so the source card can show it. */
+async function trackSsh<T>(state: SshState, work: () => Promise<T>): Promise<T> {
+  try {
+    const result = await work()
+    state.status = 'connected'
+    state.error = undefined
+    state.presented = undefined
+    return result
+  } catch (error) {
+    if (error instanceof HostKeyError) {
+      state.status = error.kind === 'changed' ? 'host-changed' : 'error'
+      state.known = error.known
+      state.presented = error.presented
+      state.error = error.message
+    } else if (!state.session.connected) {
+      state.status = 'error'
+      state.error = error instanceof Error ? error.message : String(error)
+    }
+    throw error
+  }
+}
+
+function sourceView(binding?: Binding): WorkspaceSourceView | undefined {
+  if (binding?.root) {
+    return { kind: 'local', label: binding.root, readOnly: Boolean(binding.readOnly), status: 'ready' }
+  }
+  const ssh = binding?.ssh
+  if (!ssh) return undefined
+  const { host, port, root, readOnly } = ssh.stored
+  return {
+    kind: 'ssh',
+    label: sshLabel({ host, root }),
+    readOnly,
+    status: ssh.status,
+    host,
+    port,
+    root,
+    ...(ssh.error ? { error: ssh.error } : {}),
+    ...(ssh.status === 'host-changed' && ssh.known ? { known: { keyType: ssh.known.keyType, fingerprint: ssh.known.fingerprint } } : {}),
+    ...(ssh.status === 'host-changed' && ssh.presented ? { presented: { keyType: ssh.presented.keyType, fingerprint: ssh.presented.fingerprint } } : {})
+  }
+}
+
+/** File tools a binding offers: none when unbound or when the SSH host key no longer matches. */
+function boundFileTools(binding?: Binding): WorkspaceTool[] {
+  if (binding?.root) return fileToolsFor(Boolean(binding.readOnly))
+  if (binding?.ssh && binding.ssh.status !== 'host-changed') return fileToolsFor(binding.ssh.stored.readOnly)
+  return []
+}
+
+export interface WorkspaceBackend {
+  /** Changes whenever the bound source changes (portal sessions compare it). */
+  key: string
+  /** What a person or member may see: the folder, or 「SSH：host:/root」. */
+  label: string
+  kind: 'local' | 'ssh'
+  readOnly: boolean
+  run(name: string, args: Record<string, unknown>, assertCurrent?: () => void): Promise<string>
+}
+
+function backendOf(binding?: Binding): WorkspaceBackend | undefined {
+  if (binding?.root) {
+    const root = binding.root
+    return {
+      key: `local:${root}:${binding.readOnly ? 'ro' : 'rw'}`,
+      label: root,
+      kind: 'local',
+      readOnly: Boolean(binding.readOnly),
+      run: (name, args, assertCurrent) => {
+        if (WRITE_TOOLS.has(name) && binding.readOnly) return Promise.reject(new Error('这个目录设成了只读，不能写入'))
+        return workspaceFile(root, name, args, assertCurrent)
+      }
+    }
+  }
+  const ssh = binding?.ssh
+  if (!ssh) return undefined
+  return {
+    key: `ssh:${ssh.stored.host}:${ssh.stored.port}:${ssh.stored.root}:${ssh.stored.updatedAtMs}`,
+    label: sshLabel(ssh.stored),
+    kind: 'ssh',
+    readOnly: ssh.stored.readOnly,
+    run: (name, args, assertCurrent) => trackSsh(ssh, () => ssh.session.run(name, args, assertCurrent))
+  }
+}
+
+/**
+ * GOXF #78: the bound source of a scope (local folder or SSH server) for the workspace portal and
+ * anything else that serves the same files as the `[TOOL]` protocol.
+ */
+export async function workspaceBackendFor(scopeId: string): Promise<WorkspaceBackend | undefined> {
+  await ensureHydrated()
+  return backendOf(scopes.get((scopeId || '').trim() || GLOBAL_SCOPE))
 }
 
 interface EffectiveEntry {
@@ -269,12 +434,14 @@ function toServerView(entry: EffectiveEntry): WorkspaceServerView {
 function view(
   scopeId: string,
   binding?: Binding,
-  extras?: Partial<Pick<WorkspaceView, 'detectedConfigs' | 'lastReport' | 'canceled' | 'importedCount'>>
+  extras?: Partial<Pick<WorkspaceView, 'detectedConfigs' | 'lastReport' | 'canceled' | 'importedCount' | 'pendingHost'>>
 ): WorkspaceView {
   const entries = effectiveEntries(scopeId, binding)
   const externalTools = Array.from(advertisedTools(entries).values(), ({ tool }) => tool)
-  const tools = binding?.root ? [...fileTools, ...externalTools] : externalTools
+  const tools = [...boundFileTools(binding), ...externalTools]
+  const source = sourceView(binding)
   return {
+    ...(source ? { source } : {}),
     ...(binding?.root ? { directory: binding.root, trusted: binding.trusted } : {}),
     persistedCount,
     servers: entries.map(toServerView),
@@ -284,7 +451,8 @@ function view(
       ? { lastReport: extras?.lastReport ?? binding?.lastReport }
       : {}),
     ...(extras?.canceled !== undefined ? { canceled: extras.canceled } : {}),
-    ...(extras?.importedCount !== undefined ? { importedCount: extras.importedCount } : {})
+    ...(extras?.importedCount !== undefined ? { importedCount: extras.importedCount } : {}),
+    ...(extras?.pendingHost ? { pendingHost: extras.pendingHost } : {})
   }
 }
 
@@ -369,15 +537,18 @@ async function invoke(
       binding?.revision !== bindingRevision) throw new Error('目录授权已变更')
   }
   if (fileTools.some((fileTool) => fileTool.name === tool)) {
-    if (!binding?.root) throw new Error('请选择工作区')
-    const boundRoot = binding.root
+    const backend = backendOf(binding)
+    if (!backend) throw new Error('请选择工作区')
+    if (!boundFileTools(binding).some((t) => t.name === tool)) {
+      throw new Error(WRITE_TOOLS.has(tool) && backend.readOnly ? '资料来源是只读的，不能写入' : '资料来源暂不可用（服务器指纹不符，已拒绝连接）')
+    }
     await approve(
       win,
       nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
-      nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)])
+      nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [backend.label, JSON.stringify(args, null, 2)])
     )
     assertScope()
-    return workspaceFile(boundRoot, tool, args, assertScope)
+    return backend.run(tool, args, assertScope)
   }
 
   const target = advertisedTools(effectiveEntries(scopeId, binding)).get(tool)
@@ -779,6 +950,7 @@ function closeEndpoint(endpoint: WorkspaceEndpoint): void {
 
 async function disposeBinding(binding: Binding): Promise<void> {
   binding.revision++
+  binding.ssh?.session.disconnect()
   if (binding.endpoint) closeEndpoint(binding.endpoint)
   binding.endpoint = undefined
   await Promise.all(Array.from(binding.servers.values(), stopExternal))
@@ -1186,7 +1358,8 @@ async function bindDirectory(
   scopeId: string,
   win: BrowserWindow,
   requestedDir?: string,
-  optimizedAtMs?: number
+  optimizedAtMs?: number,
+  readOnly?: boolean
 ): Promise<{ canceled: boolean; binding: Binding }> {
   const assertCurrent = captureScope(scopeId)
   let rawDir = requestedDir?.trim()
@@ -1212,8 +1385,18 @@ async function bindDirectory(
     const binding = getOrCreateBinding(scopeId)
     await saveScopeDirectory({ scopeId, directory: realRoot, optimizedAtMs })
     assertCurrent()
+    const hadSsh = Boolean(binding.ssh)
+    if (binding.ssh) {
+      binding.ssh.session.dispose()
+      binding.ssh = undefined
+      await saveSshSource(scopeId, undefined)
+    }
+    if (readOnly !== undefined && readOnly !== Boolean(binding.readOnly)) {
+      await saveLocalReadOnly(scopeId, readOnly)
+      binding.readOnly = readOnly
+    }
     const changing = binding.root !== realRoot
-    const rootChanged = Boolean(binding.root && changing)
+    const rootChanged = Boolean((binding.root || hadSsh) && changing)
     const restarting = changing ? scopedRestarts(binding) : []
     const stopped = changing ? disposeBinding(binding) : Promise.resolve()
     binding.root = realRoot
@@ -1228,6 +1411,181 @@ async function bindDirectory(
   }
 
   return { canceled: false, binding }
+}
+
+const SSH_KEY_MAX_BYTES = 64 * 1024
+
+function cleanSshInput(input: SshBindInput): SshBindInput {
+  const host = String(input.host ?? '').trim()
+  const username = String(input.username ?? '').trim()
+  const root = String(input.root ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+  const port = Number(input.port) || 22
+  if (!host || /[\s/@]/.test(host)) throw new Error('请填写主机（IP 或域名）')
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口应在 1–65535')
+  if (!username || /\s/.test(username)) throw new Error('请填写用户名')
+  if (!root.startsWith('/')) throw new Error('根目录必须是服务器上的绝对路径，例如 /srv/app')
+  return { ...input, host, username, root, port, auth: input.auth === 'password' ? 'password' : 'key', readOnly: input.readOnly !== false }
+}
+
+async function sshSecretsFrom(input: SshBindInput, previous?: StoredSshSource): Promise<{ secrets?: SshSecrets; credEnc?: string }> {
+  const sameAccount = previous && previous.host === input.host && previous.port === input.port &&
+    previous.username === input.username && previous.auth === input.auth
+  if (input.auth === 'password') {
+    if (input.password) return { secrets: { password: input.password } }
+  } else if (input.privateKeyPath?.trim()) {
+    const path = input.privateKeyPath.trim().replace(/^~(?=$|[\\/])/, homedir())
+    const info = await stat(path)
+    if (!info.isFile() || info.size > SSH_KEY_MAX_BYTES) throw new Error('私钥文件不对（应是不超过 64 KiB 的文本文件）')
+    const { readFile } = await import('node:fs/promises')
+    const privateKey = await readFile(path, 'utf8')
+    return { secrets: { privateKey, ...(input.passphrase ? { passphrase: input.passphrase } : {}) } }
+  }
+  // 「更换」 with the same account and nothing new typed: keep the saved credential.
+  if (sameAccount && previous) return { credEnc: previous.credEnc }
+  throw new Error(input.auth === 'password' ? '请填写密码' : '请选择私钥文件')
+}
+
+async function bindSsh(
+  scopeId: string,
+  win: BrowserWindow,
+  raw: SshBindInput,
+  assertCurrent: () => void
+): Promise<WorkspaceView> {
+  void win
+  const input = cleanSshInput(raw)
+  const binding0 = scopes.get(scopeId)
+  const { secrets, credEnc: keptEnc } = await sshSecretsFrom(input, binding0?.ssh?.stored)
+  const target = { host: input.host, port: input.port, username: input.username, root: input.root, readOnly: input.readOnly }
+  const probe = new SshSession(target, {
+    connector: (...args) => sshConnector(...args),
+    secrets: async () => secrets ?? (await decryptSecrets(keptEnc!)),
+    knownHost: () => knownHostSync(input.host, input.port),
+    ...(sshTimeoutMs !== undefined ? { timeoutMs: sshTimeoutMs } : {}),
+    idleMs: 0
+  })
+  try {
+    try {
+      await probe.check()
+    } catch (error) {
+      if (!(error instanceof HostKeyError)) throw error
+      if (input.trustFingerprint && input.trustFingerprint === error.presented.fingerprint) {
+        await trustHost(input.host, input.port, error.presented)
+        await probe.check()
+      } else {
+        assertCurrent()
+        return view(scopeId, scopes.get(scopeId), {
+          pendingHost: {
+            host: input.host,
+            port: input.port,
+            keyType: error.presented.keyType,
+            fingerprint: error.presented.fingerprint,
+            ...(error.kind === 'changed' ? { changed: true, known: error.known } : {})
+          }
+        })
+      }
+    }
+  } finally {
+    probe.dispose()
+  }
+  const credEnc = keptEnc ?? (await encryptSecrets(secrets!))
+  const stored: StoredSshSource = { ...target, auth: input.auth, credEnc, updatedAtMs: Date.now() }
+  const { binding, restarting, stopped, revision } = await withStateLock(async () => {
+    assertCurrent()
+    const binding = getOrCreateBinding(scopeId)
+    await saveSshSource(scopeId, stored)
+    const hadRoot = Boolean(binding.root)
+    if (hadRoot) await saveScopeDirectory({ scopeId, directory: undefined })
+    if (binding.readOnly) await saveLocalReadOnly(scopeId, false)
+    const restarting = hadRoot ? scopedRestarts(binding) : []
+    const stopped = hadRoot ? disposeBinding(binding) : Promise.resolve()
+    if (!hadRoot) binding.revision++
+    binding.root = undefined
+    binding.trusted = false
+    binding.readOnly = undefined
+    binding.lastReport = undefined
+    binding.ssh?.session.dispose()
+    binding.ssh = sshState(stored)
+    binding.ssh.status = 'connected'
+    return { binding, restarting, stopped, revision: binding.revision }
+  })
+  notifyWorkspaceRootChanged(scopeId)
+  await stopped
+  if (scopes.get(scopeId) === binding && binding.revision === revision && restarting.length) {
+    await batchStartServers(scopeId, binding, win, restarting)
+  }
+  return view(scopeId, binding)
+}
+
+/* GOXF #78 「资料」 browser for the user (not a member): browse / open / find without an approval dialog. */
+const FOLDER_COUNT_LIMIT = 40
+
+function cleanRel(raw: unknown): string {
+  const rel = String(raw ?? '.').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
+  return rel || '.'
+}
+
+async function handleFiles(scopeId: string, win: BrowserWindow, request: WorkspaceFilesRequest): Promise<WorkspaceFilesResult> {
+  if (request.op === 'pickDirectory') {
+    const pick = await dialog.showOpenDialog(win, {
+      title: nativeDisplayCopy('选择默认项目目录', 'Choose the default project folder'),
+      properties: ['openDirectory']
+    })
+    return pick.canceled || !pick.filePaths[0] ? {} : { picked: await realpath(pick.filePaths[0]) }
+  }
+  if (request.op === 'pickKey') {
+    const sshDir = join(homedir(), '.ssh')
+    const pick = await dialog.showOpenDialog(win, {
+      title: nativeDisplayCopy('选择 SSH 私钥', 'Choose an SSH private key'),
+      ...(existsSync(sshDir) ? { defaultPath: sshDir } : {}),
+      properties: ['openFile', 'showHiddenFiles']
+    })
+    return pick.canceled || !pick.filePaths[0] ? {} : { picked: pick.filePaths[0] }
+  }
+  await ensureHydrated()
+  const binding = scopes.get(scopeId)
+  const rel = cleanRel(request.path)
+  if (binding?.root) {
+    const root = binding.root
+    const tree = localTree(root)
+    if (request.op === 'browse') {
+      const items = await tree.list(rel)
+      let counted = 0
+      const entries: WorkspaceFileEntry[] = []
+      for (const item of items) {
+        const path = rel === '.' ? item.name : `${rel}/${item.name}`
+        let count: number | undefined
+        if (item.directory && counted++ < FOLDER_COUNT_LIMIT) count = (await tree.list(path).catch(() => [])).length
+        entries.push({ name: item.name, path, directory: item.directory, ...(item.file ? { size: item.size } : {}), ...(count !== undefined ? { count } : {}) })
+      }
+      return { path: rel, entries: sortEntries(entries) }
+    }
+    if (request.op === 'peek') {
+      const kind = await tree.kind(rel)
+      if (!kind.file) throw new Error('Select a file')
+      if (kind.size > WORKSPACE_PEEK_MAX_BYTES) throw new Error('文件超过 8 MiB，不能在这里打开')
+      const data = await tree.read(rel)
+      return { file: { name: rel.split('/').pop() || rel, size: data.length, dataBase64: data.toString('base64') } }
+    }
+    const names = (await workspaceFile(root, 'search', { path: rel, query: request.query })).split('\n').filter(Boolean)
+    const grep = await grepTreeHits(tree, rel, request.query)
+    return { names, hits: grep.hits.map(({ path, line, text }) => ({ path, line, text })), truncated: grep.truncated }
+  }
+  const ssh = binding?.ssh
+  if (!ssh) throw new Error('请先绑定资料来源')
+  if (request.op === 'browse') {
+    const entries = await trackSsh(ssh, () => ssh.session.browse(rel))
+    return { path: rel, entries: sortEntries(entries.map((e) => ({ name: e.name, path: e.path, directory: e.directory, ...(e.directory ? {} : { size: e.size }) }))) }
+  }
+  if (request.op === 'peek') {
+    const file = await trackSsh(ssh, () => ssh.session.peek(rel, WORKSPACE_PEEK_MAX_BYTES))
+    return { file: { name: file.name, size: file.size, dataBase64: file.data.toString('base64') } }
+  }
+  const found = await trackSsh(ssh, () => ssh.session.find(rel, request.query))
+  return { names: found.names, hits: found.hits.map(({ path, line, text }) => ({ path, line, text })), truncated: found.truncated }
+}
+
+function sortEntries(entries: WorkspaceFileEntry[]): WorkspaceFileEntry[] {
+  return entries.sort((a, b) => (a.directory === b.directory ? a.name.localeCompare(b.name) : a.directory ? -1 : 1))
 }
 
 function captureScope(scopeId: string): () => void {
@@ -1342,6 +1700,17 @@ async function importServers(
 }
 
 export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
+  registerWorkspaceIpcMain(owner)
+  ipcMain.handle(WORKSPACE_FILES_CHANNEL, async (event, scope: string, request: WorkspaceFilesRequest) => {
+    const win = owner()
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+      throw new Error('Desktop window required')
+    }
+    return handleFiles((scope || '').trim() || GLOBAL_SCOPE, win, request)
+  })
+}
+
+function registerWorkspaceIpcMain(owner: () => BrowserWindow | null) {
   ipcMain.handle(WORKSPACE_CHANNEL, async (event, scope: string, request: WorkspaceRequest | { op: 'dispose' }) => {
     const win = owner()
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
@@ -1354,8 +1723,10 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       if (scopeId === GLOBAL_SCOPE) throw new Error('无法删除全局 MCP 工作区')
       const cleanup = await withStateLock(async () => {
         persistedCount = await removePersistedScope(scopeId)
+        await removeScopeSources(scopeId)
         disposedScopes.add(scopeId)
         const binding = scopes.get(scopeId)
+        binding?.ssh?.session.dispose()
         scopes.delete(scopeId)
         return { stopped: binding ? disposeBinding(binding) : undefined }
       })
@@ -1383,7 +1754,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       }
 
       case 'bind': {
-        const res = await bindDirectory(scopeId, win, request.directory)
+        const res = await bindDirectory(scopeId, win, request.directory, undefined, request.readOnly)
         if (res.canceled) {
           return view(scopeId, scopes.get(scopeId), { canceled: true })
         }
@@ -1414,6 +1785,10 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             binding.root = undefined
             binding.trusted = false
             binding.lastReport = undefined
+            if (binding.readOnly) {
+              binding.readOnly = undefined
+              await saveLocalReadOnly(scopeId, false)
+            }
             return { restarting, stopped, revision: binding.revision }
           })
           notifyWorkspaceRootChanged(scopeId)
@@ -1421,8 +1796,88 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
           if (scopes.get(scopeId) === binding && binding.revision === revision) {
             await batchStartServers(scopeId, binding, win, restarting)
           }
+        } else if (binding?.ssh) {
+          await withStateLock(async () => {
+            assertCurrent()
+            await saveSshSource(scopeId, undefined)
+            binding.ssh?.session.dispose()
+            binding.ssh = undefined
+            binding.revision++
+          })
+          notifyWorkspaceRootChanged(scopeId)
         }
         return view(scopeId, binding)
+      }
+
+      case 'bindSsh':
+        return bindSsh(scopeId, win, request.ssh, assertCurrent)
+
+      case 'retrust': {
+        const binding = scopes.get(scopeId)
+        const ssh = binding?.ssh
+        if (!binding || !ssh) throw new Error('这个会话没有绑定服务器')
+        if (ssh.status !== 'host-changed' || ssh.presented?.fingerprint !== request.fingerprint) {
+          throw new Error('指纹和这次服务器给出的不一致，请重新连接后再确认')
+        }
+        await trustHost(ssh.stored.host, ssh.stored.port, ssh.presented)
+        ssh.session.disconnect()
+        await trackSsh(ssh, () => ssh.session.check()).catch(() => undefined)
+        assertCurrent()
+        return view(scopeId, binding)
+      }
+
+      case 'setReadOnly': {
+        const binding = scopes.get(scopeId)
+        if (!binding?.root && !binding?.ssh) throw new Error('请先绑定资料来源')
+        await withStateLock(async () => {
+          assertCurrent()
+          if (binding.root) {
+            await saveLocalReadOnly(scopeId, request.readOnly)
+            binding.readOnly = request.readOnly || undefined
+          } else if (binding.ssh && binding.ssh.stored.readOnly !== request.readOnly) {
+            const stored = { ...binding.ssh.stored, readOnly: request.readOnly, updatedAtMs: Date.now() }
+            await saveSshSource(scopeId, stored)
+            binding.ssh.session.dispose()
+            binding.ssh = sshState(stored)
+          }
+          // Invalidate any approval still on screen for the old permissions.
+          binding.revision++
+        })
+        notifyWorkspaceRootChanged(scopeId)
+        return view(scopeId, binding)
+      }
+
+      case 'checkSource': {
+        const binding = scopes.get(scopeId)
+        const ssh = binding?.ssh
+        if (ssh) await trackSsh(ssh, () => ssh.session.check()).catch(() => undefined)
+        return view(scopeId, binding)
+      }
+
+      case 'inherit': {
+        const existing = scopes.get(scopeId)
+        if (existing?.root || existing?.ssh) return view(scopeId, existing)
+        const from = request.from ? scopes.get(request.from.trim()) : undefined
+        try {
+          if (from?.root) {
+            await bindDirectory(scopeId, win, from.root, undefined, from.readOnly ? true : undefined)
+          } else if (from?.ssh) {
+            const stored = { ...from.ssh.stored, updatedAtMs: Date.now() }
+            await withStateLock(async () => {
+              assertCurrent()
+              await saveSshSource(scopeId, stored)
+              const binding = getOrCreateBinding(scopeId)
+              binding.ssh = sshState(stored)
+              binding.revision++
+            })
+          } else if (request.fallbackDirectory?.trim()) {
+            await bindDirectory(scopeId, win, request.fallbackDirectory.trim())
+          }
+        } catch (error) {
+          // A missing default folder must never block creating a group; the user binds by hand.
+          console.warn('[workspace] inherit skipped:', error instanceof Error ? error.message : String(error))
+        }
+        return view(scopeId, scopes.get(scopeId))
       }
 
       case 'hermes': {

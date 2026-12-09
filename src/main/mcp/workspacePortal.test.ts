@@ -8,6 +8,7 @@ describe('workspace portal contract', () => {
       'list',
       'read',
       'search',
+      'grep',
       'write',
       'patch'
     ])
