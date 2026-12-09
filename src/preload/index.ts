@@ -407,6 +407,7 @@ const bridge: BotHubBridge = {
     rotatePairing: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.rotatePairing),
     setIncludeDirectCredentials: (enabled) =>
       ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, enabled),
+    setRelayToken: (token) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.setRelayToken, token),
     revokeDevice: (deviceId) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.revokeDevice, deviceId),
     exportOfflineBundle: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.exportOfflineBundle),
     pushSnapshot: (snapshot) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.pushSnapshot, snapshot),
@@ -433,7 +434,22 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
-    }
+    },
+    onQuery: (listener) => {
+      const handler = (_event: unknown, requestId: string, query: Parameters<typeof listener>[0]) => {
+        void Promise.resolve().then(() => listener(query))
+          .catch(() => ({ ok: false as const, status: 503 as const, message: '电脑端处理失败' }))
+          .then((result) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.queryResult, requestId, result))
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.query, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.query, handler)
+    },
+    claim: (key, answer, label) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.claim, key, answer, label),
+    mcpUpdate: (patch) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpUpdate, patch),
+    mcpRotate: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpRotate),
+    mcpCopyToken: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpCopyToken),
+    mcpDisconnect: (id) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDisconnect, id),
+    mcpDecide: (id, allow, quiet) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.mcpDecide, id, allow, quiet)
   },
   rooms: {
     load: () => ipcRenderer.sendSync(ROOMS_CHANNELS.load),

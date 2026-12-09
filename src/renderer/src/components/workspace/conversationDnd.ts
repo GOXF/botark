@@ -2,6 +2,7 @@ import type { DragEvent, MouseEvent } from 'react'
 import { useConversationTitles } from '@/services/workspaceSync'
 import { findLeaf, findTab, leaves } from '@/lib/paneTree'
 import { usePanes } from '@/store/paneStore'
+import { createDragGesture } from './dragThreshold'
 
 /**
  * GOXF Issue #7: open one conversation of a bot (Hark project, Muse/Hermes/
@@ -44,16 +45,44 @@ export function openInEmptyPane(botId: string, conversationId: string, title?: s
   return true
 }
 
+// One pointer at a time: shared by every row. The window listeners follow the
+// pointer from mousedown until mouseup, so the drag check sees real movement.
+const rowGesture = createDragGesture()
+let trackingPointer = false
+function trackPointer(start: { x: number; y: number }) {
+  rowGesture.press(start)
+  if (trackingPointer || typeof window === 'undefined') return
+  trackingPointer = true
+  const onMove = (e: globalThis.MouseEvent) => rowGesture.move({ x: e.clientX, y: e.clientY })
+  const onUp = () => {
+    trackingPointer = false
+    window.removeEventListener('mousemove', onMove, true)
+    window.removeEventListener('mouseup', onUp, true)
+    window.removeEventListener('dragend', onUp, true)
+    // Released after a real drag ended or a plain click: forget the press.
+    window.setTimeout(() => { if (!trackingPointer) rowGesture.release() }, 0)
+  }
+  window.addEventListener('mousemove', onMove, true)
+  window.addEventListener('mouseup', onUp, true)
+  window.addEventListener('dragend', onUp, true)
+}
+
 export function conversationRowProps(botId: string, conversationId: string, title?: string) {
   return {
     title: '中键：在新标签打开 · 拖到分屏格边缘：新开一格',
     draggable: true,
     onDragStart: (e: DragEvent) => {
+      // GOXF: hand jitter during a click is not a drag; cancel it so the click still lands.
+      if (!rowGesture.allowsDrag(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined)) {
+        e.preventDefault()
+        return
+      }
       e.dataTransfer.effectAllowed = 'copy'
       e.dataTransfer.setData(CONVERSATION_DRAG_MIME, [botId, conversationId, (title ?? '').replace(/\n/g, ' ')].join('\n'))
     },
     onMouseDown: (e: MouseEvent) => {
       if (e.button === 1) e.preventDefault() // no autoscroll
+      if (e.button === 0) trackPointer({ x: e.clientX, y: e.clientY })
     },
     onAuxClick: (e: MouseEvent) => {
       if (e.button !== 1) return

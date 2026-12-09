@@ -274,7 +274,7 @@ async function downloadCueMedia(accountId: string, part: ChatMediaPart) {
   }
 }
 
-async function fetchPlatformMediaBytes(
+export async function fetchPlatformMediaBytes(
   accountId: string,
   part: ChatMediaPart,
   scope?: MediaScope

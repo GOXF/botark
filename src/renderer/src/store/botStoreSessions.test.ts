@@ -189,6 +189,14 @@ describe('history normalizers', () => {
     ])
   })
 
+  it('matches a phone-sent turn to its stored copy instead of showing it twice', () => {
+    for (const id of ['and_msg_1', 'ios_msg_1', 'mobile_1']) {
+      const sent = chatMessage(id, { text: 'A', createdAt: 1, delivery: 'sent' })
+      const merged = mergeHydratedMessages([sent], [chatMessage('hark_1', { text: 'A', createdAt: 3 })])
+      expect(merged.filter((m) => m.role === 'user')).toHaveLength(1)
+    }
+  })
+
   it('merges media by path and detects a shallowly identical final reply', () => {
     const previous = chatMessage('reply', { role: 'bot', text: 'streamed', media: [{ kind: 'file', path: 'image', name: 'Original' }] })
     const incoming = { id: 'reply', conversationId: botId, accountId, text: '[Message body omitted]', createdAt: 2,

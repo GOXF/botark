@@ -6,9 +6,9 @@
 多 AI Bot 聚合桌面端（Electron + TypeScript）的自用分叉：在上游基础上加自用功能，出 Windows zip 便携版并自更新。
 
 ## 仓库与分支
-- GOXF/botark（公开），上游 qybaihe/botark。main 保持上游镜像不改；自用改动只进 goxf/portable；同步上游 = 把 main 合进 goxf/portable（见 skills/sync-upstream）。
-- 不推上游、不给上游开 PR；要给上游的改动，等用户同意后整理明细，由用户挑。
-- PR 一律 base goxf/portable，分支名 goxf/feat-*、goxf/fix-*。
+- 分支：main 只读镜像（sync-upstream.yml 每 6 小时自动镜像上游 qybaihe/botark），定制在 goxf/portable，见 CUSTOMIZATIONS.md；能回馈上游的优先提上游 PR（要用户同意）。同步上游走自动开的「同步上游」PR（见 skills/sync-upstream）。
+- 不直接推上游；要给上游的改动，等用户同意后整理明细，由用户挑，再开上游 PR。
+- PR 一律 base goxf/portable，分支名 goxf/feat-*、goxf/fix-*；定制 PR 正文写 CUSTOMIZATIONS.md 编号（GX-xxx），新定制先加一行。
 
 ## 门槛
 `npm run typecheck`、`npx vitest run`（src/main/mcp/hub.test.ts 满载并发下已知超时）、`npx electron-vite build`；界面改动加 design:check。
@@ -45,6 +45,7 @@
 - docs/goxf-design.md：界面设计规范
 - docs/hark/、docs/museai/、docs/grokbot-protocol/：各 Bot 平台接口笔记
 - docs/fixture.md：假平台验收（不登录真账号验群聊轮转、交接、[FINAL]、再发一次）
+- docs/references/：参考项目笔记（pibot.md：Pi Bot v0.0.3，群聊编排、手机端、更新体验）
 - handoff/next.md：下一版待办（Issue #2–#7）
 
 ## 交接

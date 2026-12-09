@@ -33,8 +33,8 @@ function Scheduling({ admin, now = false }: { admin: boolean; now?: boolean }) {
           size="xs"
           // Three options don't fit the narrow panel with an icon ("自主…"), so drop it then — same rule as the tabs.
           options={now
-            ? [{ value: 'auto', label: '自主接力', icon: <ArkPromptSparkSvg /> }, { value: 'manual', label: '手动 @' }]
-            : [{ value: 'auto', label: '自主接力' }, { value: 'manual', label: '手动 @' }, { value: 'admin', label: '群管理员' }]}
+            ? [{ value: 'auto', label: '自动派人', icon: <ArkPromptSparkSvg /> }, { value: 'manual', label: '手动派人' }]
+            : [{ value: 'auto', label: '自动派人' }, { value: 'manual', label: '手动派人' }, { value: 'admin', label: '群管理员' }]}
         />
         {admin && (
           <>

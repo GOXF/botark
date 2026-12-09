@@ -35,8 +35,9 @@ export function SwitchPill({
         'focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2',
         'disabled:pointer-events-none disabled:opacity-40',
         sm ? 'h-5 w-[34px] p-0.5' : 'h-6 w-[42px] p-0.5',
-        /* GOXF: on-state stays green (user 2026-12-03); off-state is BoardUI #ebebeb. */
-        checked ? 'bg-status-online' : 'bg-active hover:bg-line-hover',
+        /* GOXF: on-state stays green (user 2026-12-03); off-state is BoardUI #ebebeb, in dark line-strong #404040
+           (#96: active #262626 equals the card surface, so the off switch vanished on cards). */
+        checked ? 'bg-status-online' : 'bg-active hover:bg-line-hover dark:bg-line-strong dark:hover:bg-line-hover',
         className
       )}
     >

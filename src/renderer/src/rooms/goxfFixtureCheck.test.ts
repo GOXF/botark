@@ -43,3 +43,31 @@ describe('fixture check: 谁来答', () => {
     expect(checkRoom({ sentIncludes: { fz: ['点名'] } }, room, [{ accountId: 'fz', text: '别的' }])).toHaveLength(1)
   })
 })
+
+describe('fixture check: 发给平台的原文', () => {
+  const sent = [{ accountId: 'fb', text: '开头 ……省略…… 结尾 [[NO_REPLY]]' }, { accountId: 'fb', text: '第二条' }]
+  it('sentExcludes 看第一条，sentLastIncludes / sentLastExcludes 看最后一条', () => {
+    expect(checkRoom({ sentExcludes: { fb: ['中段'] } }, { messages: [] }, sent)).toEqual([])
+    expect(checkRoom({ sentExcludes: { fb: ['开头'] } }, { messages: [] }, sent)).toHaveLength(1)
+    expect(checkRoom({ sentLastIncludes: { fb: ['第二条'] }, sentLastExcludes: { fb: ['[[NO_REPLY]]'] } }, { messages: [] }, sent)).toEqual([])
+    expect(checkRoom({ sentLastExcludes: { fb: ['第二条'] } }, { messages: [] }, sent)).toHaveLength(1)
+  })
+})
+
+describe('fixture check: 客套行（#98）', () => {
+  it('courtesy 按顺序列出折成客套行的成员', () => {
+    const room = { messages: [{ author: '甲', authorBotId: 'a', text: '初稿' }, { author: '乙', authorBotId: 'b', text: '收到', courtesy: true }] }
+    expect(checkRoom({ courtesy: ['乙'] }, room, [])).toEqual([])
+    expect(checkRoom({ courtesy: [] }, room, [])).toHaveLength(1)
+  })
+})
+
+describe('fixture check: 群文件（#83）', () => {
+  it('sentFiles 看最后一条的附件名，fileNotes 按顺序列出群文件系统行', () => {
+    const sent = [{ accountId: 'fb', text: 'x', files: ['landing.html'] }]
+    const room = { messages: [{ author: 'BotArk', notice: true, fileNote: 'sent', text: 'landing.html（来自 @甲）已作附件发给 @乙' }] }
+    expect(checkRoom({ sentFiles: { fb: ['landing.html'], fa: [] }, fileNotes: ['landing.html（来自 @甲）已作附件发给 @乙'] }, room, sent)).toEqual([])
+    expect(checkRoom({ sentFiles: { fb: [] } }, room, sent)).toHaveLength(1)
+    expect(checkRoom({ fileNotes: [] }, room, sent)).toHaveLength(1)
+  })
+})

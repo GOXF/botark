@@ -102,10 +102,10 @@ describe('评审', () => {
 })
 
 describe('接力', () => {
-  it('按 @ 接力，visited 防绕圈，最多 N 跳，只传前 600 字', async () => {
+  it('按 @ 接力，visited 防绕圈，最多 N 跳，长回复只给开头和结尾（GOXF #80）', async () => {
     const members = [m('A'), m('B'), m('C'), m('D'), m('E')]
     const replies: Record<string, string> = {
-      A: '@B @C 你们接着\n' + 'z'.repeat(900),
+      A: '@B @C 你们接着\n' + 'z'.repeat(2000) + '\n交付清单：大纲',
       B: '@A @D 回去', // A 已走过
       C: '@E 接', // 本跳只剩 1 个名额（D 已被 B 点）
       D: '@A @B @C 再来', // 第 2 跳 = 上限，不再接
@@ -116,7 +116,9 @@ describe('接力', () => {
     expect(log.posts.map((p) => [p.name, p.stage.index])).toEqual([['A', 0], ['B', 1], ['C', 1], ['D', 2], ['E', 2]])
     const toB = log.sent.find((s) => s.name === 'B')!.turn.prompt
     expect(toB).toContain('@A 把任务接力给你')
-    expect(toB).not.toContain('z'.repeat(700))
+    expect(toB).not.toContain('z'.repeat(1700))
+    expect(toB).toContain('中间省略')
+    expect(toB).toContain('交付清单：大纲')
     expect(log.sent.find((s) => s.name === 'D')!.turn.prompt).toContain('最后一棒')
   })
   it('[FINAL] 结束接力', async () => {

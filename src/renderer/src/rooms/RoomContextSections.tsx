@@ -6,12 +6,14 @@ import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { SwitchPill } from '@/components/ui/Controls'
 import { TextInput } from '@/components/ui/Field'
+import { Select } from '@/components/ui/Select'
 import { IconButton } from '@/components/ui/IconButton'
 import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import type { CollabRoom } from './model'
 import { MAX_SHARED_SKILLS, ROLE_LIMIT, SHARED_CONTEXT_LIMIT, SKILL_NAME_LIMIT, type SharedSkill } from './roomContext'
-import { setMemberRole, setSharedContext, setSharedSkills } from './roomContextStore'
+import { allowChoice } from './handoffAllow'
+import { setHandoffAllow, setMemberRole, setSharedContext, setSharedSkills } from './roomContextStore'
 
 /**
  * GOXF 群共享背景（效果图 v32-room-context）：群设置里的「群背景」「成员视角」「群共享技能」三个分区。
@@ -73,6 +75,23 @@ function RoleRow({ room, botId, name, seed, emoji, platform }: {
         onBlur={() => draft !== saved && setMemberRole(room.id, botId, draft)}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
+      {/* GOXF #102 可交给（效果图 v40-room-handoff-allow）；总控不受限，不显示。 */}
+      {room.members.length > 1 && room.coordinatorId !== botId && (
+        <Select
+          value={allowChoice(room, botId)}
+          onValueChange={(choice) => setHandoffAllow(room.id, botId, choice)}
+          options={[
+            { value: 'all', label: '所有人' },
+            ...room.members.filter((m) => m.botId !== botId).map((m) => ({ value: m.botId, label: `只交给 @${m.name}` })),
+            { value: 'none', label: '不派活' }
+          ]}
+          size="xs"
+          variant="pill"
+          aria-label={`${name} 可交给`}
+          title="限制这位成员能把活派给谁"
+          className="w-[132px] shrink-0"
+        />
+      )}
     </div>
   )
 }
@@ -82,7 +101,7 @@ function RolesSection({ room }: { room: CollabRoom }) {
   return (
     <Section title="成员视角" count={room.members.length}>
       <div className="flex flex-col gap-2">
-        <p className="text-[12px] text-ink-muted">每位成员从自己的角度发言</p>
+        <p className="text-[12px] text-ink-muted">每位成员从自己的角度发言；「可交给」限制他能把活派给谁</p>
         {room.members.map((m) => {
           const bot = bots.find((b) => b.id === m.botId)
           return (

@@ -41,6 +41,8 @@ export type RouteReason =
   | 'rate-limit'
   | 'auth'
   | 'restricted'
+  /** GOXF 静默：成员看过了，只回了 [[NO_REPLY]]（quietReply.ts），没有发进群。 */
+  | 'quiet'
 
 export type RouteSeat = 'member' | 'coordinator' | 'backup'
 
@@ -220,6 +222,7 @@ export function routeLineText(step: RouteStep): string {
     case 'multi': return `交给总控 ${name} · 需要多人协作`
     case 'asked': return `交给总控 ${name} · 你 @ 了总控`
     case 'member-failed': return `交给总控 ${name} · @${step.from} 没有答上`
+    case 'quiet': return `${who} 没有补充`
     case 'quota':
     case 'rate-limit':
     case 'auth':

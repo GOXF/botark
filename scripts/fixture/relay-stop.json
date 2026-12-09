@@ -1,0 +1,66 @@
+{
+  "title": "接力停止",
+  "mode": "auto",
+  "limit": 4,
+  "config": {
+    "workflow": "relay"
+  },
+  "bots": [
+    {
+      "id": "bot-a",
+      "name": "甲",
+      "account": "fa"
+    },
+    {
+      "id": "bot-b",
+      "name": "乙",
+      "account": "fb"
+    }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      {
+        "id": "fa",
+        "displayName": "甲",
+        "steps": [
+          {
+            "kind": "late",
+            "delayMs": 300,
+            "lateMs": 1500,
+            "text": "甲：迟到的结果。@乙 你接着做。"
+          }
+        ]
+      },
+      {
+        "id": "fb",
+        "displayName": "乙",
+        "steps": [
+          {
+            "text": "乙：不该被叫起。"
+          }
+        ]
+      }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "请接力把登录页改版做完",
+      "stopAfterMs": 800,
+      "settleMs": 7000,
+      "expect": {
+        "includes": [
+          "甲：迟到的结果",
+          "已暂停/停止，未继续派人"
+        ],
+        "excludes": [
+          "乙：不该被叫起"
+        ],
+        "sentTo": {
+          "fa": 1,
+          "fb": 0
+        }
+      }
+    }
+  ]
+}

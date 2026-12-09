@@ -4,11 +4,17 @@ import {
   ArrowRight,
   Check,
   Copy,
+  CornerDownRight,
+  Hourglass,
   Maximize2,
   Quote,
   Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
+import { blockedLine } from './handoffAllow'
+import { cappedLine, normalizeCapped } from './hourlyCap'
+import { collabChain } from './collabChain'
+import { RoomChainDone } from './RoomCollabChain'
 import { ToolChips } from '@/components/chat/MessageBubble'
 import { MediaParts } from '@/components/chat/MediaPreview'
 import { formatClock } from '@/lib/format'
@@ -42,6 +48,7 @@ import { articleTarget, RoomReplyBody } from './RoomReplyBody'
 import { RoomSourceLine } from './RoomSourceLine'
 import { useOpenRoomDocument } from './RoomReadingPane'
 import { RoomDayDivider } from './RoomScrollControls'
+import { RoomCourtesyLine } from './RoomCourtesyLine'
 import { dayBreaks } from './roomReading'
 import { isNewTopicMarker, NewTopicDivider } from './RoomContextUi'
 import { RoomStageNote, RoomStageTag } from './RoomStageTag'
@@ -116,6 +123,8 @@ const RoomMessageRow = memo(function RoomMessageRow({
   }
   // GOXF #71：成员查群记忆的结果只留一行灰字，点开看内容。
   if (isMemoryQueryMessage(message)) return <RoomMemoryQueryLine message={message} />
+  // GOXF #98：只回客套话的成员消息折成一行灰字。
+  if (message.courtesy) return <RoomCourtesyLine message={message} />
   if (!message.authorBotId && message.author === 'Tool') {
     return <ToolExecutionCard message={message} />
   }
@@ -164,6 +173,9 @@ const RoomMessageRow = memo(function RoomMessageRow({
     const target = members.find((m) => m.botId === id)
     return target ? [target.name] : []
   })
+
+  const blocked = message.handoffBlocked?.map((id) => members.find((m) => m.botId === id)?.name ?? id)
+  const capped = normalizeCapped(message.handoffCapped)
 
   const copyBody = () => {
     void navigator.clipboard.writeText(cleanText)
@@ -242,6 +254,11 @@ const RoomMessageRow = memo(function RoomMessageRow({
         <div className="mb-1 flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
           <RoomStageTag stage={message.stage} text={message.text} />
+          {message.takeoverOf && (
+            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[11px] text-ink-secondary">
+              {desktopCopy('接手 {0}', 'Took over from {0}', [message.takeoverOf])}
+            </span>
+          )}
           {message.createdAt && <span className="text-[11px] text-ink-muted tabular-nums">{formatClock(message.createdAt)}</span>}
           {Boolean(handoffs?.length) && (
             <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-muted">
@@ -254,6 +271,24 @@ const RoomMessageRow = memo(function RoomMessageRow({
         {message.tools && message.tools.length > 0 && <ToolChips tools={message.tools} />}
         {cleanText && <RoomReplyBody text={cleanText} onOpenDoc={openDoc} />}
         <RoomStageNote stage={message.stage} text={message.text} />
+        {/* GOXF #102：名单外的 @ 没有转交。 */}
+        {Boolean(blocked?.length) && (
+          <div title="可在群设置「成员视角」里改" className="mt-1 flex items-center gap-1.5 px-1 text-[12px] text-ink-muted">
+            <CornerDownRight className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{blockedLine(message.author, blocked!)}</span>
+          </div>
+        )}
+        {/* GOXF 每人每小时上限：对方到上限，没有转交。 */}
+        {capped?.map((c) => {
+          const line = cappedLine(members.find((m) => m.botId === c.botId)?.name ?? c.botId, c.cap, c.until)
+          return (
+            <div key={c.botId} title="可在群设置「调度 · 每人每小时」里改" className="mt-1 flex items-center gap-1.5 px-1 text-[12px] text-ink-muted">
+              <Hourglass className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{line.text}</span>
+              <span className="shrink-0">· {line.after}</span>
+            </div>
+          )
+        })}
         {message.media && message.media.length > 0 && (
           <div className="mt-1.5">
             <MediaParts parts={message.media} accountId={message.mediaSource?.accountId ?? member?.accountId} scope={message.mediaSource}
@@ -306,6 +341,8 @@ export const RoomTranscript = memo(function RoomTranscript({
 }) {
   const lastHumanId = messages.findLast((m) => isHumanRoomMessage(m) && !m.handoff)?.id
   const breaks = dayBreaks(messages)
+  // GOXF #103：一轮结束后，用户消息下收起成一行「本轮 N 棒」；进行中的那一轮在运行条上显示。
+  const running = useRooms((s) => Boolean(s.speakers[roomId]))
   return messages.map((message) => (
     <Fragment key={message.id}>
     {message.createdAt && breaks.has(message.id) && <RoomDayDivider at={message.createdAt} />}
@@ -321,6 +358,9 @@ export const RoomTranscript = memo(function RoomTranscript({
         onExport={onExport}
       />
     </RoomMessageShell>
+    {isHumanRoomMessage(message) && !message.handoff && !(running && message.id === lastHumanId) && (
+      <div className="mx-auto -mt-3 flex w-full max-w-[780px] justify-end"><RoomChainDone hops={collabChain(messages, message.id)} /></div>
+    )}
     {/* GOXF #69: the auto chat limit card sits under the message where the round stopped. */}
     <RoomRoundCapCard roomId={roomId} afterId={message.id} />
     </Fragment>

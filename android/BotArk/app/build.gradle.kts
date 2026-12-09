@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("app.cash.paparazzi")
 }
 
 android {
@@ -10,16 +11,35 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.qybaihe.botark"
+        // GOXF: own id so it installs beside upstream's app (user 2026-12-06 北京「按推荐来」).
+        applicationId = "com.goxf.botark"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.18.0"
+        // CI stamps these (goxf-portable.yml); local builds keep the defaults and skip the update check.
+        versionCode = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 20
+        versionName = (findProperty("goxfVersionName") as String?) ?: "0.19.0"
+        buildConfigField("String", "GOXF_TAG", "\"${findProperty("goxfTag") ?: ""}\"")
+        buildConfigField("String", "GOXF_BUILT_AT", "\"${findProperty("goxfBuiltAt") ?: ""}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // One fixed key for every CI build, or Android refuses to update over the previous APK.
+    // The keystore comes from GitHub Secrets via env, never from the repo; without it each runner's own debug key is used.
+    val ciKeystore = System.getenv("BOTARK_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (ciKeystore != null) create("goxf") {
+            storeFile = ciKeystore
+            storePassword = System.getenv("BOTARK_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("BOTARK_KEY_ALIAS")
+            keyPassword = System.getenv("BOTARK_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
+        debug {
+            if (ciKeystore != null) signingConfig = signingConfigs.getByName("goxf")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

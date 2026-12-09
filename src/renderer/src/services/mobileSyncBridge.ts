@@ -14,6 +14,9 @@ import type {
 } from '@shared/mobileSync'
 import { getBridge } from '@/lib/bridge'
 import { useBotStore } from '@/store/botStore'
+import { useRecall } from '@/components/chat/goxfRecall'
+import { mobileMessageExtras, queueFromMobile, recallFromMobile, resendFromMobile } from './mobileSyncActions'
+import { answerMobileQuery, mobileWidgetExtras, notePhoneState } from './mobileSyncSessions'
 
 const MAX_MESSAGES_PER_BOT = 60
 const MAX_MEDIA_CACHE_ENTRIES = 512
@@ -170,8 +173,6 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
   const s = useBotStore.getState()
   const accounts: Record<string, MobileSyncedAccount> = {}
   for (const [id, acc] of Object.entries(s.accounts)) {
-    // Version 1 companion clients decode platform IDs as closed enums.
-    if (acc.platformId === 'gemini' || acc.platformId === 'external') continue
     accounts[id] = {
       id: acc.id,
       platformId: acc.platformId,
@@ -182,9 +183,7 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
     }
   }
 
-  const desktopOnlyBots = new Set<string>()
-  const bots: MobileSyncedBot[] = s.bots.flatMap((b) => {
-    if (b.platformId === 'gemini' || b.platformId === 'external') { desktopOnlyBots.add(b.id); return [] }
+  const bots: MobileSyncedBot[] = s.bots.map((b) => {
     const botMsgs = s.messages[b.id] ?? []
     const lastMsgAt = botMsgs.length ? botMsgs[botMsgs.length - 1]!.createdAt : b.createdAt
     return {
@@ -205,19 +204,19 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
 
   const messages: Record<string, MobileSyncedMessage[]> = {}
   for (const [botId, list] of Object.entries(s.messages)) {
-    if (desktopOnlyBots.has(botId)) continue
     const tail = list.slice(-MAX_MESSAGES_PER_BOT)
     messages[botId] = tail.map((m) => ({
       id: m.id,
       botId: m.botId,
       accountId: m.accountId,
       role: m.role,
-      text: m.text,
       createdAt: m.createdAt,
       delivery: m.delivery,
       error: m.error,
       tools: m.tools,
-      media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved)
+      media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved),
+      ...mobileMessageExtras(m),
+      ...mobileWidgetExtras(m)
     }))
   }
 
@@ -225,7 +224,7 @@ function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSn
     version: 1,
     updatedAtMs: Date.now(),
     hostName: 'BotArk Desktop',
-    selectedBotId: s.selectedBotId && desktopOnlyBots.has(s.selectedBotId) ? null : s.selectedBotId,
+    selectedBotId: s.selectedBotId,
     groups: s.groups.map((g) => ({ id: g.id, name: g.name, collapsed: Boolean(s.collapsedGroups[g.id]) })),
     bots,
     accounts,
@@ -256,7 +255,7 @@ function queueCompanionMessage(command: MobileSendCommand): MobileSendResult {
     })
     if (!matches) return { ok: false, status: 409, message: 'Message ID is already in use' }
   }
-  return store.queueMobileMessage(command)
+  return queueFromMobile(command)
 }
 
 /**
@@ -306,6 +305,10 @@ export function startMobileSyncBridge(): () => void {
     ) {
       scheduleSnapshotPush()
     }
+  })
+  // GOXF #92: a recall changes what phones show without touching messages.
+  const unsubRecall = useRecall.subscribe((state, prev) => {
+    if (state.recalled !== prev.recalled) scheduleSnapshotPush()
   })
 
   // Forward real-time streaming deltas, typing, status, and approvals immediately
@@ -397,12 +400,19 @@ export function startMobileSyncBridge(): () => void {
   )
 
   const unsubscribeSend = mobileSync.onSendCommand(queueCompanionMessage)
+  const unsubQuery = mobileSync.onQuery?.(answerMobileQuery) ?? (() => undefined)
 
   // Execute the remaining commands sent from paired devices.
   const unsubCommands = mobileSync.onCommand((cmd) => {
     const store = useBotStore.getState()
     if (cmd.kind === 'stopGeneration') {
       void store.cancelGeneration(cmd.botId)
+    } else if (cmd.kind === 'retryMessage') {
+      resendFromMobile(cmd.botId, cmd.messageId)
+    } else if (cmd.kind === 'recallMessage') {
+      recallFromMobile(cmd.botId, cmd.messageId)
+    } else if (cmd.kind === 'pickOption') {
+      void store.selectChatOption(cmd.botId, cmd.messageId, cmd.widgetId, cmd.text, cmd.index)
     } else if (cmd.kind === 'newSession') {
       const bot = store.bots.find((b) => b.id === cmd.botId)
       if (!bot) return
@@ -442,6 +452,7 @@ export function startMobileSyncBridge(): () => void {
 
   const unsubState = mobileSync.onStateChanged((st) => {
     status = st
+    notePhoneState(st)
     if (!hasClients()) cancelSnapshotPush()
     if (st.snapshotRequestId) {
       // A pending store update can share the same snapshot as the explicit request.
@@ -465,7 +476,9 @@ export function startMobileSyncBridge(): () => void {
     disposed = true
     cancelSnapshotPush()
     unsubStore()
+    unsubRecall()
     unsubscribeSend()
+    unsubQuery()
     unsubCommands()
     unsubState()
     for (const u of adapterUnsubs) u()

@@ -282,8 +282,8 @@ export function CreateRoom() {
               size="sm"
               aria-label={desktopCopy("发言模式", "Reply mode")}
               options={[
-                { value: 'auto', label: desktopCopy("自主接力", "Automatic handoff"), icon: <ArkPromptSparkSvg /> },
-                { value: 'manual', label: desktopCopy("手动 @", "Manual @mentions") }
+                { value: 'auto', label: desktopCopy("自动派人", "Auto-assign"), icon: <ArkPromptSparkSvg /> },
+                { value: 'manual', label: desktopCopy("手动派人", "Manual") }
               ]}
             />
             <div className="flex items-center gap-2">

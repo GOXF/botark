@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/Button'
 import { cn } from '@/lib/cn'
 import { t } from '@/lib/i18n'
 import { useBotStore } from '@/store/botStore'
+import { desktopClaimApproval } from '@/services/mobileSyncSessions'
+import { ApprovalResults } from './PhoneSyncNotes'
 
 /** Registrable domain for the "always" note: agent.qq.com → qq.com. Heuristic, display only. */
 function baseDomain(host: string): string {
@@ -263,7 +265,8 @@ function AccountApprovals({ accountId, platformId, agentId }: ChatApprovalsProps
         })
       : pending
 
-  if (!active || !visiblePending.length) return null
+  if (!active) return null
+  if (!visiblePending.length) return <ApprovalResults accountId={accountId} hideIds={[]} />
   const decide = async (id: string, option: MuseApprovalOption) => {
     const adapter = adapterRegistry.get(platformId)
     const account = useBotStore.getState().accounts[accountId]
@@ -273,6 +276,9 @@ function AccountApprovals({ accountId, platformId, agentId }: ChatApprovalsProps
     setBusyId(id)
     setError(undefined)
     try {
+      // GOXF #94: the phone may have answered this one first; then it is already being run.
+      const title = currentPending.current.find((a) => a.id === id)?.title ?? ''
+      if (!(await desktopClaimApproval(accountId, id, option.kind, title))) return
       await adapter.decideApproval(accountId, id, option.kind, {
         scope: option.scope,
         opensUrl: option.opensUrl
@@ -286,6 +292,7 @@ function AccountApprovals({ accountId, platformId, agentId }: ChatApprovalsProps
   }
   return (
     <div className="px-4" data-chat-approvals>
+      <ApprovalResults accountId={accountId} hideIds={visiblePending.map((a) => a.id)} />
       {visiblePending.map((a) => (
         <Card key={a.id} approval={a} busy={busyId !== undefined} onDecide={(opt) => void decide(a.id, opt)} />
       ))}

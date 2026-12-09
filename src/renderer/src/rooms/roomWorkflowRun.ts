@@ -1,8 +1,10 @@
 import type { AttachmentMeta } from '@adapters/types'
-import { isFinal, type CollabRoom, type RoomMember, type RoomMessage } from './model'
+import { relayMaterial, relayNote, type RelayMaterial } from './relayMaterial'
+import { isFinal, mentionsEveryone, refusesRoomFrame, userAddressed, type CollabRoom, type RoomMember, type RoomMessage } from './model'
+import { isQuietReply } from './quietReply'
 import {
   RELAY_HOPS_DEFAULT, REVIEW_REPAIR_MAX, briefText, recheckPrompt, repairPrompt, reviewVerdict, clampRelayHops, lockBatches, parallelPrompt, parallelTargets, relayNext,
-  charCount, relayNote, relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
+  relayPrompt, relayStart, reviewMaterial, reviewNote, reviewOrder, reviewPrompt, reviewStageAt, stageLabel, workflowOf,
   type PromptBase, type RelayReply, type WorkflowStage
 } from './roomWorkflow'
 
@@ -35,12 +37,19 @@ export interface WorkflowDeps {
   setError: (text: string) => void
   /** GOXF #76：群里加一行 BotArk 提示（不发给成员）。 */
   notice?: (text: string) => void
+  /** GOXF 静默：成员只回了 [[NO_REPLY]]——不发进群、不算失败，只推进游标、记「没有补充」。 */
+  quiet?: (member: RoomMember, reply: WorkflowReply, stage: WorkflowStage) => void
 }
 
 type Settled = { member: RoomMember; reply?: WorkflowReply }
 
 function promptBase(room: CollabRoom, member: RoomMember, trigger: RoomMessage): PromptBase {
   return { roomTitle: room.title, member, roster: room.members, brief: briefText(trigger) }
+}
+
+/** GOXF 静默：并行里用户 @全体 广播、又没单独点这位、也不是 Hark 时才给静默这句。 */
+function quietFor(room: CollabRoom, member: RoomMember, trigger: RoomMessage): boolean {
+  return mentionsEveryone(trigger.text) && !refusesRoomFrame(member.platform) && !userAddressed(trigger, member, room.members)
 }
 
 /**
@@ -65,6 +74,10 @@ async function runBatch(
       const turn = turnFor(member)
       const reply = await deps.ask(member, turn)
       deps.signal.throwIfAborted()
+      if (isQuietReply(reply.text)) {
+        deps.quiet?.(member, reply, turn.stage)
+        return undefined
+      }
       deps.post(member, reply, turn.stage, turn.stage.kind === 'final' || (turn.stage.kind === 'relay' && isFinal(reply.text)))
       return reply
     }))
@@ -86,7 +99,7 @@ export async function runParallel(deps: WorkflowDeps): Promise<void> {
   if (!room) return
   const targets = parallelTargets(deps.trigger.text, room.members, deps.isOnline)
   await runBatch(deps, targets, (member) => ({
-    prompt: parallelPrompt(promptBase(room, member, deps.trigger)),
+    prompt: parallelPrompt({ ...promptBase(room, member, deps.trigger), quiet: quietFor(room, member, deps.trigger) }),
     attachments: deps.trigger.attachments,
     stage: { kind: 'parallel', index: 0 }
   }))
@@ -182,15 +195,16 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
   if (!room) return
   const maxHops = clampRelayHops(room.relayHops) ?? RELAY_HOPS_DEFAULT
   const visited = new Set<string>()
-  let wave: Array<{ member: RoomMember; from?: { name: string; excerpt: string; total?: number; note?: string } }> =
+  let wave: Array<{ member: RoomMember; from?: { name: string; material: RelayMaterial; note?: string } }> =
     relayStart(deps.trigger.text, room.members, deps.isOnline).map((member) => ({ member }))
   for (let hop = 0; wave.length; hop++) {
     for (const { member } of wave) visited.add(member.botId)
     const visitedNames = room.members.filter((m) => visited.has(m.botId)).map((m) => m.name)
     const fromOf = new Map(wave.map((w) => [w.member.botId, w.from]))
     const settled = await runBatch(deps, wave.map((w) => w.member), (member) => ({
+      // GOXF 静默：接力每一棒都是被点名派活，不给静默这句（PR #81 收窄）。
       prompt: relayPrompt({ ...promptBase(room, member, deps.trigger), hop, maxHops, from: fromOf.get(member.botId), visitedNames }),
-      attachments: hop === 0 ? deps.trigger.attachments : undefined,
+      attachments: hop === 0 ? deps.trigger.attachments : fromOf.get(member.botId)?.material.attachments,
       stage: { kind: 'relay', index: hop, ...(fromOf.get(member.botId)?.note ? { note: fromOf.get(member.botId)!.note } : {}) }
     }))
     const replies: RelayReply[] = settled.flatMap(({ member, reply }) =>
@@ -198,7 +212,11 @@ export async function runRelay(deps: WorkflowDeps): Promise<void> {
     if (settled.length < wave.length || settled.some(({ reply }) => reply && isFinal(reply.text))) return
     const roster = deps.room()?.members ?? room.members
     wave = relayNext(replies, roster, visited, hop, maxHops)
-      .map((t) => ({ member: t.member, from: { name: t.from.name, excerpt: t.excerpt, total: charCount(t.from.text), note: relayNote(t.from.name, t.from.text) } }))
+      .map((t) => {
+        // GOXF #80: 长回复按下一棒的平台走附件，或只给开头 + 结尾。
+        const material = relayMaterial(t.from.text, hop + 1, t.member.platform, `relay-${t.from.botId}-${hop + 1}`)
+        return { member: t.member, from: { name: t.from.name, material, note: relayNote(t.from.name, material) } }
+      })
   }
 }
 

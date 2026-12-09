@@ -1,6 +1,7 @@
 import { useBotStore } from '@/store/botStore'
 import { isHumanRoomMessage, stripFinalPrefix, type CollabRoom, type RoomMessage } from './model'
 import { submitBrief, useRooms } from './roomStore'
+import { carryCandidates, toCarried } from './roomFiles'
 
 /** 群组之间交接: a group's [FINAL] becomes another group's quoted requirement. */
 
@@ -14,7 +15,7 @@ export function handOffFinal(
   sourceId: string,
   messageId: string,
   targetId: string,
-  { note, autoStart }: { note: string; autoStart: boolean }
+  { note, autoStart, fileIds = [] }: { note: string; autoStart: boolean; /** GOXF #83「一起带过去」选中的文件（roomFiles.ts 的 id）。 */ fileIds?: string[] }
 ): { ok: boolean; error?: string } {
   const { rooms } = useRooms.getState()
   const source = rooms.find((r) => r.id === sourceId)
@@ -24,6 +25,8 @@ export function handOffFinal(
   if (sourceId === targetId) return { ok: false, error: '不能交给本组' }
   if (!isFinalMessage(source, final)) return { ok: false, error: '只有 [FINAL] 定稿能交出' }
 
+  const picked = new Set(fileIds)
+  const carriedFiles = toCarried(carryCandidates(source, messageId).filter((f) => picked.has(f.id)), source.title)
   const chain = [...(source.handoffChain ?? [sourceId]).filter((id) => id !== targetId), targetId]
   const inChain = new Set(chain)
   useRooms.setState((s) => ({
@@ -38,6 +41,7 @@ export function handOffFinal(
       text: stripFinalPrefix(final.text)
     }],
     handoff: { roomId: sourceId, messageId },
+    carriedFiles,
     start: autoStart
   })
   return { ok: true }

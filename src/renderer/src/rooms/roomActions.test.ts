@@ -42,12 +42,14 @@ it('finds which member a failure notice retries, and for which message', () => {
       msg('n1', { author: 'BotArk', notice: true, text: 'Dot 本轮未送达。' }),
       msg('post', { author: 'Muse', authorBotId: 'Muse', text: '@Dot 看看' }),
       msg('n2', { author: 'BotArk', notice: true, text: 'Dot 已收到消息，本轮还没有回复。' }),
-      msg('n3', { author: 'BotArk', notice: true, text: '群聊没有可对话的成员' })
+      msg('n3', { author: 'BotArk', notice: true, text: '群聊没有可对话的成员' }),
+      msg('n4', { author: 'BotArk', notice: true, text: 'Dot 本轮可能已送达，未确认。' })
     ]
   }
   expect(findRetryTarget(room, 'n1')).toEqual({ messageId: 'ask', botId: 'Dot', noticeId: 'n1' })
   expect(findRetryTarget(room, 'n2')).toEqual({ messageId: 'post', botId: 'Dot', noticeId: 'n2' })
   expect(findRetryTarget(room, 'n3')).toBeUndefined()
+  expect(findRetryTarget(room, 'n4')).toEqual({ messageId: 'post', botId: 'Dot', noticeId: 'n4' })
   expect(findRetryTarget(room, 'ask')).toBeUndefined()
 })
 
@@ -59,6 +61,10 @@ it('says whether a human message got there', () => {
   expect(roomDeliveryState([msg('a'), msg('b')], 'a', true)).toBeUndefined()
   expect(roomDeliveryState([msg('a', { failures: [{ botId: 'D', name: 'D', error: 'offline' }] })], 'a', false)).toBe('failed')
   expect(roomDeliveryState([msg('a', { failures: [{ botId: 'D', name: 'D', error: 'x', delivered: true }] })], 'a', false)).toBe('no-reply')
+  expect(roomDeliveryState([msg('a', { failures: [{ botId: 'D', name: 'D', error: 'x', uncertain: true }] })], 'a', false)).toBe('uncertain')
+  expect(roomDeliveryState([msg('a', { failures: [
+    { botId: 'D', name: 'D', error: 'x', uncertain: true }, { botId: 'E', name: 'E', error: 'offline' }
+  ] })], 'a', false)).toBe('failed')
   expect(roomDeliveryState([msg('a', { failures: [{ botId: 'D', name: 'D', error: 'x' }] }), reply], 'a', false)).toBe('partial')
   expect(roomDeliveryState([reply], 'r', false)).toBeUndefined()
 })

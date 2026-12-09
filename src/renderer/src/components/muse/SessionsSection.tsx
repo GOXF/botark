@@ -11,6 +11,7 @@ import { cn } from "@/lib/cn"
 import { cleanSidebarError, isOnlineAccountStatus } from "@/lib/sidebarCompat"
 import { useBotStore } from "@/store/botStore"
 import { conversationRowProps } from '@/components/workspace/conversationDnd'
+import { PhoneViewingHint, PhoneViewingTag } from '@/components/chat/PhoneSyncNotes'
 
 function formatTime(ms: number | null): string {
   if (ms == null || ms <= 0) return "—"
@@ -148,6 +149,7 @@ export function SessionsSection({ accountId }: { accountId: string }) {
       action={<RefreshButton loading={loading} onClick={() => void refresh()} />}
     >
       {error && <p className="pb-1 text-[12px] text-status-error">{desktopNotice(error)}</p>}
+      {bot && <PhoneViewingHint botId={bot.id} activeSessionId={bot.activeSessionId} />}
       <div className="mb-2 flex gap-1.5">
         <TextInput
           value={searchQuery}
@@ -254,8 +256,8 @@ export function SessionsSection({ accountId }: { accountId: string }) {
                           e.preventDefault()
                           setRenameId(item.id)
                         }}
-                        className="cursor-text truncate text-[13px] font-medium text-ink"
-                      >{item.title}</p>
+                        className="flex min-w-0 cursor-text items-center gap-1.5 text-[13px] font-medium text-ink"
+                      ><span className="min-w-0 truncate">{item.title}</span>{bot && <PhoneViewingTag botId={bot.id} sessionId={item.id} />}</p>
                     )}
                     {item.preview && (
                       <p className="mt-0.5 truncate text-[12px] text-ink-secondary">{item.preview}</p>

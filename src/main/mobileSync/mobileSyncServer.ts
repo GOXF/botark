@@ -10,7 +10,7 @@
  * - Optionally exports AES-256-GCM encrypted Hermes direct-connect credentials (or standalone `.botark-sync` AirDrop bundle)
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { hostname, networkInterfaces } from 'node:os'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -21,9 +21,15 @@ import {
   type MobileRelayCommand,
   type MobileSendCommand,
   type MobileSendResult,
+  type MobileHostEntry,
+  type MobileRelayStatusView,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
-  type PairedMobileDeviceView
+  type PairedMobileDeviceView,
+  MOBILE_CAPS_HEADER,
+  MOBILE_CAP_OPEN_PLATFORMS,
+  hasMobileCap,
+  legacyMobileSnapshot,
 } from '@shared/mobileSync'
 import { readJsonFile, writeJsonAtomic } from '../jsonFile'
 import {
@@ -34,10 +40,21 @@ import {
   safeEqualText,
   sha256Hex
 } from './mobileSyncCrypto'
+import { AUTH_LOCKED_MESSAGE, AuthFailureLimiter, type AuthLimiterOptions } from './mobileSyncAuthLimiter'
+import { HOST_RESCAN_INTERVAL_MS, discoverReachableHostEntries, sameHostSet } from './mobileSyncHosts'
+import { MobileSessionsHub } from './mobileSyncSessionsHub'
+import { MOBILE_CAP_MCP } from '@shared/mobileSyncMcp'
+import { McpHub, type McpHubDeps } from './mcp/mcpHub'
+import { MOBILE_CAP_SESSIONS, approvalKey, withoutSessionsWidgets, type InteractionRecord, type MobileQuery, type MobileQueryResult } from '@shared/mobileSyncSessions'
+
+export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
 
 const DEFAULT_PORT = 19472
 const PAIR_TTL_MS = 10 * 60 * 1000
 const MAX_BODY_BYTES = 16 * 1024 * 1024
+/** GOXF #92: /send carries files up to the desktop Composer's 50 MB cap, base64-encoded (4/3) plus JSON. */
+const MAX_SEND_BODY_BYTES = 72 * 1024 * 1024
+const MAX_REPLY_QUOTE_CHARS = 2000
 const DEVICE_SEEN_UPDATE_MS = 60_000
 export const SEND_RETRY_TTL_MS = 2 * 60 * 1000
 const SEND_ACK_TIMEOUT_MS = 5_000
@@ -48,6 +65,11 @@ const WS_HEARTBEAT_PAYLOAD = 'botark'
 
 interface ClientSocket {
   deviceId: string
+  openPlatforms: boolean
+  /** #94: decodes sessions / options / cards / interactions. */
+  sessions: boolean
+  /** #96: gets `mcp` events (pending confirmations). */
+  mcp: boolean
   awaitingPong: boolean
   ready: boolean
 }
@@ -80,10 +102,23 @@ export interface MobileSyncServerOptions {
   getDirectCredentials?: () => DirectHermesCredential[]
   onCommand?: (command: MobileRelayCommand) => void
   onSendMessage?: (command: MobileSendCommand) => Promise<MobileSendResult>
+  /** #94: session list / history, answered by the renderer. */
+  onQuery?: (query: MobileQuery) => Promise<MobileQueryResult>
   sendAckTimeoutMs?: number
   heartbeatIntervalMs?: number
   refreshSnapshot?: () => Promise<void>
   onStateChange?: (state: MobileSyncStateView) => void
+  /** Test hook: replaces network-interface discovery. */
+  discoverHosts?: () => MobileHostEntry[]
+  /** Interval for re-scanning addresses (default 30s). */
+  hostRescanIntervalMs?: number
+  /** #95 方案 B: relay tunnel status shown in settings. */
+  getRelay?: () => MobileRelayStatusView
+  /** Failed pairing/token checks → /pair 429 lockout (defaults in mobileSyncAuthLimiter.ts). */
+  authLimit?: Partial<AuthLimiterOptions>
+  /** #96 MCP 控制: where settings / the sealed token live (tests pass in-memory ones). */
+  mcpStore?: McpHubDeps['store']
+  mcpConfirmTtlMs?: number
 }
 
 export const MOBILE_SEND_UNCONFIRMED = {
@@ -91,39 +126,6 @@ export const MOBILE_SEND_UNCONFIRMED = {
   status: 503,
   message: 'Desktop did not confirm that it queued the message'
 } as const
-
-/**
- * Rank local IPv4 addresses for iPhone reachability:
- * 1. Primary LAN Wi-Fi (`en0` / `192.168.*` / `10.*` / `172.16-31.*`)
- * 2. Tailscale / CGNAT overlay (`100.64.0.0/10`)
- * Excludes loopback (`127.*`) and link-local (`169.254.*`).
- */
-export function discoverReachableLanHosts(): string[] {
-  const ifaces = networkInterfaces()
-  const scored: Array<{ ip: string; score: number }> = []
-  const seen = new Set<string>()
-
-  for (const [name, entries] of Object.entries(ifaces)) {
-    if (!entries) continue
-    for (const entry of entries) {
-      if (entry.family !== 'IPv4' || entry.internal) continue
-      const ip = entry.address
-      if (!ip || seen.has(ip) || ip.startsWith('127.') || ip.startsWith('169.254.')) continue
-      seen.add(ip)
-
-      let score = 50
-      if (name === 'en0' || name === 'Wi-Fi' || name === 'wlan0') score = 10
-      else if (ip.startsWith('192.168.')) score = 20
-      else if (ip.startsWith('10.')) score = 25
-      else if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) score = 30
-      else if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(ip)) score = 35 // Tailscale CGNAT
-      scored.push({ ip, score })
-    }
-  }
-
-  scored.sort((a, b) => a.score - b.score || a.ip.localeCompare(b.ip))
-  return scored.length > 0 ? scored.map((s) => s.ip) : ['127.0.0.1']
-}
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   const body = JSON.stringify(payload)
@@ -134,13 +136,13 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body)
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJsonBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     total += buf.length
-    if (total > MAX_BODY_BYTES) throw new Error('Payload too large')
+    if (total > limit) throw new Error('Payload too large')
     chunks.push(buf)
   }
   const text = Buffer.concat(chunks).toString('utf8').trim()
@@ -152,13 +154,22 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
+/** GOXF #92: optional quote fields on /send; anything malformed is dropped, not rejected (old phones send none). */
+export function readReply(body: Record<string, unknown>): Pick<MobileSendCommand, 'replyToId' | 'replyQuote'> {
+  const id = typeof body['replyToId'] === 'string' ? body['replyToId'].trim() : ''
+  const quote = typeof body['replyQuote'] === 'string' ? body['replyQuote'].trim().slice(0, MAX_REPLY_QUOTE_CHARS) : ''
+  if (!quote || id.length > 256) return {}
+  return { ...(id ? { replyToId: id } : {}), replyQuote: quote }
+}
+
 export class MobileSyncServer {
   private server: Server | null = null
   private wss: WebSocketServer | null = null
   private lifecycle = Promise.resolve<unknown>(undefined)
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private port: number | null = null
-  private hosts: string[] = []
+  private hostEntries: MobileHostEntry[] = []
+  private hostRescan: ReturnType<typeof setInterval> | null = null
   private pairToken: string | null = null
   private pairKey: string | null = null
   private pairExpiresAtMs: number | null = null
@@ -170,9 +181,13 @@ export class MobileSyncServer {
   private readonly options: MobileSyncServerOptions
   private readonly hostLabel: string
   private readonly appVersion: string
+  private readonly authLimiter: AuthFailureLimiter
+  private readonly sessions: MobileSessionsHub
+  readonly mcp: McpHub
 
   constructor(options: MobileSyncServerOptions = {}) {
     this.options = options
+    this.authLimiter = new AuthFailureLimiter(options.authLimit)
     this.hostLabel = (options.hostName || hostname() || 'BotArk Desktop').replace(/\.local$/i, '')
     this.appVersion = options.appVersion || '0.8.0'
     this.latestSnapshot = {
@@ -186,7 +201,38 @@ export class MobileSyncServer {
       messages: {},
       approvals: {}
     }
+    this.sessions = new MobileSessionsHub({
+      onQuery: options.onQuery,
+      onCommand: (command) => this.options.onCommand?.(command),
+      snapshot: () => this.latestSnapshot,
+      onChange: (change) => {
+        if (change) this.broadcastLiveEvent({ type: 'interaction', ...change })
+        this.emitState()
+      }
+    })
+    this.mcp = new McpHub({
+      store: options.mcpStore,
+      confirmTtlMs: options.mcpConfirmTtlMs,
+      limiter: new AuthFailureLimiter(options.authLimit),
+      appVersion: this.appVersion,
+      snapshot: () => this.latestSnapshot,
+      query: (q) => this.options.onQuery?.(q) ?? Promise.resolve({ ok: false, status: 501, message: '电脑端不支持' }),
+      send: (command) => this.queueSend('mcp', command),
+      command: (command) => this.options.onCommand?.(command),
+      hostEntries: () => this.hostEntries,
+      port: () => (this.server ? this.port : null),
+      relay: () => this.options.getRelay?.(),
+      onChange: () => {
+        this.broadcastLiveEvent({ type: 'mcp', mcp: this.mcp.view() })
+        this.emitState()
+      }
+    })
     this.loadDevicesFromDisk()
+  }
+
+  /** #94: a desktop click on an option / approval; whoever claims first wins. */
+  claimInteraction(key: string, answer: string, label?: string): { won: boolean; record: InteractionRecord } {
+    return this.sessions.claim(key, answer, 'desktop', label)
   }
 
   private loadDevicesFromDisk(): void {
@@ -244,6 +290,32 @@ export class MobileSyncServer {
     this.pairExpiresAtMs = Date.now() + PAIR_TTL_MS
   }
 
+  private get hosts(): string[] {
+    return this.hostEntries.map((e) => e.host)
+  }
+
+  private discoverHosts(): MobileHostEntry[] {
+    return this.options.discoverHosts?.() ?? discoverReachableHostEntries()
+  }
+
+  /**
+   * Re-scan addresses; when the set changed (e.g. Tailscale came up), update the pairing state and
+   * push a `hosts` event so paired phones learn the new address without re-pairing.
+   */
+  rescanHosts(): boolean {
+    if (!this.server || !this.port) return false
+    const next = this.discoverHosts()
+    if (sameHostSet(this.hostEntries, next)) return false
+    this.hostEntries = next
+    this.broadcastLiveEvent(this.hostsEvent())
+    this.emitState()
+    return true
+  }
+
+  private hostsEvent(): MobileBridgeLiveEvent {
+    return { type: 'hosts', hosts: this.hosts, entries: this.hostEntries.map((e) => ({ ...e })), port: this.port }
+  }
+
   getState(): MobileSyncStateView {
     const connectedIds = new Set([...this.sockets.values()].map((client) => client.deviceId))
     const devices: PairedMobileDeviceView[] = [...this.devices.values()]
@@ -260,7 +332,7 @@ export class MobileSyncServer {
     const running = Boolean(this.server && this.port)
     const fp = this.pairKey ? fingerprintFromKey(this.pairKey) : '--------'
     const pairUri =
-      running && this.port && this.pairToken && this.pairKey && this.hosts.length > 0
+      running && this.port && this.pairToken && this.pairKey && this.hostEntries.length > 0
         ? buildPairingUri({
             version: 1,
             hosts: this.hosts,
@@ -275,14 +347,19 @@ export class MobileSyncServer {
     return {
       running,
       port: this.port,
-      hosts: [...this.hosts],
-      primaryHost: this.hosts[0] ?? null,
+      hosts: this.hosts,
+      hostEntries: this.hostEntries.map((e) => ({ ...e })),
+      primaryHost: this.hostEntries[0]?.host ?? null,
       hostName: this.hostLabel,
       fingerprint: fp,
       pairUri,
       pairExpiresAtMs: this.pairExpiresAtMs,
       includeDirectCredentials: this.includeDirectCredentials,
-      devices
+      devices,
+      phoneViewing: this.sessions.phoneViewing(),
+      interactions: this.sessions.ledger.view(),
+      mcp: this.mcp.view(),
+      ...(this.options.getRelay ? { relay: this.options.getRelay() } : {})
     }
   }
 
@@ -302,7 +379,7 @@ export class MobileSyncServer {
 
   private async startListening(): Promise<MobileSyncStateView> {
     if (this.server && this.port) {
-      this.hosts = discoverReachableLanHosts()
+      this.hostEntries = this.discoverHosts()
       if (!this.pairToken || !this.pairExpiresAtMs || Date.now() > this.pairExpiresAtMs) {
         this.rotatePairingSecretsInternal()
       }
@@ -310,7 +387,7 @@ export class MobileSyncServer {
       return this.getState()
     }
 
-    this.hosts = discoverReachableLanHosts()
+    this.hostEntries = this.discoverHosts()
     this.rotatePairingSecretsInternal()
 
     const preferredPort = this.options.defaultPort ?? DEFAULT_PORT
@@ -331,15 +408,19 @@ export class MobileSyncServer {
           socket.destroy()
           return
         }
+        // Lockout only blocks pairing; a bad token here still counts toward it.
+        const ip = req.socket.remoteAddress
         const tokenFromQuery = u.searchParams.get('token')
         const device = this.authenticateRequest(req) ?? this.authenticateToken(tokenFromQuery)
         if (!device) {
+          this.authLimiter.fail(ip)
           socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
           socket.destroy()
           return
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
-          void this.connectSocket(ws, device.deviceId)
+          const caps = u.searchParams.get('caps')
+          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS), hasMobileCap(caps, MOBILE_CAP_MCP))
         })
       } catch {
         socket.destroy()
@@ -386,6 +467,8 @@ export class MobileSyncServer {
       }
     }, this.options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS)
     this.heartbeat.unref()
+    this.hostRescan = setInterval(() => this.rescanHosts(), this.options.hostRescanIntervalMs ?? HOST_RESCAN_INTERVAL_MS)
+    this.hostRescan.unref()
     this.emitState()
     return this.getState()
   }
@@ -393,6 +476,8 @@ export class MobileSyncServer {
   private async stopListening(): Promise<MobileSyncStateView> {
     if (this.heartbeat) clearInterval(this.heartbeat)
     this.heartbeat = null
+    if (this.hostRescan) clearInterval(this.hostRescan)
+    this.hostRescan = null
     this.sockets.clear()
     if (this.wss) {
       for (const ws of this.wss.clients) ws.terminate()
@@ -416,7 +501,7 @@ export class MobileSyncServer {
   }
 
   rotatePairing(): MobileSyncStateView {
-    this.hosts = discoverReachableLanHosts()
+    this.hostEntries = this.discoverHosts()
     this.rotatePairingSecretsInternal()
     this.emitState()
     return this.getState()
@@ -440,6 +525,7 @@ export class MobileSyncServer {
       this.sockets.delete(ws)
       ws.close(4001, 'Revoked')
     }
+    this.sessions.forgetDevice(cleanId)
     this.persistDevicesToDisk()
     this.emitState()
     return this.getState()
@@ -454,18 +540,36 @@ export class MobileSyncServer {
     if (publish) this.broadcastLiveEvent({ type: 'snapshot', snapshot: this.latestSnapshot })
   }
 
+  /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS, MOBILE_CAP_SESSIONS). */
+  private snapshotFor(openPlatforms: boolean, sessions = false): MobileWorkspaceSnapshot {
+    const base = openPlatforms ? this.latestSnapshot : legacyMobileSnapshot(this.latestSnapshot)
+    return sessions ? this.sessions.decorate(base) : withoutSessionsWidgets(base)
+  }
+
+  private snapshotForRequest(req: IncomingMessage): MobileWorkspaceSnapshot {
+    const caps = req.headers[MOBILE_CAPS_HEADER]
+    return this.snapshotFor(hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS))
+  }
+
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
-    let encoded: string | undefined
+    const encoded: Record<string, string> = {}
     for (const [ws, client] of this.sockets) {
-      if (client.ready) this.sendWs(ws, encoded ??= JSON.stringify(event))
+      if (!client.ready || (event.type === 'interaction' && !client.sessions) || (event.type === 'mcp' && !client.mcp)) continue
+      const kind = `${client.openPlatforms}/${client.sessions}`
+      encoded[kind] ??= JSON.stringify(
+        event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms, client.sessions) } : event
+      )
+      this.sendWs(ws, encoded[kind]!)
     }
   }
 
-  private async connectSocket(ws: WebSocket, deviceId: string): Promise<void> {
-    const client = { deviceId, ready: false, awaitingPong: false }
+  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false, sessions = false, mcp = false): Promise<void> {
+    const client = { deviceId, openPlatforms, sessions, mcp, ready: false, awaitingPong: false }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
-      if (this.sockets.delete(ws)) this.emitState()
+      if (!this.sockets.delete(ws)) return
+      if (![...this.sockets.values()].some((c) => c.deviceId === deviceId)) this.sessions.forgetDevice(deviceId)
+      this.emitState()
     })
     ws.on('pong', (payload) => {
       if (payload.toString() === WS_HEARTBEAT_PAYLOAD) client.awaitingPong = false
@@ -491,7 +595,9 @@ export class MobileSyncServer {
       await this.options.refreshSnapshot?.()
       if (this.sockets.get(ws) !== client) return
       client.ready = true
-      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.latestSnapshot }))
+      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
+      this.sendWs(ws, JSON.stringify(this.hostsEvent()))
+      if (mcp) this.sendWs(ws, JSON.stringify({ type: 'mcp', mcp: this.mcp.view() }))
     } catch {
       this.dropSocket(ws)
     }
@@ -533,7 +639,7 @@ export class MobileSyncServer {
       version: 1,
       exportedAtMs: Date.now(),
       hostName: this.hostLabel,
-      snapshot: this.latestSnapshot,
+      snapshot: withoutSessionsWidgets(legacyMobileSnapshot(this.latestSnapshot)),
       directCredentials
     })
     const ciphertext = encryptAesGcmCombined(innerPayload, transferKey)
@@ -563,6 +669,7 @@ export class MobileSyncServer {
     }
 
     try {
+      if (this.mcp.isMcpPath(pathname)) return await this.mcp.handleMcp(req, res)
       if (method === 'GET' && (pathname === '/' || pathname === '/pair')) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
@@ -589,7 +696,17 @@ export class MobileSyncServer {
         return
       }
 
+      // Failed pairing-code / device-token checks count toward a lockout that only blocks /pair;
+      // paired devices with a valid token keep working while it is active.
+      const ip = req.socket.remoteAddress
+
       if (method === 'POST' && pathname === '/api/mobile/v1/pair') {
+        const retryAfter = this.authLimiter.retryAfterSec(ip)
+        if (retryAfter > 0) {
+          res.setHeader('Retry-After', String(retryAfter))
+          sendJson(res, 429, { ok: false, message: AUTH_LOCKED_MESSAGE })
+          return
+        }
         const body = await readJsonBody(req)
         const token = typeof body['pairToken'] === 'string' ? body['pairToken'].trim() : ''
         if (
@@ -599,6 +716,7 @@ export class MobileSyncServer {
           Date.now() > this.pairExpiresAtMs ||
           !safeEqualText(token, this.pairToken)
         ) {
+          this.authLimiter.fail(ip)
           sendJson(res, 401, { ok: false, message: '配对码无效或已过期，请在电脑端刷新二维码重试' })
           return
         }
@@ -651,7 +769,7 @@ export class MobileSyncServer {
           deviceToken,
           hostName: this.hostLabel,
           fp,
-          snapshot: this.latestSnapshot,
+          snapshot: this.snapshotForRequest(req),
           ...(directCredentialsEnc ? { directCredentialsEnc } : {})
         })
         return
@@ -660,13 +778,14 @@ export class MobileSyncServer {
       // All endpoints below require an authenticated paired device Bearer token
       const device = this.authenticateRequest(req)
       if (!device) {
+        this.authLimiter.fail(ip)
         sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
         return
       }
       if (method === 'GET' && pathname === '/api/mobile/v1/snapshot') {
         await this.options.refreshSnapshot?.()
         if (this.devices.has(device.deviceId)) {
-          sendJson(res, 200, { ok: true, snapshot: this.latestSnapshot })
+          sendJson(res, 200, { ok: true, snapshot: this.snapshotForRequest(req) })
         } else {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
         }
@@ -676,7 +795,7 @@ export class MobileSyncServer {
       const sendMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/send$/.exec(pathname)
       if (method === 'POST' && sendMatch) {
         const botId = decodeURIComponent(sendMatch[1]!)
-        const body = await readJsonBody(req)
+        const body = await readJsonBody(req, MAX_SEND_BODY_BYTES)
         if (!this.devices.has(device.deviceId) || !this.server) {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
           return
@@ -710,7 +829,8 @@ export class MobileSyncServer {
           botId,
           text,
           clientMessageId: id ?? `mobile_${randomUUID()}`,
-          ...(attachments.length > 0 ? { attachments } : {})
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...readReply(body)
         })
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, message: result.message })
@@ -736,6 +856,24 @@ export class MobileSyncServer {
         return
       }
 
+      const retryMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/messages\/([^/]+)\/retry$/.exec(pathname)
+      if (method === 'POST' && retryMatch) {
+        const botId = decodeURIComponent(retryMatch[1]!)
+        const messageId = decodeURIComponent(retryMatch[2]!)
+        this.options.onCommand?.({ kind: 'retryMessage', botId, messageId })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
+      const recallMatch = /^\/api\/mobile\/v1\/bots\/([^/]+)\/messages\/([^/]+)\/recall$/.exec(pathname)
+      if (method === 'POST' && recallMatch) {
+        const botId = decodeURIComponent(recallMatch[1]!)
+        const messageId = decodeURIComponent(recallMatch[2]!)
+        this.options.onCommand?.({ kind: 'recallMessage', botId, messageId })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
       const approvalMatch = /^\/api\/mobile\/v1\/approvals\/([^/]+)\/([^/]+)$/.exec(pathname)
       if (method === 'POST' && approvalMatch) {
         const accountId = decodeURIComponent(approvalMatch[1]!)
@@ -756,14 +894,22 @@ export class MobileSyncServer {
           | 'allow_always'
           | 'deny'
           | 'deny_always'
-        this.options.onCommand?.({
-          kind: 'decideApproval',
-          accountId,
-          platformId,
-          approvalId,
-          decision
-        })
-        sendJson(res, 200, { ok: true })
+        // #94: first answer wins; a second click (either side) gets it back and runs nothing.
+        const label = this.latestSnapshot.approvals[accountId]?.find((a) => a.id === approvalId)?.title
+        const { won, record } = this.sessions.claim(approvalKey(accountId, approvalId), decision, 'phone', label)
+        if (won) this.options.onCommand?.({ kind: 'decideApproval', accountId, platformId, approvalId, decision })
+        sendJson(res, 200, { ok: true, already: !won, record })
+        return
+      }
+
+      const hubReq = {
+        method, pathname, deviceId: device.deviceId,
+        search: new URL(req.url || '/', 'http://localhost').searchParams,
+        readBody: () => readJsonBody(req)
+      }
+      const routed = (await this.mcp.handlePhone(hubReq)) ?? (await this.sessions.handle(hubReq))
+      if (routed) {
+        sendJson(res, routed.status, routed.body)
         return
       }
 
