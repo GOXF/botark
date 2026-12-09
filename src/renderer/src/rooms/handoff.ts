@@ -1,3 +1,4 @@
+import { inheritWorkspace } from '@/services/workspaceSources'
 import { useBotStore } from '@/store/botStore'
 import { isHumanRoomMessage, stripFinalPrefix, type CollabRoom, type RoomMessage } from './model'
 import { submitBrief, useRooms } from './roomStore'
@@ -34,7 +35,8 @@ export function handOffFinal(
       ? { ...r, handoffChain: chain, ...(r.id === targetId ? { handoffUnread: true } : {}) }
       : r)
   }))
-  void submitBrief(targetId, note, {
+  // GOXF #78: the receiving group keeps its own source; without one it takes the sender's.
+  const brief = () => submitBrief(targetId, note, {
     author: `${source.title} 交来需求`,
     references: [{
       label: `引用 · ${source.title} ${final.author} 的定稿 [FINAL] ${clock(final.createdAt)}`.trim(),
@@ -44,6 +46,9 @@ export function handOffFinal(
     carriedFiles,
     start: autoStart
   })
+  const inheriting = inheritWorkspace(targetId, [sourceId])
+  if (inheriting) void inheriting.finally(brief)
+  else void brief()
   return { ok: true }
 }
 

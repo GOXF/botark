@@ -17,6 +17,8 @@ import { keepActivity } from './goxfActivity'
 import { canReloadHistory, hasUnsettledDelivery, trimMessages, TRIM_IDLE_AFTER_MS } from './messageTrim'
 import { usePrefsStore } from './prefsStore'
 import { getEventBot } from '@/services/sessionEvents'
+import { chatPromptSuffix, chatWorkspaceAvailable, isToolResultText, maybeRunChatTool } from '@/services/chatWorkspace'
+import { chatScope } from '@/services/workspaceSources'
 import {
   disambiguateDsBotName,
   disambiguateGrokBotName,
@@ -835,10 +837,12 @@ export const useBotStore = create<BotHubState>()(
     }
 
     try {
+      // GOXF #78: a chat with a bound source carries the [TOOL] protocol (Hark: the portal); unbound adds nothing.
+      const workspaceSuffix = chatWorkspaceAvailable() ? await chatPromptSuffix(botId, bot.platformId, !isToolResultText(message.text)) : ''
       const outboundText =
-        message.replyQuote && bot.platformId !== 'grok'
+        (message.replyQuote && bot.platformId !== 'grok'
           ? `> ${quoteForBot(message).replace(/\n/g, '\n> ')}\n\n${message.text}`
-          : message.text
+          : message.text) + workspaceSuffix
       const receipt = await withTimeout(
         adapter.sendMessage({
           userMessageId: messageId,
@@ -886,6 +890,30 @@ export const useBotStore = create<BotHubState>()(
       return undefined
     }
   }
+
+  const receiveMessageNow = (incoming: IncomingMessage) =>
+    set((state) => {
+      const targetBot = getEventBot(state.bots, incoming.accountId, incoming.conversationId, incoming.sessionId)
+      if (!targetBot) return state
+      const botId = targetBot.id
+      const list = state.messages[botId] ?? []
+      const existingIdx = list.findIndex((m) => m.id === incoming.id && m.accountId === incoming.accountId)
+      const prev = list[existingIdx]
+      const authoritative = Boolean((incoming as { authoritative?: boolean }).authoritative)
+      const message = mergeIncomingReply(prev, incoming, targetBot, authoritative)
+      const liveAccounts = applyAccountLive(state.accounts, incoming.accountId, 'online', ['offline', 'error'])
+      const accounts = applySettleAccountBusy(liveAccounts, state.activity, state.typing, state.bots, incoming.accountId, botId)
+      if (prev && sameChatMessage(prev, message)) {
+        finalizedReplies.add(prev)
+        return accounts === state.accounts ? state : { accounts }
+      }
+      finalizedReplies.add(message)
+      // GOXF: a reply (also one first streamed as deltas) proves the last message got through.
+      const nextList = clearNoReplyFlag(existingIdx >= 0
+        ? list.map((m, i) => (i === existingIdx ? message : m))
+        : [...list, message], incoming.accountId)
+      return withIncomingReply(state, targetBot, nextList, existingIdx < 0, accounts)
+    })
 
   // A quoted picture reaches the bot as its web address, so it can tell which image was meant.
   const quoteForBot = (m: ChatMessage) =>
@@ -1476,6 +1504,9 @@ export const useBotStore = create<BotHubState>()(
       transcriptTransitions.delete(botId)
       pendingHarkSelections.delete(botId)
       invalidateCueRoster(bot, bot.accountIds)
+      // GOXF #78: the chat's 资料来源 (and its saved SSH credential) goes with it.
+      const workspace = typeof window === 'undefined' ? undefined : window.electron?.workspace
+      if (workspace) void workspace.manage(chatScope(botId), { op: 'dispose' } as Parameters<typeof workspace.manage>[1]).catch(() => undefined)
       const orphaned = bot.accountIds.filter((id) => !state.bots.some((b) => b.id !== botId && b.accountIds.includes(id)))
       for (const accountId of orphaned) invalidateAccount(accountId)
       const cleanup = orphaned.flatMap((id) => state.accounts[id] ? [cleanupAccount(state.accounts[id]!)] : [])
@@ -1606,29 +1637,18 @@ export const useBotStore = create<BotHubState>()(
       await deliver(botId, messageId, true)
     },
 
-    receiveMessage: (incoming) =>
-      set((state) => {
-        const targetBot = getEventBot(state.bots, incoming.accountId, incoming.conversationId, incoming.sessionId)
-        if (!targetBot) return state
-        const botId = targetBot.id
-        const list = state.messages[botId] ?? []
-        const existingIdx = list.findIndex((m) => m.id === incoming.id && m.accountId === incoming.accountId)
-        const prev = list[existingIdx]
-        const authoritative = Boolean((incoming as { authoritative?: boolean }).authoritative)
-        const message = mergeIncomingReply(prev, incoming, targetBot, authoritative)
-        const liveAccounts = applyAccountLive(state.accounts, incoming.accountId, 'online', ['offline', 'error'])
-        const accounts = applySettleAccountBusy(liveAccounts, state.activity, state.typing, state.bots, incoming.accountId, botId)
-        if (prev && sameChatMessage(prev, message)) {
-          finalizedReplies.add(prev)
-          return accounts === state.accounts ? state : { accounts }
-        }
-        finalizedReplies.add(message)
-        // GOXF: a reply (also one first streamed as deltas) proves the last message got through.
-        const nextList = clearNoReplyFlag(existingIdx >= 0
-          ? list.map((m, i) => (i === existingIdx ? message : m))
-          : [...list, message], incoming.accountId)
-        return withIncomingReply(state, targetBot, nextList, existingIdx < 0, accounts)
-      }),
+    receiveMessage: (incoming) => {
+      receiveMessageNow(incoming)
+      // GOXF #78: a [TOOL] reply in a chat whose send carried the protocol runs (approval per call) and is answered.
+      const bot = getEventBot(get().bots, incoming.accountId, incoming.conversationId, incoming.sessionId)
+      const message = bot && get().messages[bot.id]?.find((m) => m.id === incoming.id && m.accountId === incoming.accountId)
+      if (bot && message) {
+        maybeRunChatTool(bot.id, message, (text) => {
+          const current = get().bots.find((b) => b.id === bot.id)
+          if (current) void deliver(bot.id, enqueueUserMessage(current, text))
+        }, (text) => console.warn('[chat workspace]', text))
+      }
+    },
 
     applyMessageDelta: (messageId, conversationId, accountId, text, widgets, tools, media, richWidgets) =>
       set((state) => {

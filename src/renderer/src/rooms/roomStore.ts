@@ -1,3 +1,4 @@
+import { chatScope, inheritWorkspace, toolProtocolBlock } from '@/services/workspaceSources'
 import { create } from 'zustand'
 import { looksLikeAbort, turnErrorText } from './unaskedStop'
 import { FAILURE_LABEL, failureKindOf, type FailureKind } from './failureKind'
@@ -805,6 +806,8 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
     routeMode: 'simple'
   }
   useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
+  // GOXF #78: a new group takes a member chat's bound source, else the default project folder.
+  void inheritWorkspace(room.id, members.map((m) => chatScope(m.botId)), { useDefault: true })
   return room
 }
 
@@ -1273,12 +1276,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     } else if (!stage) {
       const hub = getBridge()?.workspace
       const workspace = hub ? await hub.manage(room.id, { op: 'status' }) : undefined
-      if (workspace?.tools.length) {
-        prompt +=
-          '\n\nTo request one workspace tool, reply with [TOOL] followed by JSON {"name":"…","args":{…}}. A person approves each call. ' +
-          'Use paths relative to the workspace directory and use "." for the workspace root (never "/workspace" or "~/workspace"). Available tools: ' +
-          JSON.stringify(workspace.tools.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema })))
-      }
+      // GOXF #78: names the source (folder or 「SSH：host:/root」) and its tools; nothing when unbound.
+      prompt += toolProtocolBlock(workspace)
     }
     // GOXF #83 群文件：这位上次发言之后别人产出的文件——平台收得了作附件，收不了改发摘要（roomFiles.ts）。
     const roomFileList = stage ? [] : turnFiles(roomById(room.id) ?? room, member, trigger)

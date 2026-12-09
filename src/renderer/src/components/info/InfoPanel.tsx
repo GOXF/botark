@@ -96,6 +96,7 @@ import type { Bot, BotAccount } from '@/types'
 import { AccountList } from './AccountList'
 import { MemoryEditor } from './MemoryEditor'
 import { EmptyLine, Section, SectionsCollapsed, SortableSections } from './Section'
+import { ChatSourcesSection } from '@/components/sources/WorkspaceSources'
 import {
   getPlatformInspector,
   resolveInspectorTab,
@@ -350,6 +351,8 @@ function OpenInfoPanel({
                     onClick={() => useBotStore.getState().selectBot(coordinationRoomId)}>{desktopCopy("打开调度对话", "Open coordination chat")}</button>
                 )}
               </Section>
+              {/* GOXF #78: 单聊「资料」——绑本机目录或 SSH 服务器，浏览、按内容搜、点开预览。 */}
+              <ChatSourcesSection botId={bot.id} botName={bot.name} />
               {bot.platformId === 'meta-muse' && bot.activeAccountId && (
                 <>
                   <QuotaSection accountId={bot.activeAccountId} />

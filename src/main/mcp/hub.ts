@@ -1857,7 +1857,9 @@ function registerWorkspaceIpcMain(owner: () => BrowserWindow | null) {
       case 'inherit': {
         const existing = scopes.get(scopeId)
         if (existing?.root || existing?.ssh) return view(scopeId, existing)
-        const from = request.from ? scopes.get(request.from.trim()) : undefined
+        // The first candidate with a bound source wins (a group started from several chats).
+        const from = [request.from ?? []].flat().map((id) => scopes.get(String(id).trim()))
+          .find((b) => b && b !== existing && (b.root || b.ssh))
         try {
           if (from?.root) {
             await bindDirectory(scopeId, win, from.root, undefined, from.readOnly ? true : undefined)

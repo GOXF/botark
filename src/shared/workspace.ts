@@ -86,7 +86,7 @@ export type WorkspaceRequest =
   /** GOXF #78: connect now so the source card can say 已连接 / 指纹不符. */
   | { op: 'checkSource' }
   /** GOXF #78: a new group / handoff target takes the source of `from` (or the default folder) when it has none. */
-  | { op: 'inherit'; from?: string; fallbackDirectory?: string }
+  | { op: 'inherit'; from?: string | string[]; fallbackDirectory?: string }
   | { op: 'import'; targetScope?: McpConfigScope; autoStart?: boolean }
   | { op: 'upsert' | 'update'; previousName?: string; server: McpServerConfigInput; autoStart?: boolean }
   | { op: 'remove'; server: string; targetScope?: McpConfigScope }
