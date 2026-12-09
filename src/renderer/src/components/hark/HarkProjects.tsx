@@ -28,6 +28,7 @@ import { useOverlayLock } from '@/lib/overlay'
 import { useBotStore } from '@/store/botStore'
 import { useHarkWork } from '@/services/harkWork'
 import { useHarkChatLive } from './useHarkChatLive'
+import { createLatestGate, highlightedHarkSession, runLatest } from './harkSwitch'
 import { WorkDot, WorkLabel } from './HarkWorkBadge'
 import { useConversationTitles } from '@/services/workspaceSync'
 import { conversationRowProps, openInEmptyPane } from '@/components/workspace/conversationDnd'
@@ -83,6 +84,9 @@ export function HarkProjects({
   // GOXF: deleted rows vanish at once; Hark's DELETE + list refresh takes seconds. Put back if it fails.
   const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set())
   const [showArchived, setShowArchived] = useState(false)
+  // GOXF: the row just clicked, highlighted at once while its history loads.
+  const [switchingTo, setSwitchingTo] = useState<string>()
+  const switchGate = useRef(createLatestGate())
   const [revision, setRevision] = useState(0)
   const lastFetchAt = useRef(0)
   const onLoadingRef = useRef(onLoadingChange)
@@ -185,15 +189,23 @@ export function HarkProjects({
     }
   }
 
-  const select = (id: string) =>
-    perform(async () => {
-      if (openInEmptyPane(botId, id, projects.find((p) => p.id === id)?.title)) {
-        setMenuOpen(false)
-        return
-      }
-      await useBotStore.getState().switchHarkSession(botId, id)
+  // GOXF: switching never locks the list. The clicked row lights up at once; a later click
+  // supersedes an earlier one, and only the newest switch settles (highlight, error, menu).
+  const select = async (id: string) => {
+    setError('')
+    if (openInEmptyPane(botId, id, projects.find((p) => p.id === id)?.title)) {
+      switchGate.current.begin() // drop any switch still loading
+      setSwitchingTo(undefined)
       setMenuOpen(false)
-    })
+      return
+    }
+    setSwitchingTo(id === bot.activeSessionId ? undefined : id)
+    const outcome = await runLatest(switchGate.current, () => useBotStore.getState().switchHarkSession(botId, id))
+    if (outcome.stale) return
+    setSwitchingTo(undefined)
+    if (outcome.ok) setMenuOpen(false)
+    else setError(outcome.error instanceof Error ? outcome.error.message : String(outcome.error))
+  }
 
   const changed = (project?: HarkPendingProject) =>
     window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED, { detail: { accountId, project } }))
@@ -300,7 +312,7 @@ export function HarkProjects({
       {/* Active Projects List */}
       <ul className="flex flex-col gap-0.5">
         {visibleProjects.map((p) => {
-          const isCurrent = bot.activeSessionId === p.id
+          const isCurrent = highlightedHarkSession(switchingTo, bot.activeSessionId) === p.id
           return (
             <li
               key={p.id}
@@ -313,10 +325,10 @@ export function HarkProjects({
             >
               <button
                 type="button"
-                // Not disabled while busy: a disabled button swallows the second click, so double-click never fired.
-                aria-disabled={busy || undefined}
+                // Never locked while switching: a later click supersedes an earlier one.
                 aria-current={isCurrent}
-                onClick={() => { if (!busy) void select(p.id) }}
+                aria-busy={switchingTo === p.id || undefined}
+                onClick={() => void select(p.id)}
                 onDoubleClick={(e) => { if (p.main || renaming === p.id) return; e.preventDefault(); setRenaming(p.id) }}
                 className={cn(
                   'flex min-w-0 flex-1 items-center gap-2 text-left outline-none',

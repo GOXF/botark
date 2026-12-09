@@ -138,7 +138,7 @@ function Chat() {
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex items-center gap-1.5">
             <span className="text-[13px] font-medium text-ink">Grok</span>
-            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-ink-secondary">接手 Muse</span>
+            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[11px] text-ink-secondary">接手 Muse</span>
           </div>
           <div className="rounded-2xl bg-sunken px-3.5 py-2 text-[13px] text-ink">好的，接着 Muse 的进度：A、B 已有，我补上 C 的定价。</div>
         </div>
