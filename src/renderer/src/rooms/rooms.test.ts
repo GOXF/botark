@@ -18,6 +18,7 @@ import {
   togglePinRoom,
   updateRoomConfig,
   useRooms,
+  continueRoundCap,
   recallRoomMessage,
   isRoomPaused,
   pauseRoomByButton,
@@ -683,6 +684,25 @@ it('GOXF #69: reports an unprocessed handoff at the cap and stays quiet for a co
   await submitBrief('room', '@Muse finish')
   expect(useRooms.getState().errors.room).toBeUndefined()
   expect(useRooms.getState().roundCaps.room?.expired).toBe(true)
+})
+
+it('GOXF #77: counts member turns and stops at 本群每天 with a card; 放行这一次 lets one through', async () => {
+  const replies = ['@Dot review', '@Muse again', 'Complete']
+  fixture('auto', async () => replies.shift()!)
+  updateRoomConfig('room', { dailyCap: 2 })
+  await submitBrief('room', '@Muse start')
+  let room = useRooms.getState().rooms[0]!
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot'])
+  const day = room.usage?.at(-1)?.members
+  expect(day?.Muse?.sent).toBe(1)
+  expect(day?.Dot?.sent).toBe(1)
+  const cap = useRooms.getState().roundCaps.room!
+  expect(cap).toMatchObject({ kind: 'daily', limit: 2, waiting: ['Muse'] })
+  expect(useRooms.getState().roundUsage?.room?.sent).toBe(2)
+  await continueRoundCap('room', cap.id)
+  room = useRooms.getState().rooms[0]!
+  expect(room.messages.map((m) => m.author)).toEqual(['User', 'Muse', 'Dot', 'Muse'])
+  expect(room.usage?.at(-1)?.members.Muse?.sent).toBe(2)
 })
 
 it('GOXF #69: the person\'s message to many members never hits the cap', async () => {
