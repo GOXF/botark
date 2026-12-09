@@ -41,6 +41,18 @@ function mapAgent(raw: Record<string, unknown>): GrokAgentSummary {
         : typeof raw['avatar_color'] === 'string'
           ? raw['avatar_color']
           : undefined,
+    avatarUrl:
+      typeof raw['avatarUrl'] === 'string'
+        ? raw['avatarUrl']
+        : typeof raw['avatar_url'] === 'string'
+          ? raw['avatar_url']
+          : undefined,
+    avatarVersion:
+      typeof raw['avatarVersion'] === 'string'
+        ? raw['avatarVersion']
+        : typeof raw['avatar_version'] === 'string'
+          ? raw['avatar_version']
+          : undefined,
     voiceId:
       typeof raw['voiceId'] === 'string'
         ? raw['voiceId']
