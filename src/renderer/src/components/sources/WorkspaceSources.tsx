@@ -389,7 +389,7 @@ export function SourceBindDialog({ open, onOpenChange, scope, title, initialKind
                     <div className="flex items-center gap-2">
                       <TextInput
                         value={keyPath}
-                        readOnly
+                        onChange={(e) => setKeyPath(e.target.value)}
                         placeholder={keepSaved ? L('留空沿用已保存的私钥', 'Leave empty to keep the saved key') : '~/.ssh/id_ed25519'}
                         aria-label={L('私钥文件', 'Private key file')}
                         className="font-mono text-[13px]"

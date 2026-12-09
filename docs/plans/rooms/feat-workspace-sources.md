@@ -1,5 +1,5 @@
 > 基线：goxf/portable `737c6ea`（2026-12-05）。来源：用户 2026-12-05 15:02 反馈「群组和会话都看不到正在做的项目资料、服务器资料」。
-> 这是方案稿，代码还没写。照仓库 AGENTS.md 做：门槛 `npm run typecheck`、`npx vitest run`、`npx electron-vite build`；界面改动先出效果图（skills/ui-mock），用户说「开工」再写代码。
+> 2026-12-09 已按本稿实现（分支 goxf/feat-workspace-sources-impl，GX-022），用户定的三点见文末「实现记录」。原注：照仓库 AGENTS.md 做：门槛 `npm run typecheck`、`npx vitest run`、`npx electron-vite build`；界面改动先出效果图（skills/ui-mock），用户说「开工」再写代码。
 
 # 资料来源：项目目录、单聊工作区、SSH 服务器
 
@@ -50,3 +50,12 @@
 
 ## 界面
 设置里的默认目录、绑定弹窗（本机 / SSH）、指纹确认弹窗、「资料」分区都需要效果图，用户说「开工」再写。
+
+## 实现记录（2026-12-09）
+- 用户定：「资料」放进群右栏「工作区」页（不加第 6 页）；指纹变了保留「换过密钥，重新信任」按钮，要再点一次确认；本机目录默认可写（写入照旧逐次批准），SSH 默认只读。
+- 本机目录也有只读开关（绑定弹窗里），开了就不挂 write / patch。
+- 「从单聊拉群」：新群成员里第一个已绑定资料来源的单聊，新群沿用它；都没绑才用默认项目目录。交接给已有的群：对方没绑才沿用来源群，不套默认目录（旧群不动）。
+- 单聊：只有本次运行里带过 [TOOL] 协议的那次发送之后的 [TOOL] 回复才执行（翻历史不会重跑），用户每发一句最多连续 8 次工具；工具结果以「[TOOL RESULT] 工具名」回给 Bot。Hark 单聊走工作区门户。
+- 「资料」浏览是用户自己看，不弹批准框；成员经 [TOOL] 调用照旧每次批准（读也批准，和原来一致）。
+- 打包：ssh2 是运行时依赖；cpu-features、nan、ssh2 自带的 sshcrypto 原生模块不进包、不为 Electron 重编（npmRebuild: false），ssh2 自动退回纯 JS 加密。
+- 剧本：scripts/fixture/workspace-sources.json（默认目录自动绑定、成员提示词带 [TOOL] 行、「资料」列表）。

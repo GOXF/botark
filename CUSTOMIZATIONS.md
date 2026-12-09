@@ -28,5 +28,6 @@
 | GX-019 | 中文默认：我们独有的文字保持中文，上游英文换成 desktopCopy(中, 英) | src/renderer/src/lib/i18n*、desktopNotices.ts | 用户要中文 | 否 | 现役 |
 | GX-020 | 已回馈上游的三项：预览允许 blob: 帧（上游 #78）、Hark 连接按钮（上游 #79）、群里已送达未回复（上游 #80） | 见上游 PR | 上游也用得上 | 已回馈 | 退役：上游已合，2026-11-27 |
 | GX-021 | 网页补充取数（CDP）：接口没给文件时，在该账号分区的离屏网页里只读地找出文件链接，下载后登记进消息 media（单聊文件卡、群文件 #83 都能看到）；默认关；第一步样板 Hark（#85） | src/main/cdp/、src/shared/cdpFallback.ts、src/renderer/src/services/cdpFallback.ts、docs/plans/feat-cdp-web-fallback.md | 有的平台接口只给文字，网页上却有文件 | 否 | 现役（默认关，未真机） |
+| GX-022 | 资料来源：设置「默认项目目录」（新群自动绑定，单聊拉群 / 群间交接沿用来源）；单聊工作区 `chat:<botId>`（绑了才加 [TOOL]）；`grep` 按内容搜；SSH 服务器作工作区（ssh2 SFTP，只读默认、根目录 realpath 限制、主机指纹首连确认 / 变了拒连、凭据 safeStorage 加密、不执行远端命令，Hark 门户同样走 SSH）；群「工作区」页与单聊信息栏「资料」浏览（#78） | src/main/mcp/sshWorkspace.ts、sshConnector.ts、workspaceSources.ts、workspaceGrep.ts、hub.ts、workspacePortal.ts、src/renderer/src/components/sources/、src/renderer/src/services/workspaceSources.ts、chatWorkspace.ts、docs/plans/rooms/feat-workspace-sources.md | 群和单聊看不到项目资料、服务器资料 | 否 | 现役（未真机） |
 
 合上游前对一遍这张表，重点看 GX-004/005（更新与发布）、GX-006（rooms）、GX-007（Hark）涉及的文件，最容易和上游撞车。

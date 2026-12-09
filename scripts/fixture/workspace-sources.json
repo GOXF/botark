@@ -1,0 +1,33 @@
+{
+  "title": "资料来源",
+  "mode": "auto",
+  "limit": 4,
+  "workspaceDir": {
+    "README.md": "# 测试项目\n\nREADME 写着：这是 #78 的假项目。\n",
+    "notes.txt": "timeout: 20s\n"
+  },
+  "openWorkspaceTab": true,
+  "bots": [
+    { "id": "bot-a", "name": "甲", "account": "fa" },
+    { "id": "bot-b", "name": "乙", "account": "fb" }
+  ],
+  "script": {
+    "platform": "meta-muse",
+    "accounts": [
+      { "id": "fa", "displayName": "甲", "steps": [{ "text": "[FINAL]\n甲：README 说这是 #78 的假项目。" }] },
+      { "id": "fb", "displayName": "乙", "steps": [{ "text": "乙：收到。" }] }
+    ]
+  },
+  "rounds": [
+    {
+      "say": "@甲 项目里 README 写了什么？",
+      "expect": {
+        "order": ["甲"],
+        "final": true,
+        "sentTo": { "fa": 1 },
+        "sentIncludes": { "fa": ["[TOOL] 工作区 ", "工具：list · read · search · grep · write · patch", "To request one workspace tool"] },
+        "workspacePanelIncludes": ["README.md", "notes.txt"]
+      }
+    }
+  ]
+}

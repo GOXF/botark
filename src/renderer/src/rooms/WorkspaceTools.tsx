@@ -49,6 +49,8 @@ export interface WorkspaceToolsProps {
   append: (reference: RoomReference) => void
   hermesAccount?: string
   variant?: 'popover' | 'inspector'
+  /** GOXF #78: names the group in the bind dialog title. */
+  roomTitle?: string
 }
 
 type StudioTab = 'file' | 'folder' | 'mcp'
@@ -1389,7 +1391,8 @@ export function WorkspaceTools({
   recipient,
   append,
   hermesAccount,
-  variant = 'popover'
+  variant = 'popover',
+  roomTitle
 }: WorkspaceToolsProps) {
   const locale = usePrefsStore((s) => s.locale)
   const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
@@ -1476,7 +1479,13 @@ export function WorkspaceTools({
     // GOXF #78: 「资料来源」 + 「资料」 first; the old insert-reference / MCP studio collapses below.
     return (
       <>
-        <WorkspaceSourceSections scope={scope} state={state} setState={setState} variant="group" />
+        <WorkspaceSourceSections
+          scope={scope}
+          state={state}
+          setState={setState}
+          variant="group"
+          title={roomTitle ? L(`绑定资料来源 · ${roomTitle}`, `Bind a source · ${roomTitle}`) : undefined}
+        />
         <Section title={L('插入引用 · MCP', 'Insert reference · MCP')} defaultOpen={false}>
           <WorkspaceStudioBody
             scope={scope}
