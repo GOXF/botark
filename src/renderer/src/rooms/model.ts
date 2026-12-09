@@ -25,6 +25,8 @@ export interface RoomMember {
   cursor: number
   /** GOXF 群共享背景：这位成员已收到的背景指纹（roomContext.ts）。 */
   contextFingerprint?: string
+  /** GOXF #84 换人接手：这个座位原来是谁；pack = 下一次发言还要带交接包，tag = 下一条回复标「接手」。 */
+  takeover?: { fromBotId: string; fromName: string; pack?: boolean; tag?: boolean }
 }
 
 export function freshRoomSession(platform: PlatformId) {
@@ -89,6 +91,8 @@ export interface RoomMessage {
     /** GOXF #66: why it failed (failureKind.ts); older messages have none. */
     kind?: FailureKind
   }>
+  /** GOXF #84: 换人后这位 Bot 的第一条回复，名字后标「接手 某某」。 */
+  takeoverOf?: string
   /** GOXF: the user's emoji reactions, kept locally. */
   reactions?: string[]
   /** GOXF 工作流：这条回复在并行 / 评审 / 接力里的阶段（roomWorkflow.ts）。 */

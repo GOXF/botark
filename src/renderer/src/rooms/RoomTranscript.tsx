@@ -254,6 +254,11 @@ const RoomMessageRow = memo(function RoomMessageRow({
         <div className="mb-1 flex items-center gap-2 text-[12.5px]">
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
           <RoomStageTag stage={message.stage} text={message.text} />
+          {message.takeoverOf && (
+            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-ink-secondary">
+              {desktopCopy('接手 {0}', 'Took over from {0}', [message.takeoverOf])}
+            </span>
+          )}
           {message.createdAt && <span className="text-[11px] text-ink-muted tabular-nums">{formatClock(message.createdAt)}</span>}
           {Boolean(handoffs?.length) && (
             <span className="inline-flex items-center gap-1 text-[11.5px] text-ink-muted">
