@@ -38,6 +38,7 @@ import { V40RoomHandoffAllowMock } from './mocks/v40-room-handoff-allow'
 import { V41RoomCollabChainMock } from './mocks/v41-room-collab-chain'
 import { V42RoomHourlyCapMock } from './mocks/v42-room-hourly-cap'
 import { V43HarkCardFormMock } from './mocks/v43-hark-card-form'
+import { V44RoomUsageBudgetMock } from './mocks/v44-room-usage-budget'
 import { V39CanvasBriefPickerMock } from './mocks/v39-canvas-brief-picker'
 import { V35ThinkingLoaderMock, V35TokenNotifyMock } from './mocks/v35-free-parts'
 
@@ -47,6 +48,7 @@ export const MOCKS: Record<string, ComponentType> = {
   'v41-room-collab-chain': V41RoomCollabChainMock,
   'v42-room-hourly-cap': V42RoomHourlyCapMock,
   'v43-hark-card-form': V43HarkCardFormMock,
+  'v44-room-usage-budget': V44RoomUsageBudgetMock,
   'v39-room-courtesy': V39RoomCourtesyMock,
   'v31-project-row': V31ProjectRowMock,
   'v17-tray': V17TrayMock,
