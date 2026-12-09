@@ -255,7 +255,7 @@ const RoomMessageRow = memo(function RoomMessageRow({
           <span className="font-semibold tracking-tight text-ink">{message.author}</span>
           <RoomStageTag stage={message.stage} text={message.text} />
           {message.takeoverOf && (
-            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[10px] text-ink-secondary">
+            <span className="rounded-full bg-sunken px-1.5 py-0.5 text-[11px] text-ink-secondary">
               {desktopCopy('接手 {0}', 'Took over from {0}', [message.takeoverOf])}
             </span>
           )}
