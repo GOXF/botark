@@ -5,7 +5,7 @@ import { updateRoomConfig } from './roomStore'
 import { RELAY_HOPS_DEFAULT, RELAY_HOPS_MAX, ROOM_WORKFLOWS, WORKFLOW_LABELS, clampRelayHops, workflowOf, type RoomWorkflow } from './roomWorkflow'
 
 const HINTS: Record<RoomWorkflow, string> = {
-  default: '照现在的方式：自主接力或手动 @，总控兜底。',
+  default: '按上面的发言模式派人，总控兜底。下面的「接力」是另一回事：成员 @ 谁就接给谁。',
   parallel: '@全体 或不 @ 时，所有在线成员同时、各自独立回答。',
   review: '按成员顺序：第 1 位出初稿 → 中间挑漏洞 → 最后一位定稿。',
   relay: '成员回复里 @ 谁就接给谁，每跳最多 2 人，走过的人不再点。'
@@ -29,7 +29,7 @@ export function RoomWorkflowSetting({ room }: { room: CollabRoom }) {
           options={ROOM_WORKFLOWS.map((value) => ({ value, label: WORKFLOW_LABELS[value], disabled: locked }))}
         />
         <p className="text-[11px] text-ink-muted">
-          {locked ? '已设群管理员：消息先交给管理员分派，协作方式暂不生效。改回「自主接力」或「手动 @」后可选。' : HINTS[workflow]}
+          {locked ? '已设群管理员：消息先交给管理员分派，协作方式暂不生效。改回「自动派人」或「手动派人」后可选。' : HINTS[workflow]}
         </p>
       </div>
       {workflow === 'relay' && (
