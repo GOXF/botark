@@ -15,6 +15,9 @@ interface PrefsState {
   /** GOXF「谁来答」: the app-wide 总控 and 备用总控 bots for group chats (absent = none). */
   roomCoordinatorId?: string
   roomBackupCoordinatorId?: string
+  /** GOXF #78: folder new groups bind automatically (absent = none). Old groups are not touched. */
+  defaultProjectDir?: string
+  setDefaultProjectDir: (dir?: string) => void
   setRoomCoordinators: (seats: { coordinatorId?: string; backupId?: string }) => void
   setTheme: (theme: ThemePref) => void
   setLocale: (locale: Locale) => void
@@ -41,6 +44,7 @@ export const usePrefsStore = create<PrefsState>()(
       proxyAssignPlatforms: ['meta-muse', 'grok', 'dot', 'hark', 'antigravity', 'cue'],
       proxyPerProxyLimit: 0,
       setTheme: (theme) => set({ theme }),
+      setDefaultProjectDir: (dir) => set({ defaultProjectDir: dir?.trim() || undefined }),
       setLocale: (locale) => set({ locale }),
       setProxyAssignPlatforms: (proxyAssignPlatforms) => set({ proxyAssignPlatforms }),
       setProxyPerProxyLimit: (proxyPerProxyLimit) => set({ proxyPerProxyLimit }),

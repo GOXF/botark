@@ -10,12 +10,16 @@
  * Fixture extras: config (updateRoomConfig, e.g. {"workflow":"relay"}); a round's stopAfterMs
  * roomPatch (fields merged into the new room, e.g. {"handoffAllow":{"bot-a":["bot-b"]}});
  * expect.chainLines (#103): the 「本轮 N 棒」 lines under user messages, in order.
+ * workspaceDir (#78): { "<file>": "<text>" } written to a throwaway folder that becomes the
+ * 默认项目目录 (prefs.defaultProjectDir); the driver waits for the new room to bind it, can open the
+ * group's 「工作区」 tab (openWorkspaceTab) and checks expect.workspacePanelIncludes on the 「资料」 list.
+ * A round's beforeShot is a page expression run right before its screenshot (e.g. open a dialog).
  * (press 停止 that long after sending) and settleMs (wait before checking, for late replies).
  *
  * Linux without a display: run it under `xvfb-run -a`. Exit 0 = every fixture passed.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -75,6 +79,12 @@ const snapshot = (roomId) => `(() => {
 async function runFixture(name) {
   const fixture = JSON.parse(readFileSync(join(fixtureDir, `${name}.json`), 'utf8'))
   const profile = mkdtempSync(join(tmpdir(), 'botark-fixture-'))
+  // GOXF #78: a throwaway project folder as the default project folder.
+  const projectDir = fixture.workspaceDir ? realpathSync(mkdtempSync(join(tmpdir(), 'botark-fixture-project-'))) : undefined
+  if (projectDir) {
+    for (const [file, text] of Object.entries(fixture.workspaceDir)) writeFileSync(join(projectDir, file), text)
+    fixture.prefs = { ...(fixture.prefs ?? {}), defaultProjectDir: projectDir }
+  }
   const require = createRequire(import.meta.url)
   const { ELECTRON_RUN_AS_NODE: _drop, ...env } = process.env
   const child = spawn(require('electron'), ['.', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-sandbox'], {
@@ -108,6 +118,18 @@ async function runFixture(name) {
       b.store.setState({ selectedBotId: room.id })
       return room.id
     })()`)
+    if (projectDir) {
+      await waitFor(() => cdp.evaluate(`window.electron.workspace.manage(${JSON.stringify(roomId)}, { op: 'status' }).then((v) => v.source?.label === ${JSON.stringify(projectDir)})`), 15_000, '新群绑定默认项目目录')
+    }
+    if (fixture.openWorkspaceTab) {
+      await cdp.evaluate(`window.__bothub.store.setState({ infoPanelOpen: true })`)
+      await waitFor(() => cdp.evaluate(`(() => {
+        const tab = [...document.querySelectorAll('[role=radio], [role=tab], button')].find((e) => e.textContent.trim() === '工作区')
+        if (!tab) return false
+        tab.click()
+        return Boolean(document.querySelector('[data-testid=source-card]'))
+      })()`), 15_000, '打开「工作区」页')
+    }
     let lastHuman
     for (const [i, round] of fixture.rounds.entries()) {
       if (round.say && round.stopAfterMs !== undefined) {
@@ -143,7 +165,19 @@ async function runFixture(name) {
         const lines = await cdp.evaluate(`[...document.querySelectorAll('[data-testid=room-chain-done]')].map((e) => e.textContent.trim())`)
         if (JSON.stringify(lines) !== JSON.stringify(round.expect.chainLines)) found.push(`「本轮 N 棒」行应为 ${JSON.stringify(round.expect.chainLines)}，实际 ${JSON.stringify(lines)}`)
       }
+      if (round.expect?.workspacePanelIncludes) {
+        const listed = await waitFor(async () => {
+          const text = await cdp.evaluate(`document.querySelector('[data-testid=source-browser]')?.textContent ?? ''`)
+          return round.expect.workspacePanelIncludes.every((t) => text.includes(t)) ? text : false
+        }, 10_000, '「资料」列表').catch(() => '')
+        for (const t of round.expect.workspacePanelIncludes) if (!listed.includes(t)) found.push(`「资料」列表应含「${t}」`)
+      }
       problems.push(...found.map((p) => `第 ${i + 1} 步：${p}`))
+      if (round.beforeShot) {
+        // A page expression run just before the screenshot (e.g. open a dialog to look at it).
+        await cdp.evaluate(round.beforeShot)
+        await sleep(600)
+      }
       const shot = await cdp.send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(join(out, `${name}-${i + 1}.png`), Buffer.from(shot.data, 'base64'))
       writeFileSync(join(out, `${name}-${i + 1}.json`), JSON.stringify({ messages: room?.messages?.map((m) => ({ author: m.author, text: m.text, notice: m.notice, failures: m.failures, routedTo: m.routedTo, routes: m.routes, handoffBlocked: m.handoffBlocked, handoffCapped: m.handoffCapped })), error, sent }, null, 2))
@@ -158,6 +192,7 @@ async function runFixture(name) {
     await Promise.race([new Promise((r) => child.once('exit', r)), sleep(3000)])
     if (child.exitCode === null) child.kill('SIGKILL')
     rmSync(profile, { recursive: true, force: true })
+    if (projectDir) rmSync(projectDir, { recursive: true, force: true })
   }
   return problems
 }

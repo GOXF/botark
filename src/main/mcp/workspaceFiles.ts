@@ -3,6 +3,7 @@ import { lstat, open, opendir, realpath, rename, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceTool } from '@shared/workspace'
+import { grepTree, type GrepEntry, type GrepTree } from './workspaceGrep'
 
 const MAX_BYTES = 96 * 1024
 const SEARCH_EXCLUDED_DIRECTORIES = new Set(['.git', 'node_modules', 'dist', 'out', '.next', 'target'])
@@ -17,10 +18,18 @@ function tool(name: string, description: string, fields: string[]): WorkspaceToo
 export const fileTools = [
   tool('list', 'List entries in a workspace directory.', ['path']),
   tool('read', 'Read a UTF-8 text file (up to 96 KiB).', ['path']),
-  tool('search', 'Find matching file names below a directory.', ['path', 'query']),
+  tool('search', 'Find matching file names (not contents) below a directory.', ['path', 'query']),
+  tool('grep', 'Search file contents (case-insensitive text) below a file or directory. UTF-8 text files up to 1 MiB; ' +
+    'skips binary files, node_modules and .git. Up to 5 matches per file and 200 in total, as path:line:text with one line of context.',
+  ['path', 'query']),
   tool('write', 'Create or replace a UTF-8 text file after approval.', ['path', 'text']),
   tool('patch', 'Replace one exact, unique piece of text after approval.', ['path', 'before', 'after'])
 ]
+export const WRITE_TOOLS = new Set(['write', 'patch'])
+/** The file tools a source offers: a read-only source has no write / patch. */
+export function fileToolsFor(readOnly: boolean): WorkspaceTool[] {
+  return readOnly ? fileTools.filter((t) => !WRITE_TOOLS.has(t.name)) : fileTools
+}
 function within(root: string, file: string) {
   const rel = relative(root, file)
   if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) throw new Error('Path is outside the selected workspace')
@@ -125,6 +134,7 @@ export async function workspaceFile(
   const canonical = await realpath(path)
   within(root, canonical)
   if (name === 'read') return readText(canonical)
+  if (name === 'grep') return grepTree(localTree(root), relative(root, canonical).split(sep).join('/') || '.', field(args, 'query'))
   if (name !== 'list' && name !== 'search') throw new Error('Unknown workspace tool')
   const query = name === 'search' ? field(args, 'query').toLowerCase() : ''
   const entries: string[] = []
@@ -142,4 +152,43 @@ export async function workspaceFile(
     }
   }
   return entries.sort().join('\n')
+}
+
+/** The bound folder as a {@link GrepTree}: every path is realpath'ed and kept inside the root (symlinks included). */
+export function localTree(root: string): GrepTree {
+  const inside = async (rel: string) => {
+    const path = resolve(root, rel)
+    within(root, path)
+    const canonical = await realpath(path)
+    within(root, canonical)
+    return canonical
+  }
+  return {
+    async kind(rel) {
+      const info = await lstat(await inside(rel))
+      return { directory: info.isDirectory(), file: info.isFile(), size: info.size }
+    },
+    async list(rel) {
+      const directory = await inside(rel)
+      const out: GrepEntry[] = []
+      for await (const item of await opendir(directory)) {
+        const child = rel === '.' ? item.name : `${rel}/${item.name}`
+        try {
+          const info = item.isSymbolicLink() ? await lstat(await inside(child)) : await lstat(join(directory, item.name))
+          out.push({ name: item.name, directory: info.isDirectory(), file: info.isFile(), size: info.size })
+        } catch {
+          /* a link out of the workspace or a vanished entry: skip */
+        }
+      }
+      return out
+    },
+    async read(rel) {
+      const file = await open(await inside(rel), constants.O_RDONLY | constants.O_NONBLOCK)
+      try {
+        return await file.readFile()
+      } finally {
+        await file.close()
+      }
+    }
+  }
 }

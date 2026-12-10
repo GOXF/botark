@@ -40,6 +40,8 @@ import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { usePrefsStore } from '@/store/prefsStore'
 import type { RoomReference } from './model'
+import { Section } from '@/components/info/Section'
+import { WorkspaceSourceSections } from '@/components/sources/WorkspaceSources'
 
 export interface WorkspaceToolsProps {
   scope: string
@@ -47,6 +49,8 @@ export interface WorkspaceToolsProps {
   append: (reference: RoomReference) => void
   hermesAccount?: string
   variant?: 'popover' | 'inspector'
+  /** GOXF #78: names the group in the bind dialog title. */
+  roomTitle?: string
 }
 
 type StudioTab = 'file' | 'folder' | 'mcp'
@@ -710,8 +714,11 @@ function WorkspaceStudioBody({
   setState,
   onAfterAppend,
   onClose,
-  onModalOpenChange
+  onModalOpenChange,
+  hideBinding
 }: {
+  /** GOXF #78: the group inspector shows binding in its own 「资料来源」 section. */
+  hideBinding?: boolean
   scope: string
   recipient: string
   append: WorkspaceToolsProps['append']
@@ -961,6 +968,7 @@ function WorkspaceStudioBody({
       )}
 
       {/* Workspace Directory & One-Click Optimize / Ready Card */}
+      {!hideBinding && (
       <div className="rounded-xl border border-line bg-sunken/45 p-2.5">
         {state?.directory ? (
           <div className="flex flex-col gap-2">
@@ -1045,6 +1053,8 @@ function WorkspaceStudioBody({
         )}
       </div>
 
+      )}
+
       {/* Mode Switcher — Always Visible Even Without Bound Directory */}
       <SegmentedControl<StudioTab>
         value={tab}
@@ -1072,7 +1082,7 @@ function WorkspaceStudioBody({
       />
 
       {tab === 'file' &&
-        (state?.directory ? (
+        (state?.source ? (
           <div className="flex items-center gap-1.5 animate-veil-in">
             <TextInput
               aria-label={L('相对路径', 'Relative path')}
@@ -1108,7 +1118,7 @@ function WorkspaceStudioBody({
         ))}
 
       {tab === 'folder' &&
-        (state?.directory ? (
+        (state?.source ? (
           <div className="flex items-center gap-1.5 animate-veil-in">
             <TextInput
               aria-label={L('目录相对路径', 'Directory relative path')}
@@ -1381,7 +1391,8 @@ export function WorkspaceTools({
   recipient,
   append,
   hermesAccount,
-  variant = 'popover'
+  variant = 'popover',
+  roomTitle
 }: WorkspaceToolsProps) {
   const locale = usePrefsStore((s) => s.locale)
   const L = (zh: string, en: string) => (locale === 'en' ? en : zh)
@@ -1465,17 +1476,28 @@ export function WorkspaceTools({
   if (!bridge) return null
 
   if (variant === 'inspector') {
+    // GOXF #78: 「资料来源」 + 「资料」 first; the old insert-reference / MCP studio collapses below.
     return (
-      <div className="px-4 py-3">
-        <WorkspaceStudioBody
+      <>
+        <WorkspaceSourceSections
           scope={scope}
-          recipient={recipient}
-          append={append}
-          hermesAccount={hermesAccount}
           state={state}
           setState={setState}
+          variant="group"
+          title={roomTitle ? L(`绑定资料来源 · ${roomTitle}`, `Bind a source · ${roomTitle}`) : undefined}
         />
-      </div>
+        <Section title={L('插入引用 · MCP', 'Insert reference · MCP')} defaultOpen={false}>
+          <WorkspaceStudioBody
+            scope={scope}
+            recipient={recipient}
+            append={append}
+            hermesAccount={hermesAccount}
+            state={state}
+            setState={setState}
+            hideBinding
+          />
+        </Section>
+      </>
     )
   }
 

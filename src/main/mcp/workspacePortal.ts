@@ -6,8 +6,8 @@ import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import type { Readable } from 'node:stream'
-import { fileTools, workspaceFile } from './workspaceFiles'
-import { onWorkspaceRootChanged, resolveWorkspaceRootFor } from './hub'
+import { fileToolsFor } from './workspaceFiles'
+import { onWorkspaceRootChanged, workspaceBackendFor, type WorkspaceBackend } from './hub'
 import type {
   PortalCatalog,
   PortalRequest,
@@ -43,7 +43,9 @@ const TRUNCATED_SENTINEL = '… (listing truncated)'
 
 interface PortalSession {
   scope: string
+  /** What the user sees: the local folder, or 「SSH：host:/root」 (GOXF #78: the portal serves SSH too). */
   root: string
+  backend: WorkspaceBackend
   token: string
   server: Server
   tunnel: ChildProcessByStdio<null, Readable, Readable> | null
@@ -334,7 +336,7 @@ async function handlePortalRequest(
   touchSession(session)
 
   if (pathname === '/' || pathname === '/index.html') {
-    const listing = await workspaceFile(session.root, 'list', { path: '.' })
+    const listing = await session.backend.run('list', { path: '.' })
     const entries = listing.split('\n').filter(Boolean)
     html(res, 200, indexPage(session, entries))
     return
@@ -359,7 +361,7 @@ async function handlePortalRequest(
       html(res, 403, page('Forbidden', nativeDisplayCopy('<h1>出于安全原因，工作区门户禁止访问敏感凭据或版本库目录。</h1>', '<h1>Access to sensitive credentials and version control folders is blocked</h1>')))
       return
     }
-    const listing = await workspaceFile(session.root, 'list', { path: rel })
+    const listing = await session.backend.run('list', { path: rel })
     const entries = listing.split('\n').filter(Boolean)
     html(res, 200, browsePage(session, rel, entries))
     return
@@ -374,7 +376,7 @@ async function handlePortalRequest(
       html(res, 403, page('Forbidden', nativeDisplayCopy('<h1>出于安全原因，工作区门户禁止访问敏感凭据或版本库目录。</h1>', '<h1>Access to sensitive credentials and version control folders is blocked</h1>')))
       return
     }
-    const listing = await workspaceFile(session.root, 'search', { path: rel, query })
+    const listing = await session.backend.run('search', { path: rel, query })
     const entries = listing.split('\n').filter(Boolean)
     html(res, 200, searchPage(session, rel, query, entries))
     return
@@ -384,7 +386,7 @@ async function handlePortalRequest(
       html(res, 403, page('Forbidden', nativeDisplayCopy('<h1>出于安全原因，工作区门户禁止读取敏感凭据或私钥文件。</h1>', '<h1>Sensitive credentials and private keys cannot be read here</h1>')))
       return
     }
-    const content = await workspaceFile(session.root, 'read', { path: rel })
+    const content = await session.backend.run('read', { path: rel })
     html(res, 200, page(rel, `<h1>${escapeHtml(rel)}</h1><pre>${escapeHtml(content)}</pre>`))
     return
   }
@@ -395,7 +397,7 @@ async function handlePortalRequest(
     }
     let content = ''
     try {
-      content = await workspaceFile(session.root, 'read', { path: rel })
+      content = await session.backend.run('read', { path: rel })
     } catch {
       content = ''
     }
@@ -440,6 +442,7 @@ async function runPortalTool(
 ): Promise<string> {
   const owner = currentOwner?.()
   if (!owner) return 'error: BotArk window is not available'
+  if ((name === 'write' || name === 'patch') && session.backend.readOnly) return 'error: 资料来源是只读的，不能写入'
   if (name === 'write' || name === 'patch') {
     const targetPath = typeof args['path'] === 'string' ? args['path'] : ''
     const byteLen = typeof args['text'] === 'string' ? Buffer.byteLength(args['text'], 'utf-8') : 0
@@ -455,7 +458,7 @@ async function runPortalTool(
     if (choice.response !== 1) return 'error: 用户已取消本次操作'
   }
   try {
-    return await workspaceFile(session.root, name, args)
+    return await session.backend.run(name, args)
   } catch (err) {
     return `error: ${err instanceof Error ? err.message : String(err)}`
   }
@@ -537,8 +540,9 @@ async function startTunnel(session: PortalSession): Promise<void> {
 }
 
 async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promise<PortalState> {
-  const root = await resolveWorkspaceRootFor(scopeId)
-  if (!root) {
+  const backend = await workspaceBackendFor(scopeId)
+  const root = backend?.label
+  if (!backend || !root) {
     await closePortal(scopeId)
     return { scope: scopeId, running: false, tools: [], error: '请先选择工作区目录' }
   }
@@ -546,7 +550,7 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
   const existing = sessions.get(scopeId)
   if (existing) {
     const tunnelAlive = !tunnelEnabled || Boolean(existing.publicUrl && existing.tunnel && existing.tunnel.exitCode === null)
-    if (existing.root === root && tunnelAlive) {
+    if (existing.backend.key === backend.key && tunnelAlive) {
       touchSession(existing)
       return stateOf(existing)
     }
@@ -563,13 +567,14 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
   const session: PortalSession = {
     scope: scopeId,
     root,
+    backend,
     token: generateToken(),
     server: null as unknown as Server,
     tunnel: null,
     localUrl: '',
     expiresAt: Date.now() + idleTimeoutMs,
     idleTimer: null,
-    tools: fileTools.map((tool) => ({
+    tools: fileToolsFor(backend.readOnly).map((tool) => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema

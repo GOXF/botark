@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { V46RoomMemberRebindMock } from './mocks/v46-room-member-rebind'
 import { V47RoomMemberFilesMock } from './mocks/v47-room-member-files'
+import { V48WorkspaceSourcesMock } from './mocks/v48-workspace-sources'
 import { V17TrayMock } from './mocks/v17-tray'
 import { V19StatusDotMock } from './mocks/v19-status-dot'
 import { V20ProxySubMock } from './mocks/v20-proxy-sub'
@@ -105,5 +106,6 @@ export const MOCKS: Record<string, ComponentType> = {
   'p96r-d-switch': P96RSwitchMock,
   'v39-canvas-brief-picker': V39CanvasBriefPickerMock,
   'v46-room-member-rebind': V46RoomMemberRebindMock,
-  'v47-room-member-files': V47RoomMemberFilesMock
+  'v47-room-member-files': V47RoomMemberFilesMock,
+  'v48-workspace-sources': V48WorkspaceSourcesMock
 }

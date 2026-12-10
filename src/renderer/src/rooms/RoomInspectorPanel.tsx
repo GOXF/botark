@@ -516,6 +516,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               scope={room.id}
               recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
               hermesAccount={hermesAccount}
+              roomTitle={room.title}
               variant="inspector"
               append={(reference) =>
                 window.dispatchEvent(

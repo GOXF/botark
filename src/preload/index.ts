@@ -3,7 +3,7 @@ import type { GeminiEvent } from '@shared/gemini'
 import { EXTERNAL_CHANNELS, type ExternalEvent } from '@shared/externalAgents'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { SLACK_CHANNEL, SLACK_INBOUND, type SlackInbound } from '@shared/slack'
-import { WORKSPACE_CHANNEL } from '@shared/workspace'
+import { WORKSPACE_CHANNEL, WORKSPACE_FILES_CHANNEL } from '@shared/workspace'
 import { WORKSPACE_PORTAL_CHANNEL } from '@shared/workspacePortal'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BotHubBridge } from '@shared/bridge'
@@ -400,7 +400,8 @@ const bridge: BotHubBridge = {
   },
   workspace: {
     manage: (scope, request) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, request),
-    run: (scope, tool, args, recipient) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, { op: 'run', tool, args, recipient })
+    run: (scope, tool, args, recipient) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, { op: 'run', tool, args, recipient }),
+    files: (scope, request) => ipcRenderer.invoke(WORKSPACE_FILES_CHANNEL, scope, request)
   },
   workspacePortal: {
     manage: (request) => ipcRenderer.invoke(WORKSPACE_PORTAL_CHANNEL, request)

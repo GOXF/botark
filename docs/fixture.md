@@ -18,4 +18,5 @@
 - 驱动只连主窗口：更新浮层（#52）是第二个 file:// 页面（?noticeOverlay=1），连错会报「Desktop window required」，整套 0 条发出（2026-12-06 修）。
 - 「谁来答」五个剧本（coordinator-*、mention-direct、route-by-description）要按专长自动选，剧本里带 `"config": {"routeMode": "score"}`：#70 起新群默认「简单派人」，原因行名字不带 @，匹配写成「匹配「词、词」」（2026-12-06 跟进）。
 - 2026-12-09 加（#83 群文件）：假平台回复步骤可带 `media`（如 `data:text/html;base64,…` + name），平台收到的附件名记在 sent 的 `files`；`expect` 新增 `sentFiles`（最后一条收到的附件名）、`fileNotes`（群文件系统行）。剧本 member-files：甲产出 landing.html 并点名乙，乙收到附件、群里出一行「已作附件发给 @乙」。
+- 2026-12-09 加（#78 资料来源）：剧本字段 `workspaceDir`（{文件: 内容} 写进临时目录并设为默认项目目录，驱动等新群绑定好）、`openWorkspaceTab`（打开群右栏「工作区」页）；回合 `beforeShot`（截图前在页面执行的表达式）；`expect.workspacePanelIncludes`（「资料」列表要有的文字）。剧本 workspace-sources。SSH 部分用单元测试里的内存 SFTP 假服务器，剧本不连真服务器。
 - 管不到的：真平台登录、网页结构变化、代理实网、Windows 自更新，这些仍要真机。

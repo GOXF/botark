@@ -37,7 +37,19 @@ module.exports = {
     output: 'release',
     buildResources: 'build'
   },
-  files: ['out/**/*', 'package.json'],
+  // GOXF #78: ssh2 (SSH workspace) is pure JS at runtime; its optional native speed-ups (cpu-features,
+  // ssh2's sshcrypto binding, nan) are left out and never rebuilt for Electron. ssh2 loads both in
+  // try/catch and falls back to its JS crypto, so a failed or missing native build cannot break packaging.
+  files: [
+    'out/**/*',
+    'package.json',
+    '!**/node_modules/cpu-features/**',
+    '!**/node_modules/nan/**',
+    '!**/node_modules/ssh2/lib/protocol/crypto/build/**',
+    '!**/node_modules/ssh2/lib/protocol/crypto/src/**'
+  ],
+  // No production dependency needs a native rebuild (see the files note above).
+  npmRebuild: false,
   // cloudflared publishes the workspace portal on a public https URL so a
   // member that refuses BotArk's `[TOOL]` protocol can still reach the local
   // workspace with its own web tools. Ship unpacked when present locally/in CI

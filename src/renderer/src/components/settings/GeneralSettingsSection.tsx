@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { GoxfChannelRow } from '@/components/update/GoxfChannelRow'
 import { GoxfTrayRow } from '@/components/update/GoxfTrayRow'
+import { DefaultProjectDirRow } from './DefaultProjectDirRow'
 import { GlobalCoordinatorRow } from '@/rooms/RoomCoordinatorPicker'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
@@ -368,6 +369,8 @@ export function GeneralSettingsSection({
             ]}
           />
         </div>
+
+        <DefaultProjectDirRow />
 
         <GoxfTrayRow />
 
