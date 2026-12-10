@@ -359,7 +359,7 @@ Host capabilities 缓存示例：
 1. **真实请求头与双轨鉴权**：
    - 应用 bundle 版本为 **`0.79.3`**，其内置 sand 客户端协议版本为 **`1.1.0`**（`GROK_SAND_CLIENT_VERSION`）。
    - 真实 `User-Agent`: `Mozilla/5.0 ... AppleWebKit/537.36 (KHTML, like Gecko) Sand/1.1.0 Safari/537.36`（无 `Chrome/` / `Electron/` 伪装，无 `sec-fetch-*`）。
-   - 必带请求头：`x-cursor-client-type: "sand"`、`x-cursor-client-version: "1.1.0"`、`x-sand-box-namespace: "prod"`、`x-cursor-checksum`、`x-cursor-timezone`、`x-request-id`、`x-ghost-mode`。
+   - 必带请求头：`x-cursor-client-type: "sand"`、`x-cursor-client-version: "1.1.0"`、`x-sand-box-namespace: "prod"`、`x-cursor-checksum`、`x-request-id`、`x-ghost-mode`。`x-cursor-timezone` 仅在 `SendGrokBotUserMessage` 且设备时区为有效非 UTC 时区时携带（对应 `main-core.cjs` 的 `sendableDeviceTimeZone`/`xV`）。
    - 支持 WorkOS Sand PKCE 轮询（`/auth/poll` + `/oauth/token`）、**xAI Identity OAuth2**（`xaiAccessToken` + `${xaiIssuer}/oauth2/token`）以及 **API Key 兑换**（`POST /auth/exchange_user_api_key`）。
    - 全链路走单账号 `proxyFetch`，Bearer Token 严格隔离在 Electron 主进程 `safeStorage`，不再向 Renderer 暴露；常驻流与 unary RPC 在 401 时均会去重刷新 access token。
 2. **账号级常驻 `WatchGrokBotTranscripts` 多路复用流（12 种帧）**：

@@ -6,7 +6,8 @@ import {
   GROK_SAND_CLIENT_VERSION,
   GROK_SERVICES,
   GROK_USER_MESSAGE_INITIATOR,
-  sandUserAgent
+  sandUserAgent,
+  sendableDeviceTimeZone
 } from './connectClient'
 
 function encodeConnectFrame(flag: number, payload: unknown): Buffer {
@@ -73,6 +74,13 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
     expect(headers['x-cursor-client-version']).toBe(GROK_SAND_CLIENT_VERSION)
     expect(headers['x-sand-box-namespace']).toBe('prod')
     expect(headers['x-cursor-team-id']).toBe('team-42')
+    expect(headers['x-cursor-client-source']).toBe('sand-desktop')
+    expect(headers['x-cursor-client-app']).toBeUndefined()
+    expect(headers['x-amzn-trace-id']).toBeUndefined()
+    expect(headers['x-cursor-client-arch']).toBeUndefined()
+    expect(headers['x-cursor-client-device-type']).toBeUndefined()
+    expect(headers['accept']).toBeUndefined()
+    expect(headers['accept-language']).toBeUndefined()
     expect(headers['sec-fetch-site']).toBeUndefined()
 
     const body = JSON.parse(String(calls[0]!.init.body)) as Record<string, unknown>
@@ -81,6 +89,48 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
     expect(body['attachment_paths']).toEqual(['att://alias-1'])
     expect(body['renders_mcp_elicitation_forms']).toBe(true)
     expect(body).not.toHaveProperty('rendered_card_kinds')
+  })
+
+  describe('sendableDeviceTimeZone', () => {
+    it('returns undefined for empty, invalid, and UTC zones', () => {
+      expect(sendableDeviceTimeZone()).toBeUndefined()
+      expect(sendableDeviceTimeZone('')).toBeUndefined()
+      expect(sendableDeviceTimeZone('UTC')).toBeUndefined()
+      expect(sendableDeviceTimeZone('Etc/UTC')).toBeUndefined()
+      expect(sendableDeviceTimeZone('Not/AZone')).toBeUndefined()
+    })
+
+    it('returns the zone for a valid non-UTC zone', () => {
+      expect(sendableDeviceTimeZone('America/New_York')).toBe('America/New_York')
+      expect(sendableDeviceTimeZone('Asia/Shanghai')).toBe('Asia/Shanghai')
+    })
+  })
+
+  it('sends x-cursor-timezone only on SendGrokBotUserMessage for a non-UTC zone', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init ?? {} })
+      return new Response(JSON.stringify({ dispatched: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    })
+
+    const client = new GrokConnectClient({
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      auth: { accessToken: 'tok_redacted_test', machineId: 'machine-uuid-1' },
+      timeZone: 'America/New_York'
+    })
+
+    await client.sendUserMessage({ agentId: 'agent-1', messageId: 'msg-1', text: 'hi' })
+    await client.listAgents()
+
+    const sendCall = calls.find((c) => c.url.endsWith('/SendGrokBotUserMessage'))
+    const listCall = calls.find((c) => c.url.endsWith('/ListGrokBotAgents'))
+    expect(sendCall).toBeDefined()
+    expect(listCall).toBeDefined()
+    expect((sendCall!.init.headers as Record<string, string>)['x-cursor-timezone']).toBe('America/New_York')
+    expect((listCall!.init.headers as Record<string, string>)['x-cursor-timezone']).toBeUndefined()
   })
 
   it('routes SandBoxService and AgentStoreService calls to their respective service paths', async () => {
