@@ -3,9 +3,13 @@ import {
   createCursorChecksum,
   GrokConnectClient,
   GrokConnectError,
+  GROK_BOT_ATTACHMENT_UPLOAD_MODE,
+  GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL,
   GROK_SAND_CLIENT_VERSION,
   GROK_SERVICES,
   GROK_USER_MESSAGE_INITIATOR,
+  parseAttachmentUploadMode,
+  parseAttachmentUploadRefusal,
   sandUserAgent,
   sendableDeviceTimeZone
 } from './connectClient'
@@ -430,5 +434,177 @@ describe('multipart attachment upload concurrency', () => {
     expect(putOrder).toHaveLength(6)
     expect(maxInFlight).toBeGreaterThan(1)
     expect(maxInFlight).toBeLessThanOrEqual(3)
+  })
+})
+
+
+describe('Grok attachment upload mode and refusal (0.78.5)', () => {
+  it('parses numeric and JSON-name upload modes', () => {
+    expect(parseAttachmentUploadMode(0)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.UNSPECIFIED)
+    expect(parseAttachmentUploadMode(1)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.USE_BOX)
+    expect(parseAttachmentUploadMode(2)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.SINGLE_PUT)
+    expect(parseAttachmentUploadMode(3)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.MULTIPART)
+    expect(parseAttachmentUploadMode(4)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.REFUSED)
+    expect(parseAttachmentUploadMode('GROK_BOT_ATTACHMENT_UPLOAD_MODE_SINGLE_PUT')).toBe(
+      GROK_BOT_ATTACHMENT_UPLOAD_MODE.SINGLE_PUT
+    )
+    expect(parseAttachmentUploadMode('MULTIPART')).toBe(GROK_BOT_ATTACHMENT_UPLOAD_MODE.MULTIPART)
+  })
+
+  it('rejects unknown or out-of-range upload modes', () => {
+    expect(parseAttachmentUploadMode(5)).toBeUndefined()
+    expect(parseAttachmentUploadMode(-1)).toBeUndefined()
+    expect(parseAttachmentUploadMode(1.5)).toBeUndefined()
+    expect(parseAttachmentUploadMode('GROK_BOT_ATTACHMENT_UPLOAD_MODE_UNKNOWN')).toBeUndefined()
+    expect(parseAttachmentUploadMode(null)).toBeUndefined()
+  })
+
+  it('parses numeric and JSON-name refusals', () => {
+    expect(parseAttachmentUploadRefusal(0)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL.UNSPECIFIED)
+    expect(parseAttachmentUploadRefusal(1)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL.TOO_LARGE)
+    expect(parseAttachmentUploadRefusal(8)).toBe(GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL.UNSUPPORTED_TYPE)
+    expect(parseAttachmentUploadRefusal('GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL_TARGET_CHANGED')).toBe(
+      GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL.TARGET_CHANGED
+    )
+    expect(parseAttachmentUploadRefusal('SIZE_MISMATCH')).toBe(
+      GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL.SIZE_MISMATCH
+    )
+    expect(parseAttachmentUploadRefusal(9)).toBeUndefined()
+  })
+})
+
+
+describe('Grok attachment upload refusal branch (0.78.5 enum)', () => {
+  it('rejects when Begin returns a refused mode by JSON enum name', async () => {
+    const client = new GrokConnectClient({
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            mode: 'GROK_BOT_ATTACHMENT_UPLOAD_MODE_REFUSED',
+            refusal: 'GROK_BOT_ATTACHMENT_UPLOAD_REFUSAL_TOO_LARGE'
+          }),
+          { status: 200 }
+        )) as typeof fetch,
+      auth: { accessToken: 'tok_redacted_test', machineId: 'machine-1' }
+    })
+
+    await expect(
+      client.uploadAttachment({
+        agentId: 'agent-1',
+        fileName: 'big.png',
+        bytes: Buffer.from([1, 2, 3])
+      })
+    ).rejects.toThrow(/refused/)
+  })
+
+  it('treats an unparseable future refusal code as refused (fail safe)', async () => {
+    const client = new GrokConnectClient({
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ mode: 0, refusal: 99 }), { status: 200 })) as typeof fetch,
+      auth: { accessToken: 'tok_redacted_test', machineId: 'machine-1' }
+    })
+
+    await expect(
+      client.uploadAttachment({
+        agentId: 'agent-1',
+        fileName: 'big.png',
+        bytes: Buffer.from([1, 2, 3])
+      })
+    ).rejects.toThrow(/refused/)
+  })
+})
+
+
+describe('Grok attachment upload abort (0.78.5)', () => {
+  it('calls AbortGrokBotAttachmentUpload when the caller cancels mid-upload', async () => {
+    const aborted: Array<{ url: string; body: Record<string, unknown> }> = []
+    const controller = new AbortController()
+    let putStarted = false
+
+    const client = new GrokConnectClient({
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/BeginGrokBotAttachmentUpload')) {
+          return new Response(
+            JSON.stringify({
+              mode: 2,
+              uploadToken: 'up_tok_1',
+              put: { url: 'https://storage/put-1', headers: {} }
+            }),
+            { status: 200 }
+          )
+        }
+        if (url === 'https://storage/put-1') {
+          putStarted = true
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), {
+              once: true
+            })
+          })
+        }
+        if (url.endsWith('/AbortGrokBotAttachmentUpload')) {
+          aborted.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> })
+          return new Response('{}', { status: 200 })
+        }
+        throw new Error(`Unexpected URL ${url}`)
+      }) as typeof fetch,
+      auth: { accessToken: 'tok_redacted_test', machineId: 'machine-1' }
+    })
+
+    const upload = client.uploadAttachment(
+      {
+        agentId: 'agent-1',
+        fileName: 'a.png',
+        bytes: Buffer.from([1, 2, 3])
+      },
+      controller.signal
+    )
+
+    await vi.waitFor(() => expect(putStarted).toBe(true))
+    controller.abort()
+
+    await expect(upload).rejects.toThrow()
+    await vi.waitFor(() => expect(aborted).toHaveLength(1))
+    expect(aborted[0]!.url).toContain('/AbortGrokBotAttachmentUpload')
+    expect(aborted[0]!.body).toEqual({ upload_token: 'up_tok_1' })
+  })
+
+  it('calls AbortGrokBotAttachmentUpload when a part PUT fails', async () => {
+    const aborted: string[] = []
+    const client = new GrokConnectClient({
+      fetchImpl: (async (input: string | URL | Request) => {
+        const url = String(input)
+        if (url.endsWith('/BeginGrokBotAttachmentUpload')) {
+          return new Response(
+            JSON.stringify({
+              mode: 2,
+              uploadToken: 'up_tok_1',
+              put: { url: 'https://storage/put-1', headers: {} }
+            }),
+            { status: 200 }
+          )
+        }
+        if (url === 'https://storage/put-1') {
+          return new Response('', { status: 500 })
+        }
+        if (url.endsWith('/AbortGrokBotAttachmentUpload')) {
+          aborted.push(url)
+          return new Response('{}', { status: 200 })
+        }
+        throw new Error(`Unexpected URL ${url}`)
+      }) as typeof fetch,
+      auth: { accessToken: 'tok_redacted_test', machineId: 'machine-1' }
+    })
+
+    await expect(
+      client.uploadAttachment({
+        agentId: 'agent-1',
+        fileName: 'a.png',
+        bytes: Buffer.from([1, 2, 3])
+      })
+    ).rejects.toThrow(/PUT failed/)
+
+    await vi.waitFor(() => expect(aborted).toHaveLength(1))
+    expect(aborted[0]).toContain('/AbortGrokBotAttachmentUpload')
   })
 })
