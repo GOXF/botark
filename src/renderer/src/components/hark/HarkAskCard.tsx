@@ -356,7 +356,7 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
                       <div key={f.id} className="relative min-w-0 flex-1">
                         <TextInput value={card[ask.id]?.[f.id] ?? ''} placeholder={f.label} aria-label={f.label}
                           type={f.secret && !showPw[ask.id] ? 'password' : 'text'}
-                          inputMode={/number|cvv|cvc|zip|postal/i.test(f.id) ? 'numeric' : undefined}
+                          inputMode={f.url ? 'url' : /number|cvv|cvc|zip|postal/i.test(f.id) ? 'numeric' : undefined}
                           autoComplete={f.secret ? 'new-password' : 'off'}
                           className={cn('h-8 w-full text-[13px]', f.secret && 'pr-8')}
                           onChange={(e) => setCard((c) => ({ ...c, [ask.id]: { ...c[ask.id], [f.id]: e.target.value } }))} />
@@ -374,9 +374,9 @@ export function HarkAskCards({ accountId, sessionId, asks, className = 'mx-5' }:
                 <div className="flex items-center gap-1.5">
                   <Button type="submit" size="sm" variant="primary"
                     disabled={busy === ask.id || !cardReady(ask.card.fields, card[ask.id] ?? {})}>
-                    {busy === ask.id ? '保存中…' : '保存'}
+                    {busy === ask.id ? (ask.card.generic ? '提交中…' : '保存中…') : (ask.card.generic ? '提交' : '保存')}
                   </Button>
-                  {!cardReady(ask.card.fields, card[ask.id] ?? {}) && (
+                  {ask.card.fields.length > 1 && !cardReady(ask.card.fields, card[ask.id] ?? {}) && (
                     <span className="text-[11px] text-ink-muted">{ask.card.fields.length} 项填齐才能保存</span>
                   )}
                 </div>
