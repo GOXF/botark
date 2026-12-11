@@ -15,7 +15,9 @@ export interface HarkAskView {
   /** Hark's own line under the title (where to find the value). */
   hint?: string
   /** GOXF 2026-12-07: a card ask (secure_screen secret.type card): the form's own inputs, saved to the Hark vault, then its id handed over. */
-  card?: { scope: string; label: string; type: string; fields: { id: string; label: string; secret: boolean }[] }
+  card?: { scope: string; label: string; type: string; fields: { id: string; label: string; secret: boolean; url?: boolean }[]
+    /** GOXF 2026-12-10: any other secure_screen form (e.g. sign_in_link): same inputs, submit button says 提交. */
+    generic?: boolean }
   /** secure_screen one-time code: saved to the vault like a login (type one_time_code), then its id handed over. */
   codeSecret?: { scope: string }
 }
@@ -102,20 +104,33 @@ export function secretSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['secret'] 
   return { scope: str(req['scope']) || str(req['secretScope']) || a.domain || '', label: str(req['label']) || a.prompt || 'API key' }
 }
 
-/** A card ask: every input of Hark's own card form (ids are the field names POST /secrets takes), never guessed. */
+/**
+ * A card ask: every input of Hark's own card form (ids are the field names POST /secrets takes), never guessed.
+ * GOXF 2026-12-10: any other secure_screen secret type with inputs (sign_in_link: one url field "link") gets the
+ * same form instead of only 「在网页里填」; login, one-time codes and keys keep their own forms.
+ */
 export function cardSpec(a: RawAsk, kind: HarkAskKind): HarkAskView['card'] {
   if (kind !== 'credential') return undefined
   const sc = screenOf(a)
   const type = str(sc.secret['type'])
-  if (!/card|payment/i.test(type)) return undefined
+  const isCard = /card|payment/i.test(type)
+  if (!type || (!isCard && (/^(login|one_time_code)$/i.test(type) || secretSpec(a, kind)))) return undefined
   const fields = screenComponents(a)
     .filter((c) => /input/i.test(str(c['type'])) && /^[\w.-]{1,40}$/.test(str(c['id'])))
     .map((c) => {
       const id = str(c['id'])
-      return { id, label: str(c['placeholder']) || str(c['label']) || id, secret: c['secret'] === true || /cvv|cvc|security/i.test(id) }
+      const placeholder = str(c['placeholder'])
+      // a url field's placeholder is just "https://"; its label names it
+      const isUrl = /url/i.test(`${str(c['input_type'])} ${str(c['input_mode'])}`)
+      const label = (isCard ? placeholder || str(c['label']) : (isUrl ? '' : placeholder) || str(c['label']) || placeholder) || id
+      return { id, label, secret: c['secret'] === true || /cvv|cvc|security/i.test(id), ...(isUrl ? { url: true } : {}) }
     })
   if (!fields.length) return undefined
-  return { scope: str(sc.secret['scope']) || sc.site || a.domain || '', label: str(sc.secret['label']) || str(sc.secret['name']) || a.prompt || 'Card', type, fields }
+  return {
+    scope: str(sc.secret['scope']) || sc.site || a.domain || '',
+    label: str(sc.secret['label']) || str(sc.secret['name']) || a.prompt || (isCard ? 'Card' : type),
+    type, fields, ...(isCard ? {} : { generic: true })
+  }
 }
 
 function screenComponents(a: RawAsk): Record<string, unknown>[] {

@@ -98,6 +98,18 @@ describe('GOXF: secure_screen key asks (2026-11-30)', () => {
     expect(ask!.hint).toBe('绑卡时会预授权')
   })
 
+  it('a sign-in link screen gets its own input instead of only the web form (2026-12-10)', () => {
+    const [ask] = pendingHarkAsks([screenAsk({ type: 'sign_in_link', scope: 'ola.cv' }, [
+      { type: 'instructions', text: 'Copy the sign-in link from the email without opening it.' },
+      { type: 'text_input', id: 'link', label: 'Sign-in link', placeholder: 'https://', input_type: 'url', input_mode: 'url' }
+    ])])
+    expect(ask!.card).toEqual({ scope: 'ola.cv', label: expect.any(String), type: 'sign_in_link', generic: true,
+      fields: [{ id: 'link', label: 'Sign-in link', secret: false, url: true }] })
+    expect(ask!.secret).toBeUndefined()
+    expect(ask!.login).toBeUndefined()
+    expect(ask!.hint).toBe('Copy the sign-in link from the email without opening it.')
+  })
+
   it('a card screen with no inputs, or a key screen, gets no card form', () => {
     expect(pendingHarkAsks([screenAsk({ type: 'card' }, [{ type: 'text', text: 'x' }])])[0]!.card).toBeUndefined()
     expect(pendingHarkAsks([screenAsk({ type: 'api_key' }, [{ type: 'input', id: 'value' }])])[0]!.card).toBeUndefined()
