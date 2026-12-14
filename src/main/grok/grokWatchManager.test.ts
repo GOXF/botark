@@ -5,7 +5,23 @@ import {
   restartGrokAccountWatch,
   stopGrokAccountWatch
 } from './grokWatchManager'
-import type { GrokConnectClient } from './connectClient'
+import { GrokConnectError, type GrokConnectClient } from './connectClient'
+
+vi.mock('node:timers/promises', () => ({
+  setTimeout: (ms: number, value?: unknown, opts?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      if (opts?.signal?.aborted) return reject(opts.signal.reason)
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(opts?.signal?.reason)
+      }
+      const timer = setTimeout(() => {
+        opts?.signal?.removeEventListener('abort', onAbort)
+        resolve(value)
+      }, ms)
+      opts?.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+}))
 
 function b64Json(obj: unknown): string {
   return Buffer.from(JSON.stringify(obj), 'utf8').toString('base64')
@@ -656,5 +672,279 @@ describe('grokWatchManager', () => {
     expect(watchTranscripts.mock.calls[3]?.[0]).toEqual({
       cursors: [{ agent_id: 'a', generation: 3, after_updated_seq: '0', session_id: '' }]
     })
+  })
+
+  it('refreshes a rejected watch token once on 401 and reconnects with the new credential', async () => {
+    let token = 'expired-token'
+    const watchTranscripts = vi.fn(async function* (_req: unknown, signal?: AbortSignal) {
+      if (token === 'expired-token') throw new GrokConnectError(401, '{"code":"unauthenticated"}', 'unauthenticated')
+      yield { ping: {} }
+      await untilAborted(signal)
+    })
+    const refreshAuth = vi.fn(async (rejected?: string) => {
+      expect(rejected).toBe('expired-token')
+      token = 'fresh-token'
+      return { tokens: { accessToken: token } }
+    })
+    const createClient = vi.fn(async () => ({
+      accessToken: token,
+      listTranscriptEntries: async () => ({ generation: 1, entries: [] }),
+      watchTranscripts
+    }) as unknown as GrokConnectClient)
+
+    ensureGrokAccountWatch({ accountId, agentIds: ['a'], emit: vi.fn(), createClient, refreshAuth })
+
+    await vi.waitFor(() => expect(watchTranscripts).toHaveBeenCalledTimes(2))
+    expect(refreshAuth).toHaveBeenCalledOnce()
+    expect(createClient).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops only the denied agent cursor on access_denied and keeps watching remaining agents', async () => {
+    const watchTranscripts = vi.fn(async function* (req: { cursors: Array<{ agent_id: string }> }, signal?: AbortSignal) {
+      if (req.cursors.some((c) => c.agent_id === 'revoked')) {
+        yield { access_denied: { agent_id: 'revoked', reason: 'team access removed' } }
+      } else {
+        yield { ping: {} }
+      }
+      await untilAborted(signal)
+    })
+    const client = {
+      listTranscriptEntries: async () => ({ generation: 1, entries: [] }),
+      watchTranscripts
+    } as unknown as GrokConnectClient
+    const watch = ensureGrokAccountWatch({
+      accountId, agentIds: ['revoked', 'healthy'], emit: vi.fn(), createClient: async () => client
+    })
+
+    await vi.waitFor(() => expect(watchTranscripts).toHaveBeenCalledTimes(2))
+    expect(watch.watchesSession('revoked', '')).toBe(false)
+    expect(watch.watchesSession('healthy', '')).toBe(true)
+    expect(watchTranscripts.mock.calls[1]?.[0]).toEqual({
+      cursors: [{ agent_id: 'healthy', generation: 1, after_updated_seq: '0', session_id: '' }]
+    })
+  })
+
+  it('keeps cursor_too_old recovery monotonic without a page watermark and backs off on repeated expiry', async () => {
+    vi.useFakeTimers()
+    try {
+      let listCalls = 0
+      const listTranscriptEntries = vi.fn(async () => (++listCalls === 1
+        ? { generation: 1, entries: [assistant('seed', 50)] }
+        : { generation: 1, entries: [] }))
+      const watchTranscripts = vi.fn(async function* (_req: unknown, signal?: AbortSignal) {
+        yield { cursor_too_old: { agent_id: 'a', session_id: 's' } }
+        await untilAborted(signal)
+      })
+      ensureGrokAccountWatch({
+        accountId,
+        targets: [{ agentId: 'a', sessionId: 's' }],
+        emit: vi.fn(),
+        createClient: async () => ({ listTranscriptEntries, watchTranscripts }) as unknown as GrokConnectClient
+      })
+      await vi.advanceTimersByTimeAsync(20)
+      expect(watchTranscripts).toHaveBeenCalledTimes(2)
+      expect(listTranscriptEntries).toHaveBeenCalledTimes(2)
+      expect(watchTranscripts.mock.calls[1]?.[0]).toEqual({
+        cursors: [{ agent_id: 'a', generation: 1, after_updated_seq: '50', session_id: 's' }]
+      })
+
+      await vi.advanceTimersByTimeAsync(500)
+      expect(watchTranscripts).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(800)
+      expect(watchTranscripts).toHaveBeenCalledTimes(3)
+      expect(watchTranscripts.mock.calls[2]?.[0]).toEqual({
+        cursors: [{ agent_id: 'a', generation: 1, after_updated_seq: '50', session_id: 's' }]
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('backfills from the local cursor while subscribing from the server cursor_too_old hint', async () => {
+    const emitted: GrokMainEvent[] = []
+    let listCalls = 0
+    const listTranscriptEntries = vi.fn(async () => (++listCalls === 1
+      ? { generation: 1, current_updated_seq: '50', entries: [] }
+      : {
+          generation: 1,
+          current_updated_seq: '120',
+          entries: [
+            { ...assistant('gap-80', 80, 'recovered from transcript'), updated_seq: '80' },
+            { ...assistant('gap-50', 50, 'baseline'), updated_seq: '50' }
+          ]
+        }))
+    let attempt = 0
+    const watchTranscripts = vi.fn(async function* (_req: unknown, signal?: AbortSignal) {
+      if (++attempt === 1) {
+        yield { cursor_too_old: { agent_id: 'a', oldest_available_updated_seq: '120' } }
+      }
+      await untilAborted(signal)
+    })
+    const watch = ensureGrokAccountWatch({
+      accountId,
+      agentIds: ['a'],
+      emit: (e) => emitted.push(e),
+      createClient: async () => ({ listTranscriptEntries, watchTranscripts }) as unknown as GrokConnectClient
+    })
+
+    await vi.waitFor(() => expect(watchTranscripts).toHaveBeenCalledTimes(2))
+    expect(emitted.filter((e) => e.type === 'stream').map((e) => e.type === 'stream' && e.messageId)).toEqual(['grok_gap-80'])
+    expect(watchTranscripts.mock.calls[1]?.[0]).toEqual({
+      cursors: [{ agent_id: 'a', generation: 1, after_updated_seq: '120', session_id: '' }]
+    })
+    expect(watch.getWatermark('a', '')).toBe('120')
+  })
+
+  it('emits message_deleted on cleared generation reset and exposes seeded session watermarks', async () => {
+    const emitted: GrokMainEvent[] = []
+    const watchTranscripts = vi.fn(async function* (req: { cursors: Array<{ generation: number }> }, signal?: AbortSignal) {
+      if (req.cursors[0]?.generation === 1) {
+        yield {
+          rows: {
+            agent_id: 'a',
+            generation: 1,
+            entries: [assistant('old-turn', 4, 'before clear')]
+          }
+        }
+        yield { cleared: { agent_id: 'a', new_generation: 2 } }
+      }
+      yield {
+        rows: {
+          agent_id: 'a',
+          generation: 2,
+          entries: [assistant('new-turn', 1, 'after clear')]
+        }
+      }
+      await untilAborted(signal)
+    })
+    const listTranscriptEntries = vi.fn(async () => ({
+      generation: 1,
+      current_updated_seq: '4',
+      entries: []
+    }))
+
+    const watch = ensureGrokAccountWatch({
+      accountId,
+      agentIds: ['a'],
+      emit: (e) => emitted.push(e),
+      createClient: async () => ({ listTranscriptEntries, watchTranscripts }) as unknown as GrokConnectClient
+    })
+
+    await vi.waitFor(() => expect(emitted.some((e) => e.type === 'stream' && e.messageId === 'grok_new-turn')).toBe(true))
+    const deleted = emitted.filter((e): e is Extract<GrokMainEvent, { type: 'message_deleted' }> => e.type === 'message_deleted')
+    expect(deleted).toHaveLength(1)
+    expect(deleted[0]!.messageIds).toEqual(['grok_old-turn', 'old-turn'])
+    expect(watch.getWatermark('a', '')).toBe('1')
+    expect(watch.getWatermark('a', 'unseeded-session')).toBeUndefined()
+  })
+
+  it('seeds a watched session from an already-fetched page without a duplicate ListGrokBotTranscriptEntries RPC', async () => {
+    const listTranscriptEntries = vi.fn(async () => ({ generation: 1, current_updated_seq: '99', entries: [] }))
+    const watchTranscripts = vi.fn(async function* (req: { cursors: Array<{ after_updated_seq: string; generation: number }> }, signal?: AbortSignal) {
+      cursorsSeen.push(req.cursors)
+      await untilAborted(signal)
+    })
+    const cursorsSeen: Array<Array<{ after_updated_seq: string; generation: number }>> = []
+    const watch = ensureGrokAccountWatch({
+      accountId,
+      targets: [{ agentId: 'a', sessionId: 's1' }],
+      emit: vi.fn(),
+      createClient: async () => ({ listTranscriptEntries, watchTranscripts }) as unknown as GrokConnectClient
+    })
+    watch.seedSessionPage('a', 's1', { generation: 3, currentUpdatedSeq: '120' }, [
+      { entryId: 'e1', seq: '10', updatedSeq: '118', role: 'assistant', kind: 'send-message', text: 'seeded', createdAtMs: 1, hasTimestamp: true, isStreaming: false }
+    ])
+
+    await vi.waitFor(() => expect(cursorsSeen.length).toBeGreaterThan(0))
+    expect(listTranscriptEntries).not.toHaveBeenCalled()
+    expect(watch.getWatermark('a', 's1')).toBe('120')
+    expect(cursorsSeen[0]).toEqual([expect.objectContaining({ after_updated_seq: '120', generation: 3 })])
+  })
+
+  it('subscribes newly created roster agents and prunes deleted ones without a full roster refetch', async () => {
+    const watchTranscripts = vi.fn(async function* (req: { cursors: Array<{ agent_id: string }> }, signal?: AbortSignal) {
+      if (req.cursors.length === 1) {
+        yield { roster_changed: { kind: 'CREATED', agent_id: 'b', agent: { id: 'b', name: 'New Bot' } } }
+      } else if (req.cursors.some((c) => c.agent_id === 'b') && req.cursors.some((c) => c.agent_id === 'a')) {
+        yield { roster_changed: { kind: 'DELETED', agent_id: 'a' } }
+      }
+      await untilAborted(signal)
+    })
+    const client = {
+      listTranscriptEntries: async () => ({ generation: 1, entries: [] }),
+      watchTranscripts
+    } as unknown as GrokConnectClient
+    const watch = ensureGrokAccountWatch({ accountId, agentIds: ['a'], emit: vi.fn(), createClient: async () => client })
+
+    await vi.waitFor(() => expect(watchTranscripts).toHaveBeenCalledTimes(3))
+    expect(watch.watchesSession('a', '')).toBe(false)
+    expect(watch.watchesSession('b', '')).toBe(true)
+    expect(watchTranscripts.mock.calls[2]?.[0].cursors.map((c: { agent_id: string }) => c.agent_id)).toEqual(['b'])
+  })
+})
+
+describe('presigned read cache and frame tap', () => {
+  const accountId = 'acc_presign_tap'
+
+  afterEach(() => stopGrokAccountWatch(accountId))
+
+  it('reuses cached presigned read URLs across calls and re-resolves when forceRefresh is set', async () => {
+    let version = 0
+    const resolveAttachmentReads = vi.fn(async () => {
+      version++
+      return {
+        reads: [{
+          path: '/box/report.pdf',
+          url: `https://signed.cursor.sh/v${version}/report.pdf`,
+          expiresAtMs: Date.now() + 15 * 60_000,
+          contentType: 'application/pdf'
+        }]
+      }
+    })
+    const client = {
+      resolveAttachmentReads,
+      listTranscriptEntries: async () => ({ generation: 1, entries: [] }),
+      watchTranscripts: async function* (_req: unknown, signal?: AbortSignal) { await untilAborted(signal) }
+    } as unknown as GrokConnectClient
+    const watch = ensureGrokAccountWatch({ accountId, agentIds: ['a'], emit: vi.fn(), createClient: async () => client })
+
+    const first = await watch.resolveReadUrl(client, 'a', '', '/box/report.pdf')
+    const second = await watch.resolveReadUrl(client, 'a', '', '/box/report.pdf')
+    expect(first?.url).toBe('https://signed.cursor.sh/v1/report.pdf')
+    expect(second?.url).toBe(first?.url)
+    expect(resolveAttachmentReads).toHaveBeenCalledOnce()
+
+    const refreshed = await watch.resolveReadUrl(client, 'a', '', '/box/report.pdf', { forceRefresh: true })
+    expect(refreshed?.url).toBe('https://signed.cursor.sh/v2/report.pdf')
+    expect(resolveAttachmentReads).toHaveBeenCalledTimes(2)
+  })
+
+  it('taps only frames matching the subscribed session and rejects unwatched sessions', async () => {
+    const watchTranscripts = vi.fn(async function* (_req: unknown, signal?: AbortSignal) {
+      yield { rows: { agent_id: 'a', session_id: 's1', entries: [assistant('one', 1)] } }
+      yield { rows: { agent_id: 'a', session_id: 's2', entries: [assistant('two', 2)] } }
+      yield { turn_failed: { agent_id: 'a', session_id: 's1', code: 'LIMIT', summary: 'quota' } }
+      await untilAborted(signal)
+    })
+    const client = {
+      listTranscriptEntries: async () => ({ generation: 1, entries: [] }),
+      watchTranscripts
+    } as unknown as GrokConnectClient
+    const watch = ensureGrokAccountWatch({
+      accountId,
+      targets: [{ agentId: 'a', sessionId: 's1' }],
+      emit: vi.fn(),
+      createClient: async () => client
+    })
+    expect(watch.subscribeFrames?.('a', 'unwatched', vi.fn())).toBeUndefined()
+
+    const seen: Record<string, unknown>[] = []
+    const states: boolean[] = []
+    const unsubscribe = watch.subscribeFrames?.('a', 's1', (frame) => seen.push(frame), (connected) => states.push(connected))
+    await vi.waitFor(() => expect(seen).toHaveLength(2))
+    expect((seen[0]!['rows'] as Record<string, unknown>)['session_id']).toBe('s1')
+    expect((seen[1]!['turn_failed'] as Record<string, unknown>)['code']).toBe('LIMIT')
+    expect(states).toEqual([false, true])
+    unsubscribe?.()
   })
 })

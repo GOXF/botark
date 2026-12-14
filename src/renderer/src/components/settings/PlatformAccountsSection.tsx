@@ -58,7 +58,8 @@ export const PLATFORM_LABELS: Record<PlatformId, string> = {
   antigravity: 'Antigravity',
   cue: 'Cue (Manus)',
   'ds-bot': 'DS Bot',
-  external: '外部成员'
+  external: '外部成员',
+  orca: 'Orca'
 }
 
 export function errorMessage(error: unknown): string {

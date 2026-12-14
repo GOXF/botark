@@ -10,6 +10,7 @@ import { MuseBatchImport } from './MuseBatchImport'
 import { DsBotConnectForm } from '@/components/dsbot/DsBotConnectForm'
 import { EXTERNAL_KIND_TITLES, ExternalConnectStep, ExternalPlatformRows } from '@/components/external/ExternalConnectStep'
 import type { ExternalKind } from '@shared/externalAgents'
+import { OrcaConnectForm } from '@/components/orca/OrcaConnectForm'
 import { ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
@@ -106,6 +107,8 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
   const [dsBotConnectOpen, setDsBotConnectOpen] = useState(false)
   // GOXF 外部成员: its own form step and account id (ExternalConnectStep), not the sign-in hook.
   const [externalKind, setExternalKind] = useState<ExternalKind | null>(null)
+  const [orcaConnectOpen, setOrcaConnectOpen] = useState(false)
+  const [orcaReady, setOrcaReady] = useState<{ handle: string; displayName: string } | null>(null)
   const activeGeminiAccount = useRef<string | null>(null)
   activeGeminiAccount.current = geminiOpen ? login.accountId : null
   const { phase } = login
@@ -156,6 +159,9 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
     } else if (initialPlatform === 'ds-bot') {
       autoStartedRef.current = true
       setDsBotConnectOpen(true)
+    } else if (initialPlatform === 'orca') {
+      autoStartedRef.current = true
+      setOrcaConnectOpen(true)
     }
   }, [open, initialPlatform, isCurrentWizard, liveGrokAccounts.length])
 
@@ -193,6 +199,9 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
     if (hermesReady && !created.current) {
       void window.electron?.hermes?.clearAuth?.(login.accountId).catch(() => undefined)
     }
+    if (orcaReady && !created.current) {
+      void window.electron?.orca?.clearAuth?.(login.accountId).catch(() => undefined)
+    }
     login.discard()
     onClose()
   }
@@ -212,6 +221,10 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
     }
     if (platformId === 'ds-bot') {
       setDsBotConnectOpen(true)
+      return
+    }
+    if (platformId === 'orca') {
+      setOrcaConnectOpen(true)
       return
     }
     login.start(platformId)
@@ -249,8 +262,8 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
         {
           key: login.accountId,
           accountId: login.accountId,
-          displayName: hermesReady?.displayName || name,
-          handle: hermesReady?.handle || ''
+          displayName: hermesReady?.displayName || orcaReady?.displayName || name,
+          handle: hermesReady?.handle || orcaReady?.handle || ''
         }
       ]
     })
@@ -264,12 +277,14 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
     ? t('Batch import Muse accounts')
     : externalKind ? EXTERNAL_KIND_TITLES[externalKind]
     : geminiOpen ? t('Configure Gemini connection')
-    : hermesReady
+    : hermesReady || orcaReady
       ? t('Set up your bot')
       : hermesConnectOpen && phase.kind === 'idle'
         ? t('Connect Hermes')
         : dsBotConnectOpen && phase.kind === 'idle'
           ? t('Connect DS Bot')
+          : orcaConnectOpen && phase.kind === 'idle'
+            ? t('Connect Orca')
           : grokAccountChoiceOpen && phase.kind === 'idle'
           ? desktopCopy("添加 Grok Bot", "Add Grok Bot")
           : phase.kind === 'idle'
@@ -324,6 +339,18 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
             onClick={() => {
               login.discard()
               setDsBotConnectOpen(false)
+            }}
+            className="-ml-1"
+          >
+            <ChevronLeft />
+          </IconButton>
+        ) : orcaConnectOpen && !orcaReady && phase.kind === 'idle' ? (
+          <IconButton
+            label={t('Back')}
+            size="sm"
+            onClick={() => {
+              login.discard()
+              setOrcaConnectOpen(false)
             }}
             className="-ml-1"
           >
@@ -465,7 +492,33 @@ function AddBotFlow({ open, wizardId }: { open: boolean; wizardId: number }) {
               }}
             />
           )}
-          {!batch && phase.kind === 'idle' && !externalKind && !grokAccountChoiceOpen && !geminiOpen && !hermesConnectOpen && !hermesReady && !dsBotConnectOpen && (
+          {!batch && phase.kind === 'idle' && orcaConnectOpen && !orcaReady && (
+            <div key="orca-connect" className="pt-1">
+              <OrcaConnectForm
+                accountId={login.accountId}
+                onConnected={(info) => {
+                  if (!isCurrentWizard()) return
+                  setOrcaReady(info)
+                }}
+              />
+            </div>
+          )}
+          {!batch && phase.kind === 'idle' && orcaReady && (
+            <NameStep
+              key="orca-name"
+              platformId="orca"
+              isCurrentWizard={isCurrentWizard}
+              template={template}
+              onTemplate={setTemplate}
+              defaultName={freshName(
+                orcaReady.displayName || localizeTemplate(template, locale).name || 'Orca',
+                bots.map((b) => b.name)
+              )}
+              takenNames={bots.map((b) => b.name)}
+              onDone={(name, avatar) => finish('orca', name, avatar)}
+            />
+          )}
+          {!batch && phase.kind === 'idle' && !externalKind && !grokAccountChoiceOpen && !geminiOpen && !hermesConnectOpen && !hermesReady && !dsBotConnectOpen && !orcaConnectOpen && !orcaReady && (
             <PlatformStep
               key="platform"
               listRef={listRef}
@@ -1166,7 +1219,7 @@ export function LoginWaiting({
       {platformId === 'antigravity' && showRaw && (
         <div className="flex w-full flex-col gap-2 text-left">
           <p id={importInstructionsId} className="text-[12px] leading-relaxed text-ink-secondary">
-            {t('Sign in to antigravity.google.com in Chrome or Edge. Open DevTools (F12 on Windows or ⌘⌥I on macOS) and go to Network. Select any request to antigravity.google.com or aicode.clients6.google.com, then choose Copy as cURL or copy its Cookie request header. You can also export JSON from Cookie-Editor. Paste it below and select Connect & Continue.')}
+            {t('Sign in to antigravity.google.com in Chrome or Edge. Open DevTools (F12 on Windows or ⌘⌥I on macOS) and go to Network. Select any request to antigravity.google.com or aicode.clients6.google.com, then choose Copy as cURL or copy its Cookie request header (copying document.cookie in Console is not enough because HttpOnly cookies such as SID are required). You can also export JSON from Cookie-Editor. Paste it below and select Connect & Continue.')}
           </p>
           <textarea
             value={rawInput}

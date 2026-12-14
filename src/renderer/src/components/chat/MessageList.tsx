@@ -307,6 +307,7 @@ function Transcript({ bot, messages, accounts, typing, onRetry }: MessageListPro
                     )}
                     <div className="min-w-0 flex-1">
                       <MessageBubble
+                        bot={bot}
                         message={message}
                         isFirstInRun={isFirstInRun}
                         isLastInRun={isLastInRun}

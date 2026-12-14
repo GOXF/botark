@@ -7,9 +7,11 @@ import {
   type DirectHermesCredential,
   type MobileBridgeLiveEvent,
   type MobileRelayCommand,
+  type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
   type MobileSyncStateView,
+  type MobileWorkspaceSnapshotPatch,
   type MobileWorkspaceSnapshotUpdate
 } from '@shared/mobileSync'
 import { getHermesAccount, listHermesAccountRecords } from '../hermes/hermesStore'
@@ -61,7 +63,10 @@ function dispatchCommandToRenderer(command: MobileRelayCommand): void {
   win.webContents.send(MOBILE_SYNC_CHANNELS.command, command)
 }
 
-function dispatchSendToRenderer(command: MobileSendCommand): Promise<MobileSendResult> {
+function dispatchSendToRenderer(
+  channel: string,
+  command: MobileSendCommand | MobileRoomSendCommand
+): Promise<MobileSendResult> {
   const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && !w.webContents.isDestroyed())
   const unavailable = { ok: false, status: 503, message: 'Desktop renderer is unavailable' } as const
   if (!win) return Promise.resolve(unavailable)
@@ -81,7 +86,7 @@ function dispatchSendToRenderer(command: MobileSendCommand): Promise<MobileSendR
     pendingSends.set(id, { contents, finish })
     contents.once('destroyed', onDestroyed)
     try {
-      contents.send(MOBILE_SYNC_CHANNELS.sendCommand, id, command)
+      contents.send(channel, id, command)
     } catch {
       finish(unavailable)
     }
@@ -174,7 +179,8 @@ function ensureServer(): MobileSyncServer {
       appVersion: app.getVersion(),
       getDirectCredentials: collectDirectHermesCredentials,
       onCommand: dispatchCommandToRenderer,
-      onSendMessage: dispatchSendToRenderer,
+      onSendMessage: (command) => dispatchSendToRenderer(MOBILE_SYNC_CHANNELS.sendCommand, command),
+      onSendRoomMessage: (command) => dispatchSendToRenderer(MOBILE_SYNC_CHANNELS.sendRoomCommand, command),
       onQuery: queryRenderer,
       refreshSnapshot: requestRendererSnapshot,
       onStateChange: onServerState,
@@ -279,15 +285,24 @@ export function registerMobileSyncIpc(): void {
 
   ipcMain.on(MOBILE_SYNC_CHANNELS.pushSnapshot, (event, snapshot: unknown) => {
     if (!snapshot || typeof snapshot !== 'object') return
-    const { snapshotRequestId, publishSnapshot, ...workspace } = snapshot as MobileWorkspaceSnapshotUpdate
+    const { snapshotRequestId, publishSnapshot, syncEpoch, syncRevision, ...workspace } = snapshot as MobileWorkspaceSnapshotUpdate
+    const sync = {
+      epoch: typeof syncEpoch === 'string' ? syncEpoch : undefined,
+      revision: typeof syncRevision === 'number' ? syncRevision : undefined
+    }
     if (snapshotRequestId) {
       const pending = pendingSnapshots.get(event.sender)
       if (!pending || pending.id !== snapshotRequestId) return
-      ensureServer().updateSnapshot(workspace, Boolean(publishSnapshot))
+      ensureServer().updateSnapshot(workspace, Boolean(publishSnapshot), sync)
       pending.finish()
     } else {
-      ensureServer().updateSnapshot(workspace)
+      ensureServer().updateSnapshot(workspace, true, sync)
     }
+  })
+
+  ipcMain.on(MOBILE_SYNC_CHANNELS.pushSnapshotPatch, (_event, patch: unknown) => {
+    if (!patch || typeof patch !== 'object') return
+    ensureServer().applySnapshotPatch(patch as MobileWorkspaceSnapshotPatch)
   })
 
   ipcMain.on(MOBILE_SYNC_CHANNELS.pushEvent, (_event, payload: unknown) => {

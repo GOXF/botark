@@ -6,6 +6,7 @@ import { registerSlackIpc, stopSlack } from './slack/slackIpc'
 import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
 import { appendFileSync } from 'node:fs'
+import { registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, ipcMain, Menu, type Rectangle } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -40,6 +41,7 @@ import { stopCueAccountWatch } from './cue/cueWatchManager'
 import { registerGeminiIpc, disposeGeminiIpc } from './gemini/geminiIpc'
 import { registerDsBotIpc } from './dsbot/dsBotIpc'
 import { registerExternalIpc, disposeExternalIpc } from './external/externalIpc'
+import { registerOrcaIpc, cancelAllOrcaRuns } from './orca/orcaIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
 import { registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
 import { applyAllStoredProxies } from './muse/accountProxy'
@@ -343,6 +345,7 @@ app.on('before-quit', (event) => {
   disposeGeminiIpc()
   disposeExternalIpc()
   cancelAllDsBotRuns('*')
+  cancelAllOrcaRuns('*')
   stopCueAccountWatch('*')
   disposeAllMuseManagers()
   const cleanup = Promise.allSettled([
@@ -353,6 +356,7 @@ app.on('before-quit', (event) => {
     stopSlack(),
     stopWorkspaces(),
     stopWorkspacePortals(),
+    stopDispatchConnector(),
     stopMobileSyncServer(),
     closeAllLocalProxyBridges(),
     stopProxySubs() // GOXF: kill every Mihomo process
@@ -405,10 +409,12 @@ app.whenReady().then(async () => {
   registerGeminiIpc(() => mainWindow)
   registerDsBotIpc()
   registerExternalIpc(() => mainWindow) // GOXF 外部成员
+  registerOrcaIpc(() => mainWindow)
   registerMobileSyncIpc()
   registerVaultIpc()
   registerWorkspaceIpc(() => mainWindow)
   registerWorkspacePortalIpc(() => mainWindow)
+  registerDispatchMcpIpc(() => mainWindow)
   registerSlackIpc(() => mainWindow)
   registerPopoutIpc(() => mainWindow, createPopoutWindow)
   registerInAppIpc()

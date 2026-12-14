@@ -11,7 +11,7 @@ import { scrollRowToCenter } from '@/lib/transcriptFocus'
 import { formatClock } from '@/lib/format'
 import { useBotStore } from '@/store/botStore'
 import { SEND_STILL_PENDING_TEXT } from '@/store/delivery'
-import type { ChatMessage, ChatOptionWidget, ChatRichWidget, ChatToolCall } from '@/types'
+import type { Bot, ChatMessage, ChatOptionWidget, ChatRichWidget, ChatToolCall } from '@/types'
 import { getBridge } from '@/lib/bridge'
 import { ArkExportDocSvg, ArkHandoffCurveSvg, ArkShieldVaultSvg } from '@/components/ui/ArkGlyphs'
 import { Button } from '@/components/ui/Button'
@@ -35,7 +35,10 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } fr
 const NARROW_LABEL = 'hidden @min-[520px]/msgs:inline'
 
 
+const ARTICLE_ICON = <FileText className="size-4" aria-hidden />
+
 interface MessageBubbleProps {
+  bot?: Bot
   message: ChatMessage
   /** First bubble of a run from the same sender (gets the tail corner). */
   isFirstInRun: boolean
@@ -1020,6 +1023,7 @@ export const MessageBubble = memo(function MessageBubble(props: MessageBubblePro
 })
 
 const MessageBubbleBody = memo(function MessageBubbleBody({
+  bot,
   message,
   isFirstInRun: _isFirstInRun,
   isLastInRun,
@@ -1036,7 +1040,8 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
   const setActiveDocument = useBotStore((s) => s.setActiveDocument)
   const setReplyTarget = useBotStore((s) => s.setReplyTarget)
   const openWebSessionAt = useBotStore((s) => s.openWebSessionAt)
-  const botMeta = useBotStore((s) => s.bots.find((b) => b.id === message.botId))
+  const fallbackBot = useBotStore((s) => (bot ? undefined : s.bots.find((b) => b.id === message.botId)))
+  const botMeta = bot ?? fallbackBot
   const [articleExpanded, setArticleExpanded] = useState(false)
   const [copiedMsg, setCopiedMsg] = useState(false)
   const [reactedEmoji, setReactedEmoji] = useState<string | null>(null)
@@ -1345,7 +1350,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
                 className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
               >
                 <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-50 text-accent-600">
-                  <FileText className="size-4" aria-hidden />
+                  {ARTICLE_ICON}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13.5px] font-semibold text-ink">{reportTitle}</span>

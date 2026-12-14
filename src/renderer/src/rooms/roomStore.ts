@@ -18,21 +18,23 @@ import { createId } from '@shared/id'
 import { handoffPack, rebindMember } from './roomRebind'
 import { getBridge } from '@/lib/bridge'
 import { cancelPlatformTurn, useBotStore } from '@/store/botStore'
-import { createSafeStorage } from '@/store/delivery'
+import { createSafeStorage, SEND_HARD_TIMEOUT_MS, SEND_TIMEOUT_TEXT, SendTimeoutError, withTimeout } from '@/store/delivery'
 import type { Bot } from '@/types'
 import {
   classifyRoomReply,
   freshRoomSession,
   isGlobalAdmin,
-  isHumanRoomMessage,
   DEFAULT_ROOM_LIMIT,
   MAX_ROOM_LIMIT,
   isFinal,
+  isHumanRoomMessage,
   mentions,
   normalizeMentionName,
   refusesRoomFrame,
+  roomNoticeMember,
   roomRecipient,
   stripFinalPrefix,
+  supportsCollabRooms,
   turnPrompt,
   type CollabRoom,
   type SeatTurn,
@@ -339,8 +341,13 @@ function reconcileRoomMemberList(
 ): { members: RoomMember[]; changed: boolean } {
   let changed = false
   const usedNames = new Set<string>()
-  const occupiedIds = new Set(members.map((member) => member.botId))
-  const next = members.map((member) => {
+  const eligibleMembers = members.filter((member) => {
+    if (supportsCollabRooms(member.platform)) return true
+    changed = true
+    return false
+  })
+  const occupiedIds = new Set(eligibleMembers.map((member) => member.botId))
+  const next = eligibleMembers.map((member) => {
     const bot = findBotForMember(member, bots, occupiedIds)
     if (!bot) {
       usedNames.add(normalizeMentionName(member.name))
@@ -426,8 +433,8 @@ export function setRoomAdministrator(botId: string, enabled: boolean) {
   }
   const { bots, accounts } = useBotStore.getState()
   const owner = bots.find((b) => b.id === botId)
-  if (!enabled || !owner) return
-  const members = [owner, ...bots.filter((b) => b !== owner)].map(initialMember)
+  if (!enabled || !owner || !supportsCollabRooms(owner.platformId)) return
+  const members = [owner, ...bots.filter((b) => b !== owner && supportsCollabRooms(b.platformId))].map(initialMember)
   const room: CollabRoom = {
     id: createId('room'), title: owner.name + ' · 管理员调度', coordinatorId: owner.id,
     members: reconcileRoomMemberList(members, bots, accounts).members,
@@ -453,11 +460,11 @@ function reconcileRooms(targetRoomId?: string) {
     if (isGlobalAdmin(room)) {
       const owner = bots.find((b) => b.id === room.coordinatorId)
       const original = members.find((m) => m.botId === room.coordinatorId)
-      if (!owner || owner.activeAccountId !== original?.accountId || owner.selectedAgentId !== original?.agentId) {
+      if (!owner || !supportsCollabRooms(owner.platformId) || owner.activeAccountId !== original?.accountId || owner.selectedAgentId !== original?.agentId) {
         anyChanged = true
         return revokeCoordination(room)
       }
-      const roster = [owner, ...bots.filter((b) => b !== owner)].map((b) =>
+      const roster = [owner, ...bots.filter((b) => b !== owner && supportsCollabRooms(b.platformId))].map((b) =>
         members.find((m) => m.botId === b.id) ?? initialMember(b)
       )
       if (roster.length !== members.length || roster.some((m, i) => m !== members[i])) {
@@ -883,6 +890,9 @@ export function addMemberToRoom(roomId: string, botId: string): { ok: boolean; e
   const { bots, accounts } = useBotStore.getState()
   const bot = bots.find((b) => b.id === botId)
   if (!bot) return { ok: false, error: '未找到该 Bot' }
+  if (!supportsCollabRooms(bot.platformId)) {
+    return { ok: false, error: 'Orca Bot 暂不支持加入协作群聊（避免向其 Home 会话注入群聊指令）' }
+  }
   const storeStatus = accounts[bot.activeAccountId]?.status
   const adapterStatus = adapterRegistry.get(bot.platformId)?.getStatus(bot.activeAccountId)
   if (!isConnectedStatus(storeStatus) && !isConnectedStatus(adapterStatus)) {
@@ -936,6 +946,9 @@ export function moveMemberToRoom(
   if (isGlobalAdmin(source) || isGlobalAdmin(target)) return { ok: false, error: '管理员调度自动同步 Bot 列表' }
   const member = source.members.find((m) => m.botId === botId)
   if (!member) return { ok: false, error: '该成员不在当前群聊中' }
+  if (!supportsCollabRooms(member.platform)) {
+    return { ok: false, error: 'Orca Bot 暂不支持加入协作群聊（避免向其 Home 会话注入群聊指令）' }
+  }
   if (source.members.length <= 1) {
     return { ok: false, error: '当前群聊至少需要保留一位成员' }
   }
@@ -980,6 +993,11 @@ export function moveMemberToRoom(
 export const NO_REPLY_ERROR = '已送达，但没有收到回复'
 /** GOXF #67: the platform stopped on a placeholder (正在思考…); the reply never finished. */
 export const UNFINISHED_REPLY_ERROR = '已送达，但回复没有写完（只收到「正在思考」之类的占位话）'
+
+/** Upstream #128: prep steps (connect, new session, workspace) and the send itself are bounded so a hung call cannot stall the room. */
+export const ROOM_PREP_TIMEOUT_MS = 60_000
+export const ROOM_TURN_TIMEOUT_MS = SEND_HARD_TIMEOUT_MS
+export const ROOM_PREDECESSOR_GRACE_MS = 3_000
 
 /** GOXF: how long a group turn waits in silence for a reply once the member took the message. */
 export const ROOM_REPLY_TIMEOUT_MS = 10 * 60_000
@@ -1121,6 +1139,64 @@ function continueWithLatePost(roomId: string, postId: string, targets: string[])
 
 type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 'sessionId'>
 
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+function raceRoomAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortReason(signal))
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
+function boundedRoomStep<T>(promise: Promise<T>, signal: AbortSignal, ms: number, timeoutMessage: string): Promise<T> {
+  return raceRoomAbort(
+    withTimeout(promise, ms).catch((error) => {
+      if (error instanceof SendTimeoutError) throw new RoomTurnError(timeoutMessage, false)
+      throw error
+    }),
+    signal
+  )
+}
+
+async function waitForPreviousTurn(previous: Promise<unknown>, signal: AbortSignal, graceMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await raceRoomAbort(
+      Promise.race([
+        previous.then(() => true, () => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), graceMs)
+        })
+      ]),
+      signal
+    )
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function isAccountBusyInStore(accountId: string): boolean {
+  const state = useBotStore.getState()
+  if (state.activity[accountId]?.busy) return true
+  return state.bots.some((b) => b.activeAccountId === accountId && state.typing[b.id])
+}
+
+type RoomTurnTimeouts = { prepMs: number; turnMs: number }
+const DEFAULT_ROOM_TURN_TIMEOUTS: RoomTurnTimeouts = { prepMs: ROOM_PREP_TIMEOUT_MS, turnMs: ROOM_TURN_TIMEOUT_MS }
+
 /** Upstream #89: the agent/session a Grok file link or picture belongs to, so its preview can be fetched. */
 function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sessionId?: string): RoomMessage['mediaSource'] {
   const source = incoming.find((m) => m.media?.length || (member.platform === 'grok' && /grok(?:att|store|doc):\/\//i.test(m.text)))
@@ -1132,9 +1208,20 @@ function roomMediaSource(incoming: RoomIncomingReply[], member: RoomMember, sess
   } : undefined
 }
 
-async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMessage, signal: AbortSignal, seat?: SeatTurn, stage?: WorkflowTurn) {
+async function memberReply(
+  room: CollabRoom,
+  member: RoomMember,
+  trigger: RoomMessage,
+  signal: AbortSignal,
+  seat?: SeatTurn,
+  stage?: WorkflowTurn,
+  timeouts: RoomTurnTimeouts = DEFAULT_ROOM_TURN_TIMEOUTS
+) {
+  signal.throwIfAborted()
   // GOXF #82: the room's generation when this turn went out; a late reply from an older one hands nothing on.
   const sentAt = relayGeneration(room.id)
+  // GOXF: Hark may work 30 minutes before it answers; the hard cap stays above its reply wait.
+  const turnMs = member.platform === 'hark' ? Math.max(timeouts.turnMs, HARK_ROOM_REPLY_TIMEOUT_MS + 2 * 60_000) : timeouts.turnMs
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
     .getState()
@@ -1145,16 +1232,22 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
   }
   let status = adapter.getStatus(member.accountId)
   if (status !== 'online' && status !== 'attention') {
-    if (status !== 'busy' && typeof adapter.connect === 'function') {
+    const staleBusy = status === 'busy' && !activeAccounts.has(lockKey) && !isAccountBusyInStore(member.accountId)
+    if ((status !== 'busy' || staleBusy) && typeof adapter.connect === 'function') {
       try {
-        const next = await adapter.connect(member.accountId)
+        const next = await boundedRoomStep(
+          (async () => adapter.connect(member.accountId))(),
+          signal,
+          timeouts.prepMs,
+          `@${member.name} 连接超时`
+        )
         signal.throwIfAborted()
         status = next
         if (next === 'online' || next === 'attention') {
           useBotStore.getState().setAccountStatus?.(member.accountId, next)
         }
       } catch (err) {
-        if (signal.aborted) throw err
+        if (signal.aborted || err instanceof RoomTurnError) throw err
       }
     }
   }
@@ -1164,6 +1257,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
   activeAccounts.add(lockKey)
   const conversationId = 'room-turn-' + createId('turn')
   let accepted = false
+  let dispatched = false
   const replies = new Map<string, string>()
   const tools = new Map<string, MuseToolCall>()
   const media: MuseMediaPart[] = []
@@ -1217,17 +1311,30 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
   }
   try {
     if (!sessionId && member.platform === 'hark') {
-      const res = await getBridge()?.hark.rpc({
-        accountId: member.accountId,
-        op: 'createConversation',
-        title: room.title
-      })
+      const res = await boundedRoomStep(
+        (async () => getBridge()?.hark.rpc({
+          accountId: member.accountId,
+          op: 'createConversation',
+          title: room.title
+        }))(),
+        signal,
+        timeouts.prepMs,
+        `@${member.name} 创建会话超时`
+      )
+      signal.throwIfAborted()
       if (!res?.ok) throw new Error(res?.message ?? 'Hark unavailable')
       sessionId = (res.data as { conversationId: string }).conversationId
     } else if (!sessionId && member.platform === 'meta-muse') {
       try {
-        sessionId = (await getBridge()?.muse.startSession(member.accountId))?.sessionId ?? undefined
+        const started = await boundedRoomStep(
+          (async () => getBridge()?.muse.startSession(member.accountId))(),
+          signal,
+          timeouts.prepMs,
+          'Muse session start timed out'
+        )
+        sessionId = started?.sessionId ?? undefined
       } catch (err) {
+        if (signal.aborted) throw err
         // Never brick the entire collaboration room if `session.start` fails or is unsupported
         // on a specific Muse VM: fall back to `chat.stream` allocating/returning `receipt.sessionId`.
         console.warn('[room] muse.startSession failed; falling back to chat.stream session allocation', err)
@@ -1300,7 +1407,8 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     }
     signal.throwIfAborted()
     signal.addEventListener('abort', cancel, { once: true })
-    const receipt = await new Promise<SendReceipt>((resolve, reject) => {
+    dispatched = true
+    const receipt = await withTimeout(new Promise<SendReceipt>((resolve, reject) => {
       if (signal.aborted) {
         reject(signal.reason ?? new Error('Aborted'))
         return
@@ -1336,7 +1444,7 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
             reject(err)
           }
         )
-    })
+    }), turnMs)
     signal.throwIfAborted()
     // GOXF #67: placeholder bubbles (正在思考… / Thinking…) are not the reply; a reply that is only placeholders is unfinished.
     const parts = [...replies.values()]
@@ -1362,6 +1470,13 @@ async function memberReply(room: CollabRoom, member: RoomMember, trigger: RoomMe
     }
   } catch (error) {
     if (signal.aborted || error instanceof RoomTurnError) throw error
+    if (error instanceof SendTimeoutError) {
+      if (dispatched) {
+        cancel()
+        watchLateReply(room.id, member, adapter, conversationId, trigger.id, sentAt)
+      }
+      throw new RoomTurnError(SEND_TIMEOUT_TEXT, accepted, 'app', !accepted && dispatched)
+    }
     // An adapter's 'no-reply' means the platform took the message even when onAccepted never fired.
     const delivered = accepted || (error instanceof AdapterError && error.code === 'no-reply')
     // GOXF #61: sent but never confirmed (timed out, connection dropped) may still have arrived.
@@ -1560,10 +1675,38 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
   }
 }
 
+/** Upstream #128: re-send the round's ask (to the member that failed, or the administrator). */
+export function retryRoomBrief(id: string, botId?: string): Promise<void> {
+  const room = roomById(id)
+  if (!room) return Promise.resolve()
+  const brief = room.brief.trim() || room.messages.findLast(isHumanRoomMessage)?.text.trim() || ''
+  if (!brief) return Promise.resolve()
+  const latestNotice = room.messages.findLast((m) => m.notice)
+  const roomError = useRooms.getState().errors[id]
+  const failedMember =
+    (botId ? room.members.find((m) => m.botId === botId) : undefined) ??
+    (latestNotice ? roomNoticeMember(latestNotice.text, room.members) : undefined) ??
+    (roomError ? roomNoticeMember(roomError, room.members) : undefined)
+  const target = room.coordinatorId
+    ? room.members.find((m) => m.botId === room.coordinatorId)
+    : failedMember
+  if (target) {
+    const state = useBotStore.getState()
+    const account = state.accounts[target.accountId]
+    if (account && (account.status === 'offline' || account.status === 'error') && !account.pending) {
+      void state.connectAccount(account.id)
+    }
+  }
+  if (!room.coordinatorId && failedMember) {
+    return submitBrief(id, `@${failedMember.name} ${brief}`)
+  }
+  return submitBrief(id, brief)
+}
+
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0 }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0, timeouts }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
@@ -1582,6 +1725,8 @@ export async function submitBrief(
     resumeQueue?: RoomQueueItem[]
     /** GOXF #77: member turns allowed past 本群每天 / 单轮最长 (「放行这一次」 = 1). */
     budgetPass?: number
+    /** Upstream #128: test hooks for the prep / send / predecessor bounds. */
+    timeouts?: { prepMs?: number; turnMs?: number; predecessorGraceMs?: number }
   } = {}
 ) {
   reconcileRooms(id)
@@ -1710,9 +1855,6 @@ export async function submitBrief(
       // Only await while paused: an extra await here would let a Stop slip in before the first send.
       if (runs.get(id)?.pause) await waitIfPaused(id, signal, queue[0] ? [queue[0].member.name] : undefined)
       if (!queue.length) break
-      const pendingKey = JSON.stringify([id, turnLockKey(queue[0]!.member)])
-      const previous = pendingTurns.get(pendingKey)
-      if (previous) await previous.catch(() => {})
       signal.throwIfAborted()
       const current = roomById(id)
       if (!current) break
@@ -1739,17 +1881,38 @@ export async function submitBrief(
       const isCoordinator = member.botId === coordinator?.botId
       run.speaker = member
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
+      const pendingKey = JSON.stringify([id, turnLockKey(member)])
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
         turnProgress: { ...s.turnProgress, [id]: { turn: auto, limit: current.limit } }
       }))
       const postId = createId('post')
       const seatTurn: SeatTurn | undefined = next.seat ? { seat: next.seat, why: next.why ?? '', profiles: routing?.about } : undefined
-      const pending = memberReply(current, member, next.trigger, signal, seatTurn)
-      pendingTurns.set(pendingKey, pending)
-      let reply: Awaited<typeof pending>
+      let pending: ReturnType<typeof memberReply> | undefined
+      let reply: Awaited<ReturnType<typeof memberReply>>
       const sentAt = Date.now()
       try {
+        const previous = pendingTurns.get(pendingKey)
+        if (previous) {
+          const settled = await waitForPreviousTurn(
+            previous,
+            signal,
+            timeouts?.predecessorGraceMs ?? ROOM_PREDECESSOR_GRACE_MS
+          )
+          if (!settled) {
+            throw new RoomTurnError(`@${member.name} 上一轮仍未结束，请停止后重试`, false)
+          }
+        }
+        signal.throwIfAborted()
+        const active = roomById(id)
+        if (!active) break
+        const currentMember = active.members.find((m) => m.botId === member.botId)
+        if (!currentMember) continue
+        pending = memberReply(active, currentMember, next.trigger, signal, seatTurn, undefined, {
+          prepMs: timeouts?.prepMs ?? ROOM_PREP_TIMEOUT_MS,
+          turnMs: timeouts?.turnMs ?? ROOM_TURN_TIMEOUT_MS
+        })
+        pendingTurns.set(pendingKey, pending)
         reply = await pending
         noteUsage(id, member.botId, { waitMs: Date.now() - sentAt })
       } catch (error) {
@@ -1796,6 +1959,7 @@ export async function submitBrief(
           messages: [...r.messages, notice],
           members: read ? r.members.map((m) => m.botId === member.botId ? { ...m, cursor: r.messages.length + 1 } : m) : r.members
         }))
+        if (isCoordinator) break
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
           // GOXF「谁来答」: a stalled member goes to the 总控; a failed seat to the next seat.
@@ -1809,7 +1973,7 @@ export async function submitBrief(
         }
         continue
       } finally {
-        if (pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
+        if (pending && pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
       }
       signal.throwIfAborted()
       // GOXF 静默：只回了 [[NO_REPLY]]，不发、不算失败，记在本轮「谁来答」那行。

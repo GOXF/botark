@@ -41,6 +41,18 @@ function mapAgent(raw: Record<string, unknown>): GrokAgentSummary {
         : typeof raw['avatar_color'] === 'string'
           ? raw['avatar_color']
           : undefined,
+    avatarUrl:
+      typeof raw['avatarUrl'] === 'string'
+        ? raw['avatarUrl']
+        : typeof raw['avatar_url'] === 'string'
+          ? raw['avatar_url']
+          : undefined,
+    avatarVersion:
+      typeof raw['avatarVersion'] === 'string'
+        ? raw['avatarVersion']
+        : typeof raw['avatar_version'] === 'string'
+          ? raw['avatar_version']
+          : undefined,
     voiceId:
       typeof raw['voiceId'] === 'string'
         ? raw['voiceId']
@@ -68,6 +80,32 @@ export function extractAgents(payload: unknown): GrokAgentSummary[] {
     (Array.isArray(root['agent']) && root['agent']) ||
     []
   return (list as Record<string, unknown>[]).map(mapAgent).filter((a) => a.id)
+}
+
+/**
+ * Apply a `WatchGrokBotTranscripts` `roster_changed` frame to a cached roster.
+ * Returns `undefined` when the frame omits the full `GrokBotAgent` payload and
+ * the caller must fall back to `ListGrokBotAgents`.
+ */
+export function applyGrokRosterDelta(
+  current: GrokAgentSummary[],
+  delta: { kind: string; agentId: string; agent?: Record<string, unknown> }
+): GrokAgentSummary[] | undefined {
+  if (delta.kind.toUpperCase().includes('DELETE')) {
+    if (!delta.agentId) return undefined
+    return current.filter((agent) => agent.id !== delta.agentId)
+  }
+  if (!delta.agent) return undefined
+  const mapped = mapAgent(delta.agent)
+  if (!mapped.id || (delta.agentId && mapped.id !== delta.agentId)) return undefined
+  const index = current.findIndex((agent) => agent.id === mapped.id)
+  if (index < 0) return [...current, mapped]
+  const patch = Object.fromEntries(
+    Object.entries(mapped).filter(([, value]) => value !== undefined)
+  ) as Partial<GrokAgentSummary>
+  const next = current.slice()
+  next[index] = { ...next[index]!, ...patch }
+  return next
 }
 
 type GrokReplyRow = Pick<IncomingMessage, 'id' | 'text' | 'widgets' | 'richWidgets' | 'media' | 'tools'> & {
@@ -264,7 +302,7 @@ export class GrokBotAdapter implements PlatformAdapter {
         if (this.getStatus(ev.accountId) === 'offline') {
           this.setStatus(ev.accountId, 'online')
         }
-        void this.refreshAgents(ev.accountId).catch(() => undefined)
+        void this.applyRosterChanged(ev.accountId, ev).catch(() => undefined)
       }
     })
   }
@@ -484,6 +522,25 @@ export class GrokBotAdapter implements PlatformAdapter {
     return this.agentsByAccount.get(accountId) ?? []
   }
 
+  /**
+   * Update the cached roster from a stream `roster_changed` frame, falling back
+   * to `ListGrokBotAgents` only when the frame carries no agent payload.
+   */
+  async applyRosterChanged(
+    accountId: string,
+    delta: { kind: string; agentId: string; agent?: Record<string, unknown> }
+  ): Promise<GrokAgentSummary[]> {
+    const current = this.agentsByAccount.get(accountId)
+    if (current) {
+      const updated = applyGrokRosterDelta(current, delta)
+      if (updated) {
+        this.agentsByAccount.set(accountId, updated)
+        return updated
+      }
+    }
+    return this.refreshAgents(accountId)
+  }
+
   bindConversationAgent(conversationId: string, agentId: string, accountId?: string): void {
     if (conversationId.startsWith('room-turn-')) return
     this.getConvAgentMap(accountId || '*').set(conversationId, agentId)
@@ -547,13 +604,31 @@ export class GrokBotAdapter implements PlatformAdapter {
     const call = (request: GrokRequest) => invokeGrokRpc({ ...request, requestId }, signal)
     const sentAtMs = Date.now()
     try {
-      let afterSeq = '0'
-      try {
-        afterSeq = maxUpdatedSeq(await call({
-          accountId: message.accountId, timeZone, op: 'listTranscriptEntries', agentId,
-          sessionId, limit: 5, watermarkOnly: true
-        }))
-      } catch { signal.throwIfAborted() }
+      let afterSeq: string | undefined
+      if (!message.conversationId.startsWith('room-turn-')) {
+        try {
+          const watchState = await invokeGrokRpc({
+            op: 'ensureWatch', accountId: message.accountId, timeZone,
+            targets: [{ agentId, sessionId, conversationId: message.conversationId }]
+          }, signal) as { watermark?: unknown } | undefined
+          if (typeof watchState?.watermark === 'string' && watchState.watermark) {
+            afterSeq = watchState.watermark
+          }
+        } catch {
+          signal.throwIfAborted()
+        }
+      }
+      if (afterSeq === undefined) {
+        try {
+          afterSeq = maxUpdatedSeq(await call({
+            accountId: message.accountId, timeZone, op: 'listTranscriptEntries', agentId,
+            sessionId, limit: 5, watermarkOnly: true
+          }))
+        } catch {
+          signal.throwIfAborted()
+          afterSeq = '0'
+        }
+      }
 
       const attachments = message.attachments?.flatMap((a) => a.dataBase64 ? [{
         name: a.name, mimeType: a.mimeType, dataBase64: a.dataBase64, size: a.size
@@ -565,11 +640,6 @@ export class GrokBotAdapter implements PlatformAdapter {
       })
       const acceptedAt = Date.now()
       message.onAccepted?.()
-      if (sessionId && !message.conversationId.startsWith('room-turn-')) {
-        void invokeGrokRpc({ op: 'ensureWatch', accountId: message.accountId, timeZone,
-          targets: [{ agentId, sessionId, conversationId: message.conversationId }]
-        }).catch(() => undefined)
-      }
 
       type Bubble = Pick<GrokReplyRow, 'text' | 'widgets' | 'richWidgets' | 'tools' | 'media'> & { messageId?: string }
       let bubbles: Bubble[] = []

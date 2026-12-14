@@ -1,239 +1,35 @@
 import { belongsToSelectedSession } from './sessionEvents'
+import {
+  clearFailedMediaForAccount,
+  createMobileSnapshotBuilder,
+  isDesktopOnlyMobilePlatform,
+  resolveMediaForMobile
+} from './mobileSnapshotBuilder'
 import { adapterRegistry } from '@adapters/registry'
-import type { AdapterEvent, AttachmentMeta, PlatformId } from '@adapters/types'
-import type { HermesApprovalView, MuseMediaPartView } from '@shared/ipc'
-import type {
-  MobileSendCommand,
-  MobileSendResult,
-  MobileSyncedAccount,
-  MobileSyncedBot,
-  MobileSyncedMessage,
-  MobileSyncStateView,
-  MobileWorkspaceSnapshot,
-  MobileWorkspaceSnapshotUpdate
+import type { AdapterEvent, PlatformId } from '@adapters/types'
+import type { HermesApprovalView } from '@shared/ipc'
+import { createId } from '@shared/id'
+import {
+  diffMobileSnapshots,
+  type MobileRoomSendCommand,
+  type MobileSendCommand,
+  type MobileSendResult,
+  type MobileSyncStateView,
+  type MobileWorkspaceSnapshot,
+  type MobileWorkspaceSnapshotUpdate
 } from '@shared/mobileSync'
 import { getBridge } from '@/lib/bridge'
+import { isHumanRoomMessage } from '@/rooms/model'
+import { stopRoom, submitBrief, useRooms } from '@/rooms/roomStore'
 import { useBotStore } from '@/store/botStore'
 import { useRecall } from '@/components/chat/goxfRecall'
-import { mobileMessageExtras, queueFromMobile, recallFromMobile, resendFromMobile } from './mobileSyncActions'
-import { answerMobileQuery, mobileWidgetExtras, notePhoneState } from './mobileSyncSessions'
+import { queueFromMobile, recallFromMobile, resendFromMobile } from './mobileSyncActions'
+import { answerMobileQuery, notePhoneState } from './mobileSyncSessions'
 
-const MAX_MESSAGES_PER_BOT = 60
-const MAX_MEDIA_CACHE_ENTRIES = 512
-/** Inline data: URLs are kept as strings; cap their total size, not just the count (512 × 6 MB was possible). */
-const MAX_MEDIA_CACHE_CHARS = 48 * 1024 * 1024
-const MAX_MOBILE_IMAGE_BYTES = 6 * 1024 * 1024
-const MAX_MOBILE_VIDEO_BYTES = 8 * 1024 * 1024
 const SNAPSHOT_DEBOUNCE_MS = 750
 const SNAPSHOT_MAX_WAIT_MS = 3_000
 
-const latestApprovals: Record<string, HermesApprovalView[]> = {}
-const resolvedMediaCache = new Map<string, MuseMediaPartView>()
-let resolvedMediaChars = 0
-const pendingMediaResolves = new Set<string>()
-const failedMediaResolves = new Set<string>()
-
-function clearFailedMediaForAccount(accountId: string): void {
-  const prefix = `${accountId}::`
-  for (const key of failedMediaResolves) {
-    if (key.startsWith(prefix)) failedMediaResolves.delete(key)
-  }
-}
-
-function rememberResolvedMedia(key: string, part: MuseMediaPartView): void {
-  const prev = resolvedMediaCache.get(key)
-  if (prev) {
-    resolvedMediaCache.delete(key)
-    resolvedMediaChars -= prev.path.length
-  }
-  resolvedMediaCache.set(key, part)
-  resolvedMediaChars += part.path.length
-  while (resolvedMediaCache.size > MAX_MEDIA_CACHE_ENTRIES || resolvedMediaChars > MAX_MEDIA_CACHE_CHARS) {
-    const oldest = resolvedMediaCache.keys().next().value
-    if (!oldest) break
-    resolvedMediaChars -= resolvedMediaCache.get(oldest)?.path.length ?? 0
-    resolvedMediaCache.delete(oldest)
-    failedMediaResolves.add(oldest)
-  }
-}
-
-function mapAttachmentsToMedia(attachments: AttachmentMeta[] | undefined): MuseMediaPartView[] {
-  if (!attachments || attachments.length === 0) return []
-  const out: MuseMediaPartView[] = []
-  for (const att of attachments) {
-    if (!att) continue
-    const mime = att.mimeType || 'application/octet-stream'
-    const dataUrl = att.dataBase64 ? `data:${mime};base64,${att.dataBase64}` : undefined
-    const isImg = mime.startsWith('image/')
-    if (isImg && dataUrl && dataUrl.length <= MAX_MOBILE_IMAGE_BYTES * 1.4) {
-      out.push({
-        kind: 'image',
-        path: dataUrl,
-        name: att.name,
-        mimeType: mime
-      })
-    } else {
-      out.push({
-        kind: 'file',
-        path:
-          dataUrl && dataUrl.length <= MAX_MOBILE_VIDEO_BYTES * 1.4
-            ? dataUrl
-            : att.name || 'attachment',
-        name: att.name,
-        mimeType: mime
-      })
-    }
-  }
-  return out
-}
-
-function resolveMediaForMobile(
-  accountId: string,
-  rawMedia: MuseMediaPartView[] | undefined,
-  attachments: AttachmentMeta[] | undefined,
-  onResolved?: () => void
-): MuseMediaPartView[] | undefined {
-  const combined: MuseMediaPartView[] = [...mapAttachmentsToMedia(attachments)]
-
-  for (const part of rawMedia ?? []) {
-    if (!part || !part.path) continue
-    if (part.path.startsWith('data:')) {
-      const isImg = part.kind === 'image' || part.path.startsWith('data:image/')
-      combined.push({
-        ...part,
-        kind: isImg ? 'image' : 'file'
-      })
-      continue
-    }
-
-    const cacheKey = `${accountId}::${part.path}`
-    const cached = resolvedMediaCache.get(cacheKey)
-    if (cached) {
-      combined.push(cached)
-      continue
-    }
-
-    // Keep original placeholder while background fetch resolves `fs.raw` / session media into a `data:` URI.
-    combined.push(part)
-
-    const muse = getBridge()?.muse
-    const ownerPlatform = accountId ? useBotStore.getState().accounts[accountId]?.platformId : undefined
-    const isMuseAccount = !ownerPlatform || ownerPlatform === 'meta-muse'
-    if (
-      accountId &&
-      isMuseAccount &&
-      muse?.previewWorkspaceFile &&
-      !pendingMediaResolves.has(cacheKey) &&
-      !failedMediaResolves.has(cacheKey)
-    ) {
-      pendingMediaResolves.add(cacheKey)
-      void muse
-        .previewWorkspaceFile(accountId, part.path)
-        .then((res) => {
-          if (!res?.dataBase64) {
-            failedMediaResolves.add(cacheKey)
-            return
-          }
-          const mime = res.mimeType || part.mimeType || 'application/octet-stream'
-          if (mime.startsWith('image/') && res.byteLength <= MAX_MOBILE_IMAGE_BYTES) {
-            rememberResolvedMedia(cacheKey, {
-              kind: 'image',
-              path: `data:${mime};base64,${res.dataBase64}`,
-              name: part.name || part.path.split('/').pop(),
-              imageId: part.imageId,
-              mimeType: mime
-            })
-            onResolved?.()
-          } else if (mime.startsWith('video/') && res.byteLength <= MAX_MOBILE_VIDEO_BYTES) {
-            rememberResolvedMedia(cacheKey, {
-              kind: 'file',
-              path: `data:${mime};base64,${res.dataBase64}`,
-              name: part.name || part.path.split('/').pop() || 'video.mp4',
-              imageId: part.imageId,
-              mimeType: mime
-            })
-            onResolved?.()
-          } else {
-            failedMediaResolves.add(cacheKey)
-          }
-        })
-        .catch(() => {
-          failedMediaResolves.add(cacheKey)
-        })
-        .finally(() => {
-          pendingMediaResolves.delete(cacheKey)
-        })
-    }
-  }
-
-  return combined.length > 0 ? combined : undefined
-}
-
-function buildWorkspaceSnapshot(onMediaResolved?: () => void): MobileWorkspaceSnapshot {
-  const s = useBotStore.getState()
-  const accounts: Record<string, MobileSyncedAccount> = {}
-  for (const [id, acc] of Object.entries(s.accounts)) {
-    accounts[id] = {
-      id: acc.id,
-      platformId: acc.platformId,
-      displayName: acc.displayName,
-      handle: acc.handle,
-      status: acc.status,
-      statusDetail: acc.statusDetail
-    }
-  }
-
-  const bots: MobileSyncedBot[] = s.bots.map((b) => {
-    const botMsgs = s.messages[b.id] ?? []
-    const lastMsgAt = botMsgs.length ? botMsgs[botMsgs.length - 1]!.createdAt : b.createdAt
-    return {
-      id: b.id,
-      platformId: b.platformId,
-      name: b.name,
-      avatar: b.avatar,
-      avatarShape: b.avatarShape,
-      avatarColor: b.avatarColor,
-      emoji: b.emoji,
-      groupId: b.groupId,
-      pinned: b.pinned,
-      activeAccountId: b.activeAccountId,
-      activeSessionId: b.activeSessionId,
-      lastActivityAt: lastMsgAt
-    }
-  })
-
-  const messages: Record<string, MobileSyncedMessage[]> = {}
-  for (const [botId, list] of Object.entries(s.messages)) {
-    const tail = list.slice(-MAX_MESSAGES_PER_BOT)
-    messages[botId] = tail.map((m) => ({
-      id: m.id,
-      botId: m.botId,
-      accountId: m.accountId,
-      role: m.role,
-      createdAt: m.createdAt,
-      delivery: m.delivery,
-      error: m.error,
-      tools: m.tools,
-      media: resolveMediaForMobile(m.accountId, m.media, m.attachments, onMediaResolved),
-      ...mobileMessageExtras(m),
-      ...mobileWidgetExtras(m)
-    }))
-  }
-
-  return {
-    version: 1,
-    updatedAtMs: Date.now(),
-    hostName: 'BotArk Desktop',
-    selectedBotId: s.selectedBotId,
-    groups: s.groups.map((g) => ({ id: g.id, name: g.name, collapsed: Boolean(s.collapsedGroups[g.id]) })),
-    bots,
-    accounts,
-    messages,
-    approvals: Object.fromEntries(
-      Object.entries(latestApprovals).filter(([accountId]) => Object.hasOwn(accounts, accountId))
-    )
-  }
-}
+let latestApprovals: Record<string, HermesApprovalView[]> = {}
 
 function botIdForEvent(idOrAccount: string): string {
   const { bots } = useBotStore.getState()
@@ -258,6 +54,24 @@ function queueCompanionMessage(command: MobileSendCommand): MobileSendResult {
   return queueFromMobile(command)
 }
 
+function queueCompanionRoomMessage(command: MobileRoomSendCommand): MobileSendResult {
+  const room = useRooms.getState().rooms.find((r) => r.id === command.roomId)
+  if (!room) return { ok: false, status: 404, message: 'Room no longer exists on the desktop' }
+  const text = command.text.trim()
+  if (!text) return { ok: false, status: 400, message: 'Message text is required' }
+  const existing = room.messages.find((m) => m.id === command.clientMessageId)
+  if (existing) {
+    return isHumanRoomMessage(existing) && existing.text === text
+      ? { ok: true, messageId: existing.id }
+      : { ok: false, status: 409, message: 'Message ID is already in use' }
+  }
+  if (room.members.length === 0) {
+    return { ok: false, status: 409, message: 'Room has no members on the desktop' }
+  }
+  void submitBrief(command.roomId, text, { author: 'User', messageId: command.clientMessageId })
+  return { ok: true, messageId: command.clientMessageId }
+}
+
 /**
  * Connects BotArk Desktop's renderer store & adapters to the local zero-server
  * MobileSyncServer running in the Electron main process.
@@ -266,6 +80,10 @@ export function startMobileSyncBridge(): () => void {
   const mobileSync = getBridge()?.mobileSync
   if (!mobileSync) return () => undefined
 
+  const buildSnapshot = createMobileSnapshotBuilder()
+  const syncEpoch = createId('msync')
+  let syncRevision = 0
+  let lastSyncedSnapshot: MobileWorkspaceSnapshot | undefined
   let status: MobileSyncStateView | undefined
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -275,6 +93,35 @@ export function startMobileSyncBridge(): () => void {
     if (timer) clearTimeout(timer)
     timer = null
   }
+
+  const sendFullSnapshot = (
+    snapshot: MobileWorkspaceSnapshot,
+    meta?: { snapshotRequestId: string; publishSnapshot: boolean }
+  ) => {
+    syncRevision++
+    lastSyncedSnapshot = snapshot
+    const payload: MobileWorkspaceSnapshotUpdate = {
+      ...snapshot,
+      syncEpoch,
+      syncRevision,
+      ...(meta ?? {})
+    }
+    mobileSync.pushSnapshot(payload)
+  }
+
+  const pushWorkspaceSnapshot = () => {
+    const next = buildSnapshot(scheduleSnapshotPush, latestApprovals)
+    if (!lastSyncedSnapshot || !mobileSync.pushSnapshotPatch) {
+      sendFullSnapshot(next)
+      return
+    }
+    const patch = diffMobileSnapshots(lastSyncedSnapshot, next, syncEpoch, syncRevision, syncRevision + 1)
+    if (!patch) return
+    syncRevision++
+    lastSyncedSnapshot = next
+    mobileSync.pushSnapshotPatch(patch)
+  }
+
   const scheduleSnapshotPush = () => {
     if (!hasClients()) return
     if (timer) clearTimeout(timer)
@@ -282,12 +129,12 @@ export function startMobileSyncBridge(): () => void {
     const delay = Math.min(SNAPSHOT_DEBOUNCE_MS, Math.max(0, firstChangeAt + SNAPSHOT_MAX_WAIT_MS - Date.now()))
     timer = setTimeout(() => {
       timer = null
-      if (hasClients()) mobileSync.pushSnapshot(buildWorkspaceSnapshot(scheduleSnapshotPush))
+      if (hasClients()) pushWorkspaceSnapshot()
     }, delay)
   }
 
   const publishApprovals = (accountId: string, pending: HermesApprovalView[]) => {
-    latestApprovals[accountId] = pending
+    latestApprovals = { ...latestApprovals, [accountId]: pending }
     if (!hasClients()) return
     mobileSync.pushEvent({ type: 'approvals', accountId, pending })
     scheduleSnapshotPush()
@@ -311,9 +158,22 @@ export function startMobileSyncBridge(): () => void {
     if (state.recalled !== prev.recalled) scheduleSnapshotPush()
   })
 
+  // Push when collaboration rooms, live speaker turns, streaming replies, or room errors change
+  const unsubRooms = useRooms.subscribe((state, prev) => {
+    if (
+      state.rooms !== prev.rooms ||
+      state.speakers !== prev.speakers ||
+      state.liveReplies !== prev.liveReplies ||
+      state.turnProgress !== prev.turnProgress ||
+      state.errors !== prev.errors
+    ) {
+      scheduleSnapshotPush()
+    }
+  })
+
   // Forward real-time streaming deltas, typing, status, and approvals immediately
   const handleAdapterEvent = (platformId: PlatformId, event: AdapterEvent) => {
-    if (platformId === 'gemini') return
+    if (platformId === 'gemini' || isDesktopOnlyMobilePlatform(platformId)) return
     // Approvals are tiny and must be there when the server starts; everything else waits for it.
     if (!hasClients() && event.type !== 'approvals') return
     const store = useBotStore.getState()
@@ -401,6 +261,7 @@ export function startMobileSyncBridge(): () => void {
 
   const unsubscribeSend = mobileSync.onSendCommand(queueCompanionMessage)
   const unsubQuery = mobileSync.onQuery?.(answerMobileQuery) ?? (() => undefined)
+  const unsubscribeRoomSend = mobileSync.onSendRoomCommand?.(queueCompanionRoomMessage)
 
   // Execute the remaining commands sent from paired devices.
   const unsubCommands = mobileSync.onCommand((cmd) => {
@@ -413,6 +274,9 @@ export function startMobileSyncBridge(): () => void {
       recallFromMobile(cmd.botId, cmd.messageId)
     } else if (cmd.kind === 'pickOption') {
       void store.selectChatOption(cmd.botId, cmd.messageId, cmd.widgetId, cmd.text, cmd.index)
+    } else if (cmd.kind === 'stopRoom') {
+      stopRoom(cmd.roomId)
+      scheduleSnapshotPush()
     } else if (cmd.kind === 'newSession') {
       const bot = store.bots.find((b) => b.id === cmd.botId)
       if (!bot) return
@@ -451,19 +315,19 @@ export function startMobileSyncBridge(): () => void {
   })
 
   const unsubState = mobileSync.onStateChanged((st) => {
+    const wasRunning = status?.running
     status = st
     notePhoneState(st)
+    if (wasRunning === false && st.running) lastSyncedSnapshot = undefined
     if (!hasClients()) cancelSnapshotPush()
     if (st.snapshotRequestId) {
       // A pending store update can share the same snapshot as the explicit request.
       const publishSnapshot = timer !== null
       cancelSnapshotPush()
-      const response: MobileWorkspaceSnapshotUpdate = {
-        ...buildWorkspaceSnapshot(scheduleSnapshotPush),
+      sendFullSnapshot(buildSnapshot(scheduleSnapshotPush, latestApprovals), {
         snapshotRequestId: st.snapshotRequestId,
         publishSnapshot
-      }
-      mobileSync.pushSnapshot(response)
+      })
     }
   })
   void mobileSync.getState().then((st) => {
@@ -477,8 +341,10 @@ export function startMobileSyncBridge(): () => void {
     cancelSnapshotPush()
     unsubStore()
     unsubRecall()
+    unsubRooms()
     unsubscribeSend()
     unsubQuery()
+    unsubscribeRoomSend?.()
     unsubCommands()
     unsubState()
     for (const u of adapterUnsubs) u()

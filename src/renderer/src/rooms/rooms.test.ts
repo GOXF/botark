@@ -5,9 +5,10 @@ import type { GrokMainEvent } from '@shared/ipc'
 import type { Bot } from '@/types'
 import { buildRoomJson } from '@/lib/conversationExport'
 import { useBotStore } from '@/store/botStore'
-import { COURTESY_RULE, CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, turnPrompt, type CollabRoom, type RoomMember } from './model'
+import { COURTESY_RULE, CREDIT_RULE, SHORT_REPLY_RULE, mentions, roomMarkdown, splitMentionSegments, stripFinalPrefix, supportsCollabRooms, turnPrompt, type CollabRoom, type RoomMember } from './model'
 import { useRoomLive } from './roomLive'
 import {
+  addMemberToRoom,
   clearRoomTranscript,
   deleteRoom,
   flushRoomPersistence,
@@ -1230,4 +1231,29 @@ it('GOXF #75: the 暂停 / 继续 buttons leave the gray line; the strip state k
   expect(notices).toEqual(['已暂停，进度已保留。发「继续」接着做。', '已继续。'])
   expect(resumeRoomByButton('room')).toBe(false)
   expect(pauseRoomByButton('room')).toBe(false)
+})
+
+it('gates Orca bots out of collaboration rooms so Home chats never receive room prompts', () => {
+  expect(supportsCollabRooms('orca')).toBe(false)
+  expect(supportsCollabRooms('meta-muse')).toBe(true)
+  fixture('manual', async () => '')
+  useBotStore.setState((s) => ({
+    bots: [
+      ...s.bots,
+      {
+        id: 'orca-bot',
+        name: 'Orcy',
+        platformId: 'orca',
+        accountIds: ['acc-orca'],
+        activeAccountId: 'acc-orca'
+      } as Bot
+    ],
+    accounts: {
+      'acc-orca': { id: 'acc-orca', platformId: 'orca', displayName: 'Orcy', handle: 'Orcy @ local', status: 'online' }
+    }
+  }))
+  const res = addMemberToRoom('room', 'orca-bot')
+  expect(res.ok).toBe(false)
+  expect(res.error).toContain('Orca')
+  expect(useRooms.getState().rooms[0]?.members.some((m) => m.botId === 'orca-bot')).toBe(false)
 })

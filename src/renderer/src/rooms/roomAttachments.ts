@@ -22,7 +22,9 @@ const SUPPORT: Record<PlatformId, AttachmentSupport> = {
   'ds-bot': 'images',
   antigravity: 'none',
   // GOXF 外部成员: text only; files reach it by name in the prompt.
-  external: 'none'
+  external: 'none',
+  // Upstream Orca bots stay 1-1 (supportsCollabRooms); nothing to attach in a group.
+  orca: 'none'
 }
 
 export function attachmentSupport(platform: PlatformId): AttachmentSupport {

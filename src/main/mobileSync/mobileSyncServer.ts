@@ -15,16 +15,20 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { WebSocketServer, WebSocket } from 'ws'
 import {
+  applyMobileSnapshotPatch,
   buildPairingUri,
+  MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY,
   type DirectHermesCredential,
   type MobileBridgeLiveEvent,
   type MobileRelayCommand,
+  type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
   type MobileHostEntry,
   type MobileRelayStatusView,
   type MobileSyncStateView,
   type MobileWorkspaceSnapshot,
+  type MobileWorkspaceSnapshotPatch,
   type PairedMobileDeviceView,
   MOBILE_CAPS_HEADER,
   MOBILE_CAP_OPEN_PLATFORMS,
@@ -48,6 +52,7 @@ import { McpHub, type McpHubDeps } from './mcp/mcpHub'
 import { MOBILE_CAP_SESSIONS, approvalKey, withoutSessionsWidgets, type InteractionRecord, type MobileQuery, type MobileQueryResult } from '@shared/mobileSyncSessions'
 
 export { discoverReachableLanHosts, discoverReachableHostEntries } from './mobileSyncHosts'
+import { MobileSnapshotJsonEncoder } from './snapshotJson'
 
 const DEFAULT_PORT = 19472
 const PAIR_TTL_MS = 10 * 60 * 1000
@@ -72,6 +77,7 @@ interface ClientSocket {
   mcp: boolean
   awaitingPong: boolean
   ready: boolean
+  supportsSnapshotPatch: boolean
 }
 
 interface PendingSend {
@@ -104,6 +110,7 @@ export interface MobileSyncServerOptions {
   onSendMessage?: (command: MobileSendCommand) => Promise<MobileSendResult>
   /** #94: session list / history, answered by the renderer. */
   onQuery?: (query: MobileQuery) => Promise<MobileQueryResult>
+  onSendRoomMessage?: (command: MobileRoomSendCommand) => Promise<MobileSendResult>
   sendAckTimeoutMs?: number
   heartbeatIntervalMs?: number
   refreshSnapshot?: () => Promise<void>
@@ -175,6 +182,9 @@ export class MobileSyncServer {
   private pairExpiresAtMs: number | null = null
   private includeDirectCredentials = true
   private latestSnapshot: MobileWorkspaceSnapshot
+  private syncEpoch: string | undefined
+  private syncRevision = 0
+  private readonly snapshotJson = new MobileSnapshotJsonEncoder()
   private readonly devices = new Map<string, StoredDeviceRecord>()
   private readonly sockets = new Map<WebSocket, ClientSocket>()
   private readonly sends = new Map<string, PendingSend>()
@@ -217,7 +227,7 @@ export class MobileSyncServer {
       appVersion: this.appVersion,
       snapshot: () => this.latestSnapshot,
       query: (q) => this.options.onQuery?.(q) ?? Promise.resolve({ ok: false, status: 501, message: '电脑端不支持' }),
-      send: (command) => this.queueSend('mcp', command),
+      send: (command) => this.queueSend('mcp', command, this.options.onSendMessage),
       command: (command) => this.options.onCommand?.(command),
       hostEntries: () => this.hostEntries,
       port: () => (this.server ? this.port : null),
@@ -418,9 +428,11 @@ export class MobileSyncServer {
           socket.destroy()
           return
         }
+        const caps = (u.searchParams.get('caps') || '').split(',').map((c) => c.trim())
+        const supportsSnapshotPatch = caps.includes(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY)
         wss.handleUpgrade(req, socket, head, (ws) => {
           const caps = u.searchParams.get('caps')
-          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS), hasMobileCap(caps, MOBILE_CAP_MCP))
+          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS), hasMobileCap(caps, MOBILE_CAP_MCP), supportsSnapshotPatch)
         })
       } catch {
         socket.destroy()
@@ -490,6 +502,8 @@ export class MobileSyncServer {
     this.pairToken = null
     this.pairKey = null
     this.pairExpiresAtMs = null
+    this.syncEpoch = undefined
+    this.syncRevision = 0
     if (server) {
       await new Promise<void>((resolve) => {
         server.close(() => resolve())
@@ -531,13 +545,73 @@ export class MobileSyncServer {
     return this.getState()
   }
 
-  updateSnapshot(snapshot: MobileWorkspaceSnapshot, publish = true): void {
+  updateSnapshot(
+    snapshot: MobileWorkspaceSnapshot,
+    publish = true,
+    sync?: { epoch?: string; revision?: number }
+  ): void {
     this.latestSnapshot = {
-      ...snapshot,
+      version: 1,
+      updatedAtMs: Date.now(),
+      hostName: this.hostLabel,
+      selectedBotId: snapshot.selectedBotId,
+      groups: snapshot.groups,
+      bots: snapshot.bots,
+      accounts: snapshot.accounts,
+      messages: snapshot.messages,
+      approvals: snapshot.approvals,
+      ...(snapshot.rooms !== undefined ? { rooms: snapshot.rooms } : {})
+    }
+    this.syncEpoch = sync?.epoch
+    this.syncRevision = sync?.revision ?? this.syncRevision + 1
+    if (publish) this.broadcastSnapshot()
+  }
+
+  applySnapshotPatch(patch: MobileWorkspaceSnapshotPatch): void {
+    if (
+      !patch ||
+      typeof patch !== 'object' ||
+      typeof patch.epoch !== 'string' ||
+      !Number.isInteger(patch.baseRevision) ||
+      !Number.isInteger(patch.revision) ||
+      patch.revision <= patch.baseRevision
+    ) {
+      return
+    }
+    if (this.syncEpoch !== patch.epoch || this.syncRevision !== patch.baseRevision) {
+      // The server restarted or missed a base snapshot; ask the renderer for a full resync.
+      void this.options.refreshSnapshot?.()
+      return
+    }
+    const applied = applyMobileSnapshotPatch(this.latestSnapshot, patch)
+    this.latestSnapshot = {
+      ...applied,
       hostName: this.hostLabel,
       updatedAtMs: Date.now()
     }
-    if (publish) this.broadcastLiveEvent({ type: 'snapshot', snapshot: this.latestSnapshot })
+    this.syncRevision = patch.revision
+    this.broadcastSnapshot(patch)
+  }
+
+  private broadcastSnapshot(patch?: MobileWorkspaceSnapshotPatch): void {
+    const fullLegacy: Record<string, string> = {}
+    let fullVersioned: string | undefined
+    let patchEncoded: string | undefined
+    for (const [ws, client] of this.sockets) {
+      if (!client.ready) continue
+      if (client.supportsSnapshotPatch && patch) {
+        patchEncoded ??= JSON.stringify({ type: 'snapshot_patch', patch })
+        this.sendWs(ws, patchEncoded)
+      } else if (client.supportsSnapshotPatch) {
+        fullVersioned ??= this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision)
+        this.sendWs(ws, fullVersioned)
+      } else {
+        // GOXF: each kind of client gets the snapshot it can decode (closed platform enums, no #94 widgets).
+        const kind = `${client.openPlatforms}/${client.sessions}`
+        fullLegacy[kind] ??= JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(client.openPlatforms, client.sessions) })
+        this.sendWs(ws, fullLegacy[kind]!)
+      }
+    }
   }
 
   /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS, MOBILE_CAP_SESSIONS). */
@@ -555,6 +629,7 @@ export class MobileSyncServer {
     const encoded: Record<string, string> = {}
     for (const [ws, client] of this.sockets) {
       if (!client.ready || (event.type === 'interaction' && !client.sessions) || (event.type === 'mcp' && !client.mcp)) continue
+      if (event.type === 'snapshot_patch' && !client.supportsSnapshotPatch) continue
       const kind = `${client.openPlatforms}/${client.sessions}`
       encoded[kind] ??= JSON.stringify(
         event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms, client.sessions) } : event
@@ -563,8 +638,25 @@ export class MobileSyncServer {
     }
   }
 
-  private async connectSocket(ws: WebSocket, deviceId: string, openPlatforms = false, sessions = false, mcp = false): Promise<void> {
-    const client = { deviceId, openPlatforms, sessions, mcp, ready: false, awaitingPong: false }
+  private async connectSocket(
+    ws: WebSocket,
+    deviceId: string,
+    openPlatforms = false,
+    sessions = false,
+    mcp = false,
+    supportsSnapshotPatch = false
+  ): Promise<void> {
+    // GOXF: patches are diffed on the full snapshot, so only clients that decode every
+    // platform and #94 widgets take them; the others keep getting their filtered full snapshot.
+    const client: ClientSocket = {
+      deviceId,
+      openPlatforms,
+      sessions,
+      mcp,
+      ready: false,
+      awaitingPong: false,
+      supportsSnapshotPatch: supportsSnapshotPatch && openPlatforms && sessions
+    }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
       if (!this.sockets.delete(ws)) return
@@ -577,8 +669,21 @@ export class MobileSyncServer {
     ws.on('message', (raw) => {
       if (!this.sockets.has(ws)) return
       try {
-        if (JSON.parse(String(raw))?.type === 'ping') {
+        const msg = JSON.parse(String(raw)) as { type?: string; capabilities?: unknown }
+        if (msg?.type === 'ping') {
           this.sendWs(ws, JSON.stringify({ type: 'pong', ts: Date.now() }))
+        } else if (
+          msg?.type === 'hello' &&
+          Array.isArray(msg.capabilities) &&
+          msg.capabilities.includes(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY) &&
+          !client.supportsSnapshotPatch &&
+          client.openPlatforms &&
+          client.sessions
+        ) {
+          client.supportsSnapshotPatch = true
+          if (client.ready) {
+            this.sendWs(ws, this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision))
+          }
         }
       } catch {
         /* ignore malformed client ping */
@@ -595,7 +700,9 @@ export class MobileSyncServer {
       await this.options.refreshSnapshot?.()
       if (this.sockets.get(ws) !== client) return
       client.ready = true
-      this.sendWs(ws, JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
+      this.sendWs(ws, client.supportsSnapshotPatch
+        ? this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision)
+        : JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
       this.sendWs(ws, JSON.stringify(this.hostsEvent()))
       if (mcp) this.sendWs(ws, JSON.stringify({ type: 'mcp', mcp: this.mcp.view() }))
     } catch {
@@ -825,13 +932,17 @@ export class MobileSyncServer {
           sendJson(res, 400, { ok: false, message: 'Invalid client message ID' })
           return
         }
-        const result = await this.queueSend(device.deviceId, {
-          botId,
-          text,
-          clientMessageId: id ?? `mobile_${randomUUID()}`,
-          ...(attachments.length > 0 ? { attachments } : {}),
-          ...readReply(body)
-        })
+        const result = await this.queueSend(
+          device.deviceId,
+          {
+            botId,
+            text,
+            clientMessageId: id ?? `mobile_${randomUUID()}`,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...readReply(body)
+          },
+          this.options.onSendMessage
+        )
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, message: result.message })
         } else {
@@ -844,6 +955,53 @@ export class MobileSyncServer {
       if (method === 'POST' && stopMatch) {
         const botId = decodeURIComponent(stopMatch[1]!)
         this.options.onCommand?.({ kind: 'stopGeneration', botId })
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
+      const roomSendMatch = /^\/api\/mobile\/v1\/rooms\/([^/]+)\/send$/.exec(pathname)
+      if (method === 'POST' && roomSendMatch) {
+        const roomId = decodeURIComponent(roomSendMatch[1]!)
+        const body = await readJsonBody(req)
+        if (!this.devices.has(device.deviceId) || !this.server) {
+          sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
+          return
+        }
+        const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
+        if (!text) {
+          sendJson(res, 400, { ok: false, message: 'Message text is required' })
+          return
+        }
+        const id = body['clientMessageId']
+        if (id !== undefined && (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+          sendJson(res, 400, { ok: false, message: 'Invalid client message ID' })
+          return
+        }
+        const result = await this.queueSend(
+          device.deviceId,
+          {
+            roomId,
+            text,
+            clientMessageId: id ?? `mobile_${randomUUID()}`
+          },
+          this.options.onSendRoomMessage
+        )
+        if (!result.ok) {
+          sendJson(res, result.status, { ok: false, message: result.message })
+        } else {
+          sendJson(res, 200, { ok: true, messageId: result.messageId, acceptedAt: Date.now() })
+        }
+        return
+      }
+
+      const roomStopMatch = /^\/api\/mobile\/v1\/rooms\/([^/]+)\/stop$/.exec(pathname)
+      if (method === 'POST' && roomStopMatch) {
+        const roomId = decodeURIComponent(roomStopMatch[1]!)
+        if (!this.devices.has(device.deviceId) || !this.server) {
+          sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
+          return
+        }
+        this.options.onCommand?.({ kind: 'stopRoom', roomId })
         sendJson(res, 200, { ok: true })
         return
       }
@@ -923,25 +1081,33 @@ export class MobileSyncServer {
     }
   }
 
-  private async queueSend(deviceId: string, command: MobileSendCommand): Promise<MobileSendResult> {
+  private async queueSend<T extends MobileSendCommand | MobileRoomSendCommand>(
+    deviceId: string,
+    command: T,
+    dispatch: ((command: T) => Promise<MobileSendResult>) | undefined
+  ): Promise<MobileSendResult> {
     const now = Date.now()
     for (const [id, entry] of this.sends) {
       if (entry.expiresAt <= now) this.sends.delete(id)
     }
     const key = JSON.stringify([deviceId, command.clientMessageId])
-    const attSig = (command.attachments ?? []).map((a) => [a.name, a.mimeType, sha256Hex(a.dataUrl)])
-    const fingerprint = sha256Hex(JSON.stringify([command.botId, command.text, attSig]))
+    const targetId = 'botId' in command ? `bot:${command.botId}` : `room:${command.roomId}`
+    const attSig = ('attachments' in command ? command.attachments ?? [] : []).map((a) => [
+      a.name,
+      a.mimeType,
+      sha256Hex(a.dataUrl)
+    ])
+    const fingerprint = sha256Hex(JSON.stringify([targetId, command.text, attSig]))
     const previous = this.sends.get(key)
     if (previous) {
       return previous.fingerprint === fingerprint
         ? this.waitForSendAcknowledgment(previous)
         : { ok: false, status: 409, message: 'Message ID is already in use' }
     }
-    if (!this.options.onSendMessage || this.sends.size >= MAX_SEND_RECORDS) {
+    if (!dispatch || this.sends.size >= MAX_SEND_RECORDS) {
       return { ok: false, status: 503, message: 'Desktop is unavailable' }
     }
 
-    const dispatch = this.options.onSendMessage
     const entry: PendingSend = { fingerprint, waiters: new Set(), expiresAt: Infinity }
     this.sends.set(key, entry)
     void Promise.resolve().then(() => dispatch(command)).catch(() => MOBILE_SEND_UNCONFIRMED).then((result) => {

@@ -9,6 +9,7 @@ import type { GoxfTrayBridge } from './goxfTray'
 import type { GoxfImageBridge } from './goxfImage'
 import type { GoxfProxySubsBridge } from './goxfProxySubs'
 import type { RoomsBridge } from './ipc'
+import type { DispatchMcpBridge } from './dispatchMcp'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -82,12 +83,19 @@ import type {
   DsBotMainEvent,
   DsBotRpcRequest,
   DsBotRpcResponse,
+  OrcaAuthStatus,
+  OrcaConfigureRequest,
+  OrcaLocalDetection,
+  OrcaMainEvent,
+  OrcaRpcRequest,
+  OrcaRpcResponse,
   SecurityVaultStatus,
   VaultStatusRequest
 } from './ipc'
 import type {
   MobileBridgeLiveEvent,
   MobileRelayCommand,
+  MobileRoomSendCommand,
   MobileSendCommand,
   MobileSendResult,
   MobileSyncStateView,
@@ -287,6 +295,16 @@ export interface DsBotBridge {
   onEvent(listener: (event: DsBotMainEvent) => void): () => void
 }
 
+export interface OrcaBridge {
+  configure(request: OrcaConfigureRequest): Promise<OrcaAuthStatus>
+  detectLocal(request?: { binaryPath?: string; environment?: string }): Promise<OrcaLocalDetection>
+  authStatus(accountId: string): Promise<OrcaAuthStatus>
+  listAccounts(): Promise<OrcaAuthStatus[]>
+  clearAuth(accountId: string): Promise<OrcaAuthStatus>
+  rpc(request: OrcaRpcRequest): Promise<OrcaRpcResponse>
+  onEvent(listener: (event: OrcaMainEvent) => void): () => void
+}
+
 export interface MobileSyncBridge {
   getState(): Promise<MobileSyncStateView>
   start(): Promise<MobileSyncStateView>
@@ -301,6 +319,7 @@ export interface MobileSyncBridge {
     | { canceled: false; filePath: string; transferKey: string; fingerprint: string }
   >
   pushSnapshot(snapshot: MobileWorkspaceSnapshot): void
+  pushSnapshotPatch?(patch: import('./mobileSync').MobileWorkspaceSnapshotPatch): void
   pushEvent(event: MobileBridgeLiveEvent): void
   onStateChanged(listener: (state: MobileSyncStateView) => void): () => void
   onCommand(listener: (command: MobileRelayCommand) => void): () => void
@@ -315,6 +334,7 @@ export interface MobileSyncBridge {
   mcpCopyToken?(): Promise<boolean>
   mcpDisconnect?(clientId: string): Promise<MobileSyncStateView>
   mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
+  onSendRoomCommand(listener: (command: MobileRoomSendCommand) => MobileSendResult): () => void
 }
 
 export interface VaultBridge {
@@ -349,10 +369,12 @@ export interface BotHubBridge {
   readonly antigravity: AntigravityBridge
   readonly cue?: CueBridge
   readonly dsBot?: DsBotBridge
+  readonly orca?: OrcaBridge
   readonly mobileSync?: MobileSyncBridge
   readonly slack?: SlackBridge
   readonly workspace?: WorkspaceBridge
   readonly workspacePortal?: PortalBridge
+  readonly dispatchMcp?: DispatchMcpBridge
   readonly vault?: VaultBridge
   /** GOXF fork: upstream-merge + portable self-update prompts. */
   readonly goxfUpdates?: GoxfUpdateBridge

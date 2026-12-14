@@ -53,7 +53,7 @@ const AUDITED_STORES: ReadonlyArray<{ id: string; label: string; fileName: strin
 ]
 
 const PLATFORM_SECURITY_SPECS: Record<
-  'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external',
+  'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'orca',
   { transportProtocol: string; credentialIsolation: string }
 > = {
   'meta-muse': {
@@ -95,6 +95,10 @@ const PLATFORM_SECURITY_SPECS: Record<
   external: {
     transportProtocol: 'OpenAI 兼容 REST + SSE（主进程代发）/ 本地进程 spawn（不经 shell）',
     credentialIsolation: '系统钥匙串 SafeStorage 加密 API Key（渲染层零密钥暴露）'
+  },
+  orca: {
+    transportProtocol: '本机 orca CLI（JSON）连接 Orca 运行时 / 配对主机',
+    credentialIsolation: 'BotArk 不保存任何凭据；认证由用户本机 Orca 登录态与 CLI 托管'
   }
 }
 
