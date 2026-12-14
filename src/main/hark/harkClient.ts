@@ -15,6 +15,7 @@ import { harkProjectId } from '@shared/harkProjects'
 import { createMutex } from '@shared/proxyPool'
 import { applyProxyToPartition } from '../muse/accountProxy'
 import { guessMediaMimeFromName, inferMediaMime } from '../mediaMime'
+import { SseParser } from '../sseParser'
 import { partitionForAccount } from '../webContentsViewManager'
 import { HARK_TAIL_CAP_MS, HARK_TAIL_IDLE_MS, harkHasWork, harkTurnBusy } from './harkBusy'
 export { harkHasWork } from './harkBusy'
@@ -1885,36 +1886,29 @@ export async function readHarkStream(
   streamSignal.addEventListener('abort', cancel, { once: true })
   resetIdle()
   const decoder = new TextDecoder()
-  let buffer = ''
-  let eventType = 'message'
-  let lines: string[] = []
+  const parser = new SseParser()
   try {
     streamSignal.throwIfAborted()
     const response = await ses.fetch(url.toString(), { credentials: 'include', signal: streamSignal, headers: harkClientHeaders({
       Accept: 'text/event-stream', 'Cache-Control': 'no-cache'
     }) })
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new HarkApiError(response.status, text || response.statusText)
+    }
     reader = response.body?.getReader()
-    if (!response.ok || !reader || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    if (!reader || !response.headers.get('content-type')?.includes('text/event-stream')) {
       throw new Error('Hark project stream unavailable')
     }
     while (!streamSignal.aborted) {
       const { done, value } = await reader.read()
       if (done) break
       if (keepAliveOnHeartbeat) resetIdle()
-      buffer += decoder.decode(value, { stream: true })
-      let newline: number
-      while (!streamSignal.aborted && (newline = buffer.indexOf('\n')) >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, '')
-        buffer = buffer.slice(newline + 1)
-        if (!line) {
-          if (eventType === 'message' && lines.length) {
-            resetIdle()
-            onFrame(lines.join('\n'))
-          }
-          eventType = 'message'
-          lines = []
-        } else if (line.startsWith('event:')) eventType = line.slice(6).trim()
-        else if (line.startsWith('data:')) lines.push(line.slice(5).trimStart())
+      for (const frame of parser.frames(decoder.decode(value, { stream: true }))) {
+        if (frame.event === 'message' && frame.data) {
+          resetIdle()
+          onFrame(frame.data)
+        }
       }
     }
     streamSignal.throwIfAborted()
@@ -2068,24 +2062,29 @@ export async function watchHarkConversationSync(
     let cursor: string | undefined
     let floor: string | undefined
     let first = true
+    let failures = 0
     const pollMgr = randomUUID()
     while (!signal.aborted) {
+      let waitMs = 1200
       try {
         const pollRes = await pollHarkConversation(ses, conversationId, pollMgr, { first, cursor, floor, signal })
-        if (pollRes && Array.isArray(pollRes.frames)) {
+        if (pollRes && typeof pollRes === 'object') {
+          failures = 0
           first = false
           if (pollRes.cursor) cursor = pollRes.cursor
           if (pollRes.floor) floor = pollRes.floor
-          for (const frame of pollRes.frames) {
+          for (const frame of Array.isArray(pollRes.frames) ? pollRes.frames : []) {
             onFrame(frame)
             if (signal.aborted) return
           }
         }
-      } catch {
-        /* ignore transient poll error */
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof HarkApiError && error.status === 401) throw error
+        waitMs = Math.min(10_000, 1200 * Math.pow(2, Math.min(failures++, 4)))
       }
-      // While tailing, the poll is only a slow fallback.
-      if (!signal.aborted) await delay(tailing ? 5000 : 1200, undefined, { signal })
+      // While tailing, the poll is only a slow fallback; failures back off (upstream #115).
+      if (!signal.aborted) await delay(tailing ? Math.max(5000, waitMs) : waitMs, undefined, { signal })
     }
   }
 
@@ -2095,7 +2094,9 @@ export async function watchHarkConversationSync(
       const ses = await preparedSessionForAccount(accountId)
       try {
         await readHarkStream(ses, conversationId, managerId, 'initial', signal, onFrame, opts.idleTimeoutMs)
-      } catch {
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof HarkApiError && error.status === 401) throw error
         // The SSE reader is closed before the poller can take over the reducer.
       }
       if (!signal.aborted) {

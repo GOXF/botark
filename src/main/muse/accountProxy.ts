@@ -2,6 +2,7 @@
  * Per-account BotHub client egress proxy (not a Muse RPC).
  * Persist via Electron safeStorage; apply to session partition + Noise WSS agent.
  */
+import { statSync } from "node:fs"
 import { isIP } from 'node:net'
 import { join } from "node:path"
 import { domainToASCII } from 'node:url'
@@ -54,11 +55,44 @@ function storePath(): string {
   return join(app.getPath("userData"), "muse-account-proxy.json")
 }
 
+interface StoreStamp {
+  path: string
+  mtimeNs: bigint
+  ctimeNs: bigint
+  size: bigint
+  ino: bigint
+}
+
+let storeCache: { stamp: StoreStamp; store: StoreFile } | undefined
+
+function statStore(path: string): StoreStamp | undefined {
+  try {
+    const st = statSync(path, { bigint: true })
+    return { path, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, size: st.size, ino: st.ino }
+  } catch {
+    return undefined
+  }
+}
+
 function readStore(): StoreFile {
-  return readJsonFile<StoreFile>(storePath(), {}, (raw) => Boolean(raw) && typeof raw === "object" && !Array.isArray(raw))
+  const path = storePath()
+  if (storeCache) {
+    const stamp = statStore(path)
+    const prev = storeCache.stamp
+    if (stamp && stamp.path === prev.path && stamp.mtimeNs === prev.mtimeNs &&
+        stamp.ctimeNs === prev.ctimeNs && stamp.size === prev.size && stamp.ino === prev.ino) {
+      // Return a copy so read-modify-write callers never mutate the cached snapshot before writeStore commits.
+      return { ...storeCache.store }
+    }
+  }
+  const store = readJsonFile<StoreFile>(path, {}, (raw) => Boolean(raw) && typeof raw === "object" && !Array.isArray(raw))
+  const stamp = statStore(path)
+  storeCache = stamp ? { stamp, store: { ...store } } : undefined
+  return store
 }
 
 function writeStore(store: StoreFile): void {
+  storeCache = undefined
   writeJsonAtomic(storePath(), store)
 }
 
@@ -249,10 +283,19 @@ export class ProxyConfigUnreadableError extends Error {
 /** Unreachable proxy used to block a partition whose real proxy cannot be read. */
 const BLOCKING_PROXY_RULE = "http://127.0.0.1:9"
 
+const DECRYPTED_CONFIG_CACHE_LIMIT = 256
+const decryptedConfigCache = new Map<string, { enc: string; config: MuseProxyConfig }>()
+
 export async function loadProxyConfig(accountId: string): Promise<MuseProxyConfig> {
   const entry = readStore()[accountId]
-  if (entry?.mode === "direct") return { mode: "direct" }
-  if (!entry?.enc) return { mode: "system" }
+  if (entry?.mode === "direct") {
+    decryptedConfigCache.delete(accountId)
+    return { mode: "direct" }
+  }
+  if (!entry?.enc) {
+    decryptedConfigCache.delete(accountId)
+    return { mode: "system" }
+  }
   let available = false
   try {
     available = await safeStorage.isAsyncEncryptionAvailable()
@@ -260,11 +303,19 @@ export async function loadProxyConfig(accountId: string): Promise<MuseProxyConfi
     available = false
   }
   if (!available) throw new ProxyConfigUnreadableError()
+  const cached = decryptedConfigCache.get(accountId)
+  if (cached && cached.enc === entry.enc) return { ...cached.config }
   try {
     const decrypted = await safeStorage.decryptStringAsync(Buffer.from(entry.enc, "base64"))
     const cfg = normalize(JSON.parse(decrypted.result) as MuseProxyConfig)
     // Before 真直连 existed, a stored "direct" behaved as follow-system; keep that.
-    return cfg.mode === "direct" ? { mode: "system" } : cfg
+    const config: MuseProxyConfig = cfg.mode === "direct" ? { mode: "system" } : cfg
+    decryptedConfigCache.delete(accountId)
+    decryptedConfigCache.set(accountId, { enc: entry.enc, config })
+    if (decryptedConfigCache.size > DECRYPTED_CONFIG_CACHE_LIMIT) {
+      decryptedConfigCache.delete(decryptedConfigCache.keys().next().value!)
+    }
+    return { ...config }
   } catch (err) {
     throw new ProxyConfigUnreadableError(err instanceof Error ? err.message : undefined)
   }

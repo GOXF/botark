@@ -19,6 +19,7 @@ import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import {
+  supportsCollabRooms,
   type CollabRoom
 } from './model'
 import {
@@ -67,7 +68,7 @@ export function CreateRoom() {
   const isReadyStatus = (status?: string) =>
     status === 'online' || status === 'attention' || status === 'busy'
   const onlineBots = useMemo(
-    () => bots.filter((b) => isReadyStatus(accounts[b.activeAccountId]?.status)),
+    () => bots.filter((b) => supportsCollabRooms(b.platformId) && isReadyStatus(accounts[b.activeAccountId]?.status)),
     [bots, accounts]
   )
   const [ids, setIds] = useState<string[]>(() => onlineBots.slice(0, 3).map((b) => b.id))
@@ -175,12 +176,13 @@ export function CreateRoom() {
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {bots.map((b) => {
                   const acc = accounts[b.activeAccountId]
-                  const isOnline = isReadyStatus(acc?.status)
+                  const roomEligible = supportsCollabRooms(b.platformId)
+                  const isOnline = roomEligible && isReadyStatus(acc?.status)
                   const orderIndex = ids.indexOf(b.id)
                   const checked = orderIndex >= 0
                   const platform = getPlatform(b.platformId)
                   const connectAndSelect = async () => {
-                    if (!b.activeAccountId || acc?.pending) return
+                    if (!roomEligible || !b.activeAccountId || acc?.pending) return
                     await connectAccount(b.activeAccountId)
                     const nextStatus = useBotStore.getState().accounts[b.activeAccountId]?.status
                     if (isReadyStatus(nextStatus)) {
@@ -238,6 +240,7 @@ export function CreateRoom() {
                           <span className="truncate">
                             {platform.name}
                             {acc?.handle && acc.handle !== b.name ? ` · ${acc.handle}` : ''}
+                            {!roomEligible ? ` · ${desktopCopy('暂不支持群聊', '1-1 only')}` : ''}
                           </span>
                         </span>
                       </div>

@@ -15,7 +15,7 @@ import { cn } from '@/lib/cn'
 import { useT, t } from '@/lib/i18n'
 import { clearVaultCredentials } from '@/lib/vaultClient'
 import { clearRoomPersistence, stopRoom, useRooms } from '@/rooms/roomStore'
-import { useBotStore } from '@/store/botStore'
+import { clearWorkspacePersistence, useBotStore } from '@/store/botStore'
 import { usePanes, type WorkspaceView } from '@/store/paneStore'
 import { usePrefsStore, type Locale, type ThemePref } from '@/store/prefsStore'
 import { errorMessage, PLATFORM_LABELS } from './PlatformAccountsSection'
@@ -87,7 +87,8 @@ async function purgeCredentials() {
         await bridge.external!.remove(id)
         return { signedIn: false as const }
       }
-    }
+    },
+    orca: bridge?.orca
   }
   const grokSessionIds = listGrokAuthAccountIds()
   for (const id of grokSessionIds) {
@@ -122,7 +123,7 @@ async function purgeCredentials() {
       const status = await auth.clearAuth(id)
       if (status?.signedIn) throw new Error(t('The account is still signed in'))
     })
-    if (platformId === 'hermes' || platformId === 'ds-bot') partitionIds.delete(id)
+    if (platformId === 'hermes' || platformId === 'ds-bot' || platformId === 'orca') partitionIds.delete(id)
     if (cleared) signedOutIds.add(id)
   }))
 
@@ -132,7 +133,7 @@ async function purgeCredentials() {
       await bridge.webViews.clearPartition(id)
     })))
     // Include retained pool assignments and platform records outside the current Bot list.
-    await Promise.all((['dot', 'grok', 'cue', 'gemini', 'hermes', 'ds-bot'] as const).map(async (platform) => {
+    await Promise.all((['dot', 'grok', 'cue', 'gemini', 'hermes', 'ds-bot', 'orca'] as const).map(async (platform) => {
       const auth = authBridges[platform]
       if (!auth?.clearAuth) return
       await attempt(PLATFORM_LABELS[platform], async () => {
@@ -308,7 +309,7 @@ export function GeneralSettingsSection({
       if (factoryReset) {
         const workspace = useBotStore.getState()
         await workspace.resetWorkspace()
-        localStorage.removeItem('bothub-workspace-v1')
+        clearWorkspacePersistence()
         if (localStorage.getItem('bothub-workspace-v1') !== null) {
           throw new Error(tr('Could not remove the saved workspace'))
         }

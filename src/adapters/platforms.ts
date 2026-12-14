@@ -91,6 +91,14 @@ export const PLATFORMS: readonly PlatformDescriptor[] = [
     description: 'OpenAI 兼容 API 或本地命令行工具 · 作为 Bot 进群聊',
     availability: 'available',
     monogram: 'Ex'
+  },
+  {
+    id: 'orca',
+    name: 'Orca',
+    description: 'Orca bots via the local orca CLI · chat with bots on this or a paired host',
+    availability: 'available',
+    monogram: 'Or',
+    homeUrl: 'https://orca.dev/docs/bots'
   }
 ]
 

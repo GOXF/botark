@@ -22,6 +22,7 @@ export type PlatformId =
   | 'ds-bot'
   | 'gemini'
   | 'external'
+  | 'orca'
 
 /** Connection state of a single platform account. */
 export type ConnectionStatus = 'online' | 'busy' | 'attention' | 'offline' | 'error'

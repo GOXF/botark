@@ -39,7 +39,8 @@ const LOGIN_CTA_LABEL: Record<PlatformId, string> = {
   antigravity: 'Sign in with Antigravity',
   cue: 'Sign in with Cue',
   'ds-bot': 'Configure DS Bot connection',
-  external: 'Configure external member'
+  external: 'Configure external member',
+  orca: 'Configure Orca connection'
 }
 
 /**
@@ -86,6 +87,9 @@ export function AccountList({ bot, accounts }: AccountListProps) {
         return void useBotStore.getState().openCueLogin(account.id)
       case 'ds-bot':
         useBotStore.getState().setSettingsOpen(true, 'ds-bot-accounts')
+        return
+      case 'orca':
+        useBotStore.getState().setSettingsOpen(true, 'orca-accounts')
         return
     }
   }

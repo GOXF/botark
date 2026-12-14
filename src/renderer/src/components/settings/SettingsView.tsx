@@ -1,10 +1,11 @@
 import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { GeminiAccountsSettingsPanel } from '@/components/gemini/GeminiAccountsSettingsPanel'
 import { useMemo, useRef, useState } from 'react'
-import { Activity, ArrowLeft, LayoutDashboard, Server, Settings, Smartphone, Sparkles, Users, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeft, Cable, LayoutDashboard, Server, Settings, Smartphone, Sparkles, Users, type LucideIcon } from 'lucide-react'
 import type { PlatformId } from '@adapters/types'
 import { HermesAccountsSettingsPanel } from '@/components/hermes/HermesAccountsSettingsPanel'
 import { DsBotAccountsSettingsPanel } from '@/components/dsbot/DsBotAccountsSettingsPanel'
+import { OrcaAccountsSettingsPanel } from '@/components/orca/OrcaAccountsSettingsPanel'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import { MobileSyncSettingsPanel } from '@/components/mobile-sync/MobileSyncSettingsPanel'
 import { ArkMobileLinkSvg } from '@/components/ui/ArkGlyphs'
@@ -16,6 +17,7 @@ import { useAccountLayout, type AccountLayout } from '@/lib/goxfAccountLayout'
 import { platformIcon } from '@/lib/platformIcons'
 import { useBotStore, type BotHubState } from '@/store/botStore'
 import type { BotAccount } from '@/types'
+import { DispatchMcpSettingsPanel } from './DispatchMcpSettingsPanel'
 import { GeneralSettingsSection } from './GeneralSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
 import { OverviewSection } from './OverviewSection'
@@ -127,7 +129,15 @@ export function SettingsView() {
       platformId: 'ds-bot',
       count: accountCount('ds-bot')
     },
+    {
+      id: 'orca-accounts',
+      label: 'Orca',
+      icon: Server,
+      platformId: 'orca',
+      count: accountCount('orca')
+    },
     { id: 'mcp-hub', label: tr('MCP & Workspace'), icon: Server },
+    { id: 'dispatch-mcp', label: tr('Dot MCP Connector'), icon: Cable },
     { id: 'mobile-sync', label: tr('Mobile Sync'), icon: Smartphone },
     { id: 'proxy-pool', label: tr('Proxy pool'), icon: Server, count: proxyPool.pool.length },
     { id: 'general', label: tr('General & Security'), icon: Settings }
@@ -242,6 +252,8 @@ export function SettingsView() {
             {settingsTab === 'gemini-accounts' && <GeminiAccountsSettingsPanel />}
             {settingsTab === 'hermes-accounts' && <HermesAccountsSettingsPanel />}
             {settingsTab === 'ds-bot-accounts' && <DsBotAccountsSettingsPanel />}
+            {settingsTab === 'orca-accounts' && <OrcaAccountsSettingsPanel />}
+            {settingsTab === 'dispatch-mcp' && <DispatchMcpSettingsPanel />}
             {settingsTab === 'mobile-sync' && <MobileSyncSettingsPanel />}
             <ProxyPoolSection
               active={settingsTab === 'proxy-pool'}

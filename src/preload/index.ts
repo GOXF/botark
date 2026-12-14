@@ -1,4 +1,5 @@
 import { DISPLAY_LOCALE_CHANNEL, isDisplayLocale } from '@shared/displayLocale'
+import { DISPATCH_MCP_CHANNEL } from '@shared/dispatchMcp'
 import type { GeminiEvent } from '@shared/gemini'
 import { EXTERNAL_CHANNELS, type ExternalEvent } from '@shared/externalAgents'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -26,6 +27,7 @@ import {
   GROK_CHANNELS,
   HARK_CHANNELS,
   HERMES_CHANNELS,
+  ORCA_CHANNELS,
   MUSE_CHANNELS,
   ROOMS_CHANNELS,
   UPDATE_CHANNELS,
@@ -38,12 +40,14 @@ import {
   type GrokMainEvent,
   type HarkMainEvent,
   type HermesMainEvent,
+  type OrcaMainEvent,
   type MuseMainEvent,
   type UpdateStatusEvent
 } from '@shared/ipc'
 import {
   MOBILE_SYNC_CHANNELS,
   type MobileRelayCommand,
+  type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
   type MobileSyncStateView
@@ -390,6 +394,19 @@ const bridge: BotHubBridge = {
       return () => ipcRenderer.removeListener(DS_BOT_CHANNELS.event, handler)
     }
   },
+  orca: {
+    configure: (request) => ipcRenderer.invoke(ORCA_CHANNELS.configure, request),
+    detectLocal: (request) => ipcRenderer.invoke(ORCA_CHANNELS.detectLocal, request),
+    authStatus: (accountId) => ipcRenderer.invoke(ORCA_CHANNELS.authStatus, accountId),
+    listAccounts: () => ipcRenderer.invoke(ORCA_CHANNELS.listAccounts),
+    clearAuth: (accountId) => ipcRenderer.invoke(ORCA_CHANNELS.clearAuth, accountId),
+    rpc: (request) => ipcRenderer.invoke(ORCA_CHANNELS.rpc, request),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: OrcaMainEvent) => listener(payload)
+      ipcRenderer.on(ORCA_CHANNELS.event, handler)
+      return () => ipcRenderer.removeListener(ORCA_CHANNELS.event, handler)
+    }
+  },
   slack: {
     request: (req) => ipcRenderer.invoke(SLACK_CHANNEL, req),
     onMessage: (callback) => {
@@ -406,6 +423,9 @@ const bridge: BotHubBridge = {
   workspacePortal: {
     manage: (request) => ipcRenderer.invoke(WORKSPACE_PORTAL_CHANNEL, request)
   },
+  dispatchMcp: {
+    request: (request) => ipcRenderer.invoke(DISPATCH_MCP_CHANNEL, request)
+  },
   mobileSync: {
     getState: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.getState),
     start: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.start),
@@ -417,6 +437,7 @@ const bridge: BotHubBridge = {
     revokeDevice: (deviceId) => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.revokeDevice, deviceId),
     exportOfflineBundle: () => ipcRenderer.invoke(MOBILE_SYNC_CHANNELS.exportOfflineBundle),
     pushSnapshot: (snapshot) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.pushSnapshot, snapshot),
+    pushSnapshotPatch: (patch) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.pushSnapshotPatch, patch),
     pushEvent: (event) => ipcRenderer.send(MOBILE_SYNC_CHANNELS.pushEvent, event),
     onStateChanged: (listener) => {
       const handler = (_event: unknown, payload: MobileSyncStateView) => listener(payload)
@@ -440,6 +461,19 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendCommand, handler)
+    },
+    onSendRoomCommand: (listener) => {
+      const handler = (_event: unknown, requestId: string, command: MobileRoomSendCommand) => {
+        let result: MobileSendResult
+        try {
+          result = listener(command)
+        } catch {
+          result = { ok: false, status: 503, message: 'Desktop could not queue the room message' }
+        }
+        ipcRenderer.send(MOBILE_SYNC_CHANNELS.sendCommandResult, requestId, result)
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendRoomCommand, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendRoomCommand, handler)
     },
     onQuery: (listener) => {
       const handler = (_event: unknown, requestId: string, query: Parameters<typeof listener>[0]) => {

@@ -198,21 +198,69 @@ export interface MentionSegment {
   member?: RoomMember
 }
 
+interface CompiledMentionRoster {
+  botIds: string[]
+  names: string[]
+  byName: Map<string, RoomMember>
+  matcher?: RegExp
+}
+
+const MAX_COMPILED_MENTION_ROSTERS = 32
+const compiledMentionMatchers = new Map<string, RegExp | undefined>()
+let lastMentionRoster: CompiledMentionRoster | undefined
+
+function compileMentionRoster(members: ReadonlyArray<RoomMember>): CompiledMentionRoster {
+  if (
+    lastMentionRoster &&
+    lastMentionRoster.botIds.length === members.length &&
+    lastMentionRoster.botIds.every((id, i) => id === members[i]!.botId && lastMentionRoster!.names[i] === members[i]!.name)
+  ) {
+    return lastMentionRoster
+  }
+
+  const byName = new Map<string, RoomMember>()
+  let signature = ''
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i]!
+    const name = normalizeMentionName(member.name)
+    if (name && !byName.has(name)) byName.set(name, member)
+    signature += `${member.botId.length}:${member.botId}${member.name.length}:${member.name};`
+  }
+
+  let matcher: RegExp | undefined
+  if (byName.size > 0) {
+    if (compiledMentionMatchers.has(signature)) {
+      matcher = compiledMentionMatchers.get(signature)
+    } else {
+      const names = [...byName.keys()].sort((a, b) => b.length - a.length).map(mentionNamePattern)
+      // Allow Markdown's double underscores at either boundary while excluding word and domain suffixes.
+      const after = String.raw`(?![\p{Script=Latin}\p{M}\p{N}]|_(?!_(?![\p{Script=Latin}\p{N}_]))|[.-][\p{L}\p{N}_]|${horizontalSpace}*[·•・]${horizontalSpace}*[\p{L}\p{N}])`
+      matcher = new RegExp(`${mentionStartPattern}(${names.join('|')})${after}`, 'giu')
+      if (compiledMentionMatchers.size >= MAX_COMPILED_MENTION_ROSTERS) {
+        const oldest = compiledMentionMatchers.keys().next().value
+        if (oldest !== undefined) compiledMentionMatchers.delete(oldest)
+      }
+      compiledMentionMatchers.set(signature, matcher)
+    }
+  }
+
+  const compiled: CompiledMentionRoster = {
+    botIds: members.map((m) => m.botId),
+    names: members.map((m) => m.name),
+    byName,
+    matcher
+  }
+  lastMentionRoster = compiled
+  return compiled
+}
+
 export function splitMentionSegments(
   text: string,
   members: ReadonlyArray<RoomMember>
 ): MentionSegment[] {
   if (!text || !members.length || !/[@＠]/u.test(text)) return text ? [{ text }] : []
-  const byName = new Map<string, RoomMember>()
-  for (const member of members) {
-    const name = normalizeMentionName(member.name)
-    if (name && !byName.has(name)) byName.set(name, member)
-  }
-  if (!byName.size) return [{ text }]
-  const names = [...byName.keys()].sort((a, b) => b.length - a.length).map(mentionNamePattern)
-  // Allow Markdown's double underscores at either boundary while excluding word and domain suffixes.
-  const after = String.raw`(?![\p{Script=Latin}\p{M}\p{N}]|_(?!_(?![\p{Script=Latin}\p{N}_]))|[.-][\p{L}\p{N}_]|${horizontalSpace}*[·•・]${horizontalSpace}*[\p{L}\p{N}])`
-  const matcher = new RegExp(`${mentionStartPattern}(${names.join('|')})${after}`, 'giu')
+  const { byName, matcher } = compileMentionRoster(members)
+  if (!matcher) return [{ text }]
 
   const normalized = text.normalize('NFC')
   // Only decomposed text needs an offset map to preserve the original spelling in the segments.
@@ -355,6 +403,42 @@ export function isHumanRoomMessage(message: RoomMessage): boolean {
   return !message.authorBotId && (message.author === 'User' || message.author.startsWith('Slack ') || Boolean(message.handoff))
 }
 
+// GOXF #61: the notice also has an uncertain form; one wording lives in roomDeliveryKind.ts.
+export { roomFailureNotice } from './roomDeliveryKind'
+
+const ROOM_NOTICE_SUFFIXES = [
+  ' 已收到消息，本轮还没有回复。',
+  ' 本轮未送达。',
+  ' 本轮可能已送达，未确认。',
+  ' received the message but hasn’t replied yet.',
+  ' received the message but has not replied yet.'
+] as const
+
+export function roomNoticeMember(text: string, members: ReadonlyArray<RoomMember>): RoomMember | undefined {
+  const trimmed = text.trim()
+  if (!trimmed || !members.length) return undefined
+  const byLength = [...members].sort((a, b) => b.name.length - a.name.length)
+  for (const suffix of ROOM_NOTICE_SUFFIXES) {
+    if (!trimmed.endsWith(suffix)) continue
+    const name = normalizeMentionName(trimmed.slice(0, -suffix.length))
+    const exact = byLength.find((m) => normalizeMentionName(m.name) === name)
+    if (exact) return exact
+  }
+  const enPrefix = 'The message wasn’t delivered to '
+  if (trimmed.startsWith(enPrefix) && trimmed.endsWith('.')) {
+    const name = normalizeMentionName(trimmed.slice(enPrefix.length, -1))
+    const exact = byLength.find((m) => normalizeMentionName(m.name) === name)
+    if (exact) return exact
+  }
+  if (/^[@＠]/u.test(trimmed)) return mentions(trimmed, members)[0]
+  for (const member of byLength) {
+    if (trimmed.startsWith(`${member.name} `) || trimmed.startsWith(`${member.name}：`) || trimmed.startsWith(`${member.name}:`)) {
+      return member
+    }
+  }
+  return undefined
+}
+
 export function roomRecipient(room: CollabRoom, externalAudience?: string): string {
   return [room.title, room.members.map((m) => m.name).join(', '), externalAudience].filter(Boolean).join(' · ')
 }
@@ -420,6 +504,15 @@ function handoffRoster(room: CollabRoom, member: RoomMember, isCoordinator: bool
   const { allowed } = splitByAllow(room, member.botId, room.members.map((m) => m.botId))
   const keep = new Set(allowed)
   return room.members.filter((m) => keep.has(m.botId) || m.botId === member.botId)
+}
+
+/**
+ * Orca bots message a single personal Home chat via the CLI; injecting room
+ * transcripts and `[TOOL]` instructions there would pollute the owner's Home
+ * conversation, so Orca stays 1-1 only in this slice.
+ */
+export function supportsCollabRooms(platform: PlatformId): boolean {
+  return platform !== 'orca'
 }
 
 export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
