@@ -1,8 +1,9 @@
-# 当前状态（2026-12-14 17:45 北京）
+# 当前状态（2026-12-14 18:15 北京）
 
 - 版本：0.21.0 / goxfBuild 15；安卓 versionCode 22（0.21.0）。
 - goxf/portable 最新：#120 合并（1e2996e，2026-12-14 17:43 北京，merge 保留上游提交）＝同步上游 v0.21.0（qybaihe/botark 5ec2422），落后上游 0。CI 在 5d14399 全绿。
 - 本次保留的自用取舍：手机增量快照只发给带 open-platforms+sessions 能力的端；gemini、external 手机上可用（只有 Orca 桌面专属）；群聊沿用我们的「未确认」失败提示，不加上游重试按钮（store 里 retryRoomBrief 保留）；吸收上游 #128 超时（准备 60s、Hark 回合上限 ≥32 分钟、前任宽限 3s）。
+- #121（2026-12-14 18:14 北京）：Sync upstream 的 gh 钉死本仓库（GH_REPO），冲突时 Issue 开在 GOXF/botark；此前 createIssue 失败是 gh 把 upstream 远端当默认仓库。
 - 主线红的原因（Sync upstream 自 12-09 起冲突失败）已由 #120 解决，下次定时同步应转绿。
 
 ## 未真机验证
@@ -10,7 +11,6 @@
 - 更早未真机的合并（#43–#49、#52–#59、#88–#103 等）见 log.md 各条「未真机」。
 
 ## 待办 / 需用户点头
-- Sync upstream 工作流冲突时建 Issue 无权限：要么加 SYNC_PAT 密钥，要么改 createIssue 权限（未做）。
 - 改应用 id（GX-003，未做）。
 - 已关闭被取代的 #117、#119。
 - 其余见 next.md。
