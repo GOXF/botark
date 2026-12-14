@@ -148,8 +148,10 @@ class SyncProtocolTest {
         val room = decoded.rooms.first()
         assertEquals("发布评审", room.title)
         assertEquals(PlatformId.GROK, room.members[0].platform)
-        assertNull(room.members[1].platform)
+        // GOXF: this app knows Gemini; an unknown platform still decodes with platform == null.
+        assertEquals(PlatformId.GEMINI, room.members[1].platform)
         assertEquals("gemini", room.members[1].platformId)
+        assertNull(SyncedRoomMember("x", "X", platformId = "orca").platform)
         assertEquals(1, room.taskCounts.working)
     }
 
