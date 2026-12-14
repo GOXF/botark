@@ -227,7 +227,7 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         clientMessageId: String
     ): String? {
         val body = json.encodeToString(
-            SendMessageBody(text = text, clientMessageId = clientMessageId)
+            MobileSendCommand(text = text, clientMessageId = clientMessageId)
         )
         return postCommand(desktop, "rooms", roomId, "send", failure = "发送失败", body = body.toRequestBody(jsonMedia))?.messageId
     }

@@ -81,6 +81,7 @@ import com.qybaihe.botark.ui.theme.ArkMonoFamily
 import com.qybaihe.botark.ui.theme.ArkSansFamily
 import com.qybaihe.botark.ui.theme.LivingPulseDot
 import com.qybaihe.botark.ui.theme.brandColor
+import com.qybaihe.botark.viewmodel.BotArkUiState
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
