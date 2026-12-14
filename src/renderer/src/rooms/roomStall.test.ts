@@ -97,6 +97,13 @@ function setupRoom(opts: {
   return { room, adapter }
 }
 
+/** GOXF: a failure on a person's message is listed under that message (with 再发一次), not as the room's error line. */
+function failureText(botName: string): string {
+  const room = useRooms.getState().rooms[0]!
+  const failures = room.messages.flatMap((m) => m.failures ?? [])
+  return [useRooms.getState().errors['room-stall'] ?? '', ...failures.filter((f) => f.name === botName).map((f) => `@${f.name}：${f.error}`)].join('\n')
+}
+
 describe('collaboration room failure and stall recovery (#128)', () => {
   beforeEach(() => {
     vi.stubGlobal('window', { electron: {} })
@@ -186,7 +193,7 @@ describe('collaboration room failure and stall recovery (#128)', () => {
       text: 'helper@icloud.com 已收到消息，本轮还没有回复。'
     })
     expect(useRooms.getState().speakers['room-stall']).toBeUndefined()
-    expect(useRooms.getState().errors['room-stall']).toContain('helper@icloud.com')
+    expect(failureText('helper@icloud.com')).toContain('helper@icloud.com')
     expect(deriveRoomTasks(room).counts).toMatchObject({ open: 0, failed: 1 })
 
     await retryRoomBrief('room-stall')
@@ -226,7 +233,7 @@ describe('collaboration room failure and stall recovery (#128)', () => {
     await submitBrief('room-stall', '@Alpha @Beta 你们能做什么', { timeouts: { prepMs: 30 } })
     const room = useRooms.getState().rooms[0]!
     expect(room.messages.some((m) => m.notice && m.text === 'Alpha 本轮未送达。')).toBe(true)
-    expect(useRooms.getState().errors['room-stall']).toContain('@Alpha 创建会话超时')
+    expect(failureText('Alpha')).toContain('@Alpha 创建会话超时')
     expect(sent).toEqual(['acc_hark-b', 'acc_hark-b'])
     expect(deriveRoomTasks(room).counts.open).toBe(0)
     createPending.resolve({ ok: true, data: { conversationId: 'late' } })
@@ -251,7 +258,7 @@ describe('collaboration room failure and stall recovery (#128)', () => {
 
     await submitBrief('room-stall', '@Alpha 你们能做什么')
     expect(connect).toHaveBeenCalledExactlyOnceWith('acc_hark-a')
-    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: ' recovered ' })
+    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ author: 'Alpha', text: 'recovered' }) // GOXF: replies are trimmed
   })
 
   it('posts a visible notice when the coordinator fails and closes stranded worker tasks', async () => {

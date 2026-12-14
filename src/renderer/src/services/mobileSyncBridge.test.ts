@@ -333,11 +333,12 @@ describe('mobile collaboration rooms sync', () => {
       isFinal: true,
       goal: '@Grok 研究员 请检查发布清单'
     })
-    expect(snap?.accounts && Object.keys(snap.accounts)).toEqual(['acc_grok'])
-    expect(snap?.bots?.map((b: { id: string }) => b.id)).toEqual(['bot_grok'])
+    // GOXF: Gemini goes to phones (the server hides it from closed-enum clients); only Orca stays desktop-only.
+    expect(snap?.accounts && Object.keys(snap.accounts)).toEqual(['acc_grok', 'acc_gem'])
+    expect(snap?.bots?.map((b: { id: string }) => b.id)).toEqual(['bot_grok', 'bot_gem'])
     expect(room?.members).toEqual([
       { botId: 'bot_grok', name: 'Grok 研究员', platformId: 'grok', role: 'coordinator', state: 'done' },
-      { botId: 'bot_gem', name: 'Gemini 审阅', role: 'member', state: 'idle' },
+      { botId: 'bot_gem', name: 'Gemini 审阅', platformId: 'gemini', role: 'member', state: 'idle' },
       { botId: 'bot_orca', name: 'Orcy', role: 'member', state: 'idle' }
     ])
     expect(room?.taskCounts).toMatchObject({ done: 1, total: 1 })

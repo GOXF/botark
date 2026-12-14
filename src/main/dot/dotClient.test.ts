@@ -97,6 +97,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../muse/accountProxy', () => ({
   loadAccountProxyUrl: async () => undefined,
+  loadAccountTransportProxyUrl: async () => undefined, // GOXF: Dot routes via the per-account transport proxy
   applyProxyToPartition: async () => undefined,
   ProxyConfigUnreadableError: class ProxyConfigUnreadableError extends Error {}
 }))

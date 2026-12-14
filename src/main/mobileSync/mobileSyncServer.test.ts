@@ -447,18 +447,19 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       const { base, deviceToken } = await pairTestDevice(server)
       const wsBase = `${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`
       const legacy = new WebSocket(wsBase)
-      const patched = new WebSocket(`${wsBase}&caps=snapshot-patch-v1`)
-      const upgraded = new WebSocket(wsBase)
+      // GOXF: patches only go to clients that decode every platform and #94 widgets (the full snapshot is what gets diffed).
+      const patched = new WebSocket(`${wsBase}&caps=open-platforms,sessions-widgets,snapshot-patch-v1`)
+      const upgraded = new WebSocket(`${wsBase}&caps=open-platforms,sessions-widgets`)
       sockets.push(legacy, patched, upgraded)
 
       const legacyFrames: Array<Record<string, unknown>> = []
       const patchedFrames: Array<Record<string, any>> = []
-      legacy.on('message', (raw) => legacyFrames.push(JSON.parse(String(raw))))
-      patched.on('message', (raw) => patchedFrames.push(JSON.parse(String(raw))))
-      await Promise.all([once(legacy, 'message'), once(patched, 'message'), once(upgraded, 'message')])
+      legacy.on('message', (raw) => { const f = JSON.parse(String(raw)); if (!SIDE_FRAMES.has(f.type)) legacyFrames.push(f) })
+      patched.on('message', (raw) => { const f = JSON.parse(String(raw)); if (!SIDE_FRAMES.has(f.type)) patchedFrames.push(f) })
+      await Promise.all([nextFrame(legacy), nextFrame(patched), nextFrame(upgraded)])
 
       upgraded.send(JSON.stringify({ type: 'hello', capabilities: ['snapshot-patch-v1'] }))
-      await once(upgraded, 'message')
+      await nextFrame(upgraded)
 
       server.updateSnapshot({
         version: 1,
@@ -473,7 +474,7 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
         rooms: []
       }, true, { epoch: 'epoch-1', revision: 1 })
 
-      const nextFrames = await Promise.all([once(legacy, 'message'), once(patched, 'message'), once(upgraded, 'message')])
+      const nextFrames = await Promise.all([nextFrame(legacy), nextFrame(patched), nextFrame(upgraded)])
       expect(nextFrames.every((f) => JSON.parse(String(f[0])).type === 'snapshot')).toBe(true)
       const patchBase = patchedFrames.at(-1)!
       expect(patchBase.snapshotRevision).toBe(1)
@@ -490,9 +491,9 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       })
 
       const [[legacyRaw], [patchRaw], [upgradedRaw]] = await Promise.all([
-        once(legacy, 'message'),
-        once(patched, 'message'),
-        once(upgraded, 'message')
+        nextFrame(legacy),
+        nextFrame(patched),
+        nextFrame(upgraded)
       ])
       const legacyEvent = JSON.parse(String(legacyRaw))
       const patchEvent = JSON.parse(String(patchRaw))
@@ -539,4 +540,19 @@ async function pairTestDevice(server: MobileSyncServer): Promise<{ base: string;
   expect(response.status).toBe(200)
   const { deviceToken } = await response.json() as { deviceToken: string }
   return { base, deviceToken }
+}
+
+/** GOXF: hosts / mcp events ride beside snapshots; snapshot tests skip them. */
+const SIDE_FRAMES = new Set(['hosts', 'mcp', 'interaction'])
+function nextFrame(ws: WebSocket): Promise<[Buffer]> {
+  return new Promise((resolve) => {
+    const onMessage = (raw: Buffer) => {
+      try {
+        if (SIDE_FRAMES.has((JSON.parse(String(raw)) as { type?: string }).type ?? '')) return
+      } catch { /* not JSON: hand it on */ }
+      ws.off('message', onMessage)
+      resolve([raw])
+    }
+    ws.on('message', onMessage)
+  })
 }

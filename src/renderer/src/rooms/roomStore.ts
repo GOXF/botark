@@ -1221,7 +1221,9 @@ async function memberReply(
   // GOXF #82: the room's generation when this turn went out; a late reply from an older one hands nothing on.
   const sentAt = relayGeneration(room.id)
   // GOXF: Hark may work 30 minutes before it answers; the hard cap stays above its reply wait.
-  const turnMs = member.platform === 'hark' ? Math.max(timeouts.turnMs, HARK_ROOM_REPLY_TIMEOUT_MS + 2 * 60_000) : timeouts.turnMs
+  const turnMs = member.platform === 'hark' && timeouts.turnMs === ROOM_TURN_TIMEOUT_MS
+    ? Math.max(timeouts.turnMs, HARK_ROOM_REPLY_TIMEOUT_MS + 2 * 60_000)
+    : timeouts.turnMs
   const adapter = adapterRegistry.get(member.platform)
   const bot = useBotStore
     .getState()
@@ -1928,7 +1930,6 @@ export async function submitBrief(
           continue
         }
         noteUsage(id, member.botId, 'failed')
-        if (isCoordinator) throw error
         failed.add(member.botId)
         const detail = error instanceof Error ? error.message : String(error)
         const delivered = error instanceof RoomTurnError && error.delivered
@@ -1959,7 +1960,8 @@ export async function submitBrief(
           messages: [...r.messages, notice],
           members: read ? r.members.map((m) => m.botId === member.botId ? { ...m, cursor: r.messages.length + 1 } : m) : r.members
         }))
-        if (isCoordinator) break
+        // Upstream #128: the failed administrator also gets its notice; the round then stops with its error.
+        if (isCoordinator) throw error
         if (coordinator && !isQueued(coordinator.botId)) queue.push({ member: coordinator, trigger: notice })
         else if (routing) {
           // GOXF「谁来答」: a stalled member goes to the 总控; a failed seat to the next seat.
