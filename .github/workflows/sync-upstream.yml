@@ -69,6 +69,9 @@ jobs:
         if: steps.up.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ secrets.SYNC_PAT || github.token }}
+          # 钉死本仓库：克隆里加了名叫 upstream 的远端，gh 默认会把 issue/PR 开到上游仓库，
+          # GITHUB_TOKEN 对上游没权限 → createIssue 报 Resource not accessible by integration
+          GH_REPO: ${{ github.repository }}
           SHA: ${{ steps.up.outputs.sha }}
         run: |
           if git merge-base --is-ancestor "upstream/${UPSTREAM_BRANCH}" HEAD; then
