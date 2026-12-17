@@ -247,7 +247,7 @@ export function DispatchMcpSettingsPanel() {
 
         <div className="mt-4 flex flex-col gap-3">
           <div>
-            <label className="mb-1 block text-[12px] font-medium text-ink-secondary">{tr('HTTPS MCP URL')}</label>
+            <label className="mb-1 block text-[12px] font-medium text-ink-secondary">{tr('HTTPS MCP URL (contains a secret key)')}</label>
             <div className="flex items-center gap-2">
               <input
                 type="text"
@@ -302,7 +302,8 @@ export function DispatchMcpSettingsPanel() {
         <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[12.5px] leading-relaxed text-ink-secondary">
           <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).')}</li>
           <li>{tr('In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.')}</li>
-          <li>{tr('Set authentication to Bearer token (Authorization header) and paste the access token above.')}</li>
+          {/* GOXF #122：ChatGPT 网页加自定义 MCP 只有 OAuth / 不认证，没有 Bearer；地址里已带路径密钥。 */}
+          <li>{tr('Set authentication to No auth: the URL above already contains a private secret key, so keep it to yourself. Clients that can send headers (Claude, Cursor, Codex, Hark) can instead use the Bearer token with the same URL ending in /mcp.')}</li>
           <li>{tr('Start a private Dot chat and ask naturally, for example: "Use my BotArk research agent to summarize today’s AI news." Dot will call list_agents, delegate_task, and get_task_result for you.')}</li>
         </ol>
 

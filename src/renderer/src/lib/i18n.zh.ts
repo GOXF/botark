@@ -845,6 +845,8 @@ export const ZH: Record<string, string> = {
   "Connect from ChatGPT / Dot": "在 ChatGPT / Dot 中接入",
   "Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared`).": "勾选上方允许委派的 Grok Bot 智能体，然后点击「开启连接器」（需安装 cloudflared，例如 `brew install cloudflared`）。",
   "In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.": "在 ChatGPT / Dot 中打开 设置 → 连接器（Connectors）→ 高级 / 开发者模式，选择添加 MCP 服务器（自定义连接器），粘贴上方的 HTTPS MCP 地址。",
+  "Set authentication to No auth: the URL above already contains a private secret key, so keep it to yourself. Clients that can send headers (Claude, Cursor, Codex, Hark) can instead use the Bearer token with the same URL ending in /mcp.": "认证方式选「不认证」：上面的地址里已带专属密钥，别外传。能填请求头的客户端（Claude、Cursor、Codex、Hark）也可以改用 Bearer 令牌，地址去掉末尾密钥、以 /mcp 结尾。",
+  "HTTPS MCP URL (contains a secret key)": "HTTPS MCP 地址（含专属密钥）",
   "Set authentication to Bearer token (Authorization header) and paste the access token above.": "认证方式选择 Bearer Token（Authorization 请求头），粘贴上方的访问令牌。",
   "Start a private Dot chat and ask naturally, for example: \"Use my BotArk research agent to summarize today’s AI news.\" Dot will call list_agents, delegate_task, and get_task_result for you.": "在 Dot 私聊中直接用自然语言提问，例如：「让我的 BotArk 研究智能体总结一下今天的 AI 新闻。」Dot 会自动调用 list_agents、delegate_task 和 get_task_result 并把结果带回对话。",
   "Suggested Dot instruction": "推荐的 Dot 指令"

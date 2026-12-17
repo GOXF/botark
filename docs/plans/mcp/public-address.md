@@ -85,11 +85,35 @@ ngrok 免费额度（ngrok.com/docs/pricing-limits/free-plan-limits，2026-12 �
 - `@ngrok/ngrok` 在 Electron 打包后能否加载。
 
 ## 进度与交接
-负责：Hark · 预计：待用户确认开工
-- [ ] 1 隧道提供方抽象 + ngrok
-- [ ] 2 自定义地址 + 连通测试
-- [ ] 3 路径密钥 + 持久化 + 文案修正
-- [ ] 4 统一网关
-- [ ] 5 自加服务对外发布
+负责：Hark · 2026-12-17 11:35 北京 用户说「开工」，一期非界面部分已完成，见下。
+- [x] 1 隧道提供方抽象 + ngrok（`src/main/publicAddress/tunnels.ts`）
+- [x] 2 自定义地址 + 连通测试（`tunnels.ts` 的 custom、`probe.ts`）
+- [x] 3 路径密钥 + 持久化 + 文案修正（`store.ts`、`dispatchServer.ts`、`dispatchIpc.ts`、设置页第 3 步）
+- [ ] 4 统一网关（第二期；一期只接了调度连接器）
+- [ ] 5 自加服务对外发布（第二期）
 - [ ] 6 设置向导（效果图 → 开工）
 - [ ] 7 本地 OAuth（可选）
+
+### 一期做了什么
+- **公网地址设置**（`src/shared/publicAddress.ts`、`src/main/publicAddress/store.ts`）：方式 temporary / ngrok / custom，存 `userData/botark-public-address.json`（0600）。ngrok authtoken 和路径密钥用 safeStorage 加密；钥匙串不可用时只放内存（重启失效），状态里 `secretsPersisted=false`。
+- **隧道**（`tunnels.ts`）：
+  - 临时：沿用 cloudflared 快速隧道。
+  - ngrok：**改用 ngrok 程序而不是 `@ngrok/ngrok` SDK**——不加原生依赖、不碰打包；找法同 cloudflared（resources/bin、userData/bin、PATH）。authtoken 走 `NGROK_AUTHTOKEN` 环境变量，不出现在进程参数里。从 JSON 日志读「started tunnel」的地址；常见错误码翻成中文（token 无效、账号已在别处在线、域名不属于账号、连不上服务器）。可选填固定域名（`--url`），不填用账号默认开发域名。
+  - 自定义：填基地址；可选一行启动命令（不经过 shell，按空格和引号拆参数），1.5 秒内退出算失败；可固定本地端口方便反代。
+- **连通测试**（`probe.ts`）：本地在 `/.well-known/botark-probe/<一次性随机串>` 应答，再从公网地址 GET，带 `ngrok-skip-browser-warning` 头。连接器开着就测它；没开就临时起探针服务 + 隧道，测完关掉。区分超时、HTTP 错误、「有回应但不是这台电脑」。
+- **路径密钥**（`dispatchServer.ts`）：`/mcp/<43 位密钥>` 不用请求头也能进（给 ChatGPT / Dot 选「不认证」）；`/mcp` 仍要 Bearer。密钥按哈希常量时间比较，错了一律 404。密钥加密持久化，重启后地址不变（ngrok / 自定义模式下整个地址就固定了）。
+- **IPC**（`dispatchIpc.ts`，新 op）：`setPublicAddress`、`setNgrokAuthtoken`（传 null 清除）、`rotatePathKey`（旧地址立刻失效）、`testPublicAddress`。状态多了 `publicAddress`、`pathKeyPersisted`、`runtime.bearerUrl`、`runtime.mode`、`test`。连接器开着时改方式会先停掉，提示重新开启。开启确认弹窗按方式显示说明。
+- **文案**：设置页第 3 步改为「认证选『不认证』，地址里已带专属密钥；能填请求头的客户端可用 Bearer + /mcp」；地址标签改为「HTTPS MCP 地址（含专属密钥）」。
+- 测试：新增 `src/main/publicAddress/publicAddress.test.ts`（13 个），`dispatchIpc.test.ts` +5，`dispatchServer.test.ts` +2。
+
+### 一期没做 / 注意
+- 现在还**没有界面能选 ngrok / 自定义**（第二期向导，先出效果图）；后端和 IPC 已就绪，默认仍是临时方式，行为和以前一样，只是地址多了密钥。
+- ngrok 程序不随包附带，要用户自己装或放进 userData/bin；首次使用自动下载 + sha256 校验留到第二期（同 #95 frpc 做法）。
+- 隧道暂不走 BotArk 代理设置；国内网络不稳时再加（ngrok 支持 proxy_url）。
+- 工作区门户、#96 MCP 控制还没接公网地址（第二期统一网关）。
+- 门槛：渲染端 typecheck、electron-vite build 通过；vitest 见 PR。沙箱 node_modules 缺 `ssh2`，主进程 typecheck 和 4 个 mcp 测试文件因此报错，与本改动无关。
+
+### 真机验收步骤（一期）
+1. 设置 → Dot MCP 连接器，勾一个 Grok 智能体，点「开启连接器」。地址应形如 `https://xxx.trycloudflare.com/mcp/一串密钥`。
+2. ChatGPT / Dot 添加自定义 MCP，填这个地址，认证选「不认证」，能列出智能体、委派任务。
+3. 停止再开启：临时方式的域名会变，但末尾密钥不变；重启 BotArk 后密钥也不变。

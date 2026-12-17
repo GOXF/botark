@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { DispatchAgentTarget, DispatchGrokAgentOption } from '@shared/dispatchMcp'
 import { DispatchTaskRegistry } from './dispatchRegistry'
+import { answerProbe } from '../publicAddress/probe'
 
 const LOOPBACK_HOST = '127.0.0.1'
 const MAX_REQUEST_BODY_BYTES = 256 * 1024
@@ -23,6 +24,12 @@ export interface DispatchServerDeps {
   defaultWaitMs?: number
   maxWaitMs?: number
   onActivity?: () => void
+  /** GOXF #122：路径密钥的 SHA-256；设了就接受 /mcp/<key>（给只能「不认证」的 ChatGPT / Dot 用）。 */
+  getPathKeyHash?: () => string | undefined
+  /** GOXF #122：连通测试的一次性探针。 */
+  getProbeNonce?: () => string | undefined
+  /** GOXF #122：固定本地端口（自定义反代用），不填随机。 */
+  port?: number
 }
 
 export interface RunningDispatchServer {
@@ -49,6 +56,23 @@ export function verifyDispatchBearer(header: string | string[] | undefined, expe
   const expectedHash = Buffer.from(expectedHashHex, 'hex')
   if (suppliedHash.length !== expectedHash.length) return false
   return timingSafeEqual(suppliedHash, expectedHash)
+}
+
+/** GOXF #122：校验路径密钥，常量时间比较哈希。 */
+export function verifyDispatchPathKey(key: string | undefined, expectedHashHex: string | undefined): boolean {
+  if (!expectedHashHex || !key || !/^[A-Za-z0-9_-]{32,128}$/.test(key)) return false
+  const suppliedHash = Buffer.from(hashDispatchToken(key), 'hex')
+  const expectedHash = Buffer.from(expectedHashHex, 'hex')
+  if (suppliedHash.length !== expectedHash.length) return false
+  return timingSafeEqual(suppliedHash, expectedHash)
+}
+
+/** GOXF #122：拆出 /mcp 或 /mcp/<key>；其他路径返回 null。 */
+export function parseDispatchPath(url: string | undefined): { key?: string } | null {
+  const pathname = (url ?? '/').split('?')[0]?.replace(/\/+$/, '') || '/'
+  if (pathname === '/mcp') return {}
+  const match = /^\/mcp\/([^/]+)$/.exec(pathname)
+  return match ? { key: match[1]! } : null
 }
 
 export function canonicalDispatchAgentId(accountId: string, agentId: string): string {
@@ -216,17 +240,23 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
         writeJson(res, 403, { error: 'forbidden' })
         return
       }
-      if (!verifyDispatchBearer(req.headers.authorization, deps.getTokenHash())) {
+      if (answerProbe(req, res, deps.getProbeNonce?.())) return
+      const route = parseDispatchPath(req.url)
+      // GOXF #122：/mcp/<key> 凭路径密钥进；/mcp 仍要 Bearer。密钥不对一律 404，不暴露是否存在。
+      if (route?.key !== undefined) {
+        if (!verifyDispatchPathKey(route.key, deps.getPathKeyHash?.())) {
+          writeJson(res, 404, { error: 'not_found' })
+          return
+        }
+      } else if (!verifyDispatchBearer(req.headers.authorization, deps.getTokenHash())) {
         writeJson(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' })
         return
       }
-      deps.onActivity?.()
-
-      const pathname = (req.url ?? '/').split('?')[0]?.replace(/\/+$/, '') || '/'
-      if (pathname !== '/mcp') {
+      if (!route) {
         writeJson(res, 404, { error: 'not_found' })
         return
       }
+      deps.onActivity?.()
       const contentLength = Number(req.headers['content-length'] ?? 0)
       if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
         writeJson(res, 413, { error: 'payload_too_large' })
@@ -311,7 +341,7 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
   try {
     await new Promise<void>((resolve, reject) => {
       http.once('error', reject)
-      http.listen(0, LOOPBACK_HOST, resolve)
+      http.listen(deps.port ?? 0, LOOPBACK_HOST, resolve)
     })
   } catch (error) {
     http.close()

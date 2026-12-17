@@ -289,3 +289,25 @@ describe('dispatch MCP HTTP server', () => {
     expect(parseToolJson(allowed)['status']).toBe('completed')
   })
 })
+
+// GOXF #122 路径密钥
+import { parseDispatchPath, verifyDispatchPathKey } from './dispatchServer'
+
+describe('dispatch path key', () => {
+  it('parses /mcp and /mcp/<key> only', () => {
+    expect(parseDispatchPath('/mcp')).toEqual({})
+    expect(parseDispatchPath('/mcp/')).toEqual({})
+    expect(parseDispatchPath('/mcp/abc?x=1')).toEqual({ key: 'abc' })
+    expect(parseDispatchPath('/mcp/a/b')).toBeNull()
+    expect(parseDispatchPath('/other')).toBeNull()
+  })
+
+  it('verifies keys by hash and rejects malformed ones', () => {
+    const key = generateDispatchToken()
+    const hash = hashDispatchToken(key)
+    expect(verifyDispatchPathKey(key, hash)).toBe(true)
+    expect(verifyDispatchPathKey(generateDispatchToken(), hash)).toBe(false)
+    expect(verifyDispatchPathKey('short', hashDispatchToken('short'))).toBe(false)
+    expect(verifyDispatchPathKey(key, undefined)).toBe(false)
+  })
+})
