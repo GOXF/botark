@@ -37,6 +37,7 @@ import { P94D1SessionsMock, P94D3OptionsMock, P94D4CardsMock } from './mocks/p94
 import { P94RDesktopMock } from './mocks/p94r-desktop-real'
 import { P96D1SettingsMock, P96D2OffMock, P96D3ChatMock } from './mocks/p96-mcp-control'
 import { P96RChatMock, P96ROffMock, P96RSettingsMock, P96RSwitchMock } from './mocks/p96r-mcp-real'
+import { M122DispatchOffMock, M122DispatchOnMock, M122HubMock } from './mocks/m122-mcp-now'
 import { V40RoomHandoffAllowMock } from './mocks/v40-room-handoff-allow'
 import { V41RoomCollabChainMock } from './mocks/v41-room-collab-chain'
 import { V42RoomHourlyCapMock } from './mocks/v42-room-hourly-cap'
@@ -107,5 +108,8 @@ export const MOCKS: Record<string, ComponentType> = {
   'v39-canvas-brief-picker': V39CanvasBriefPickerMock,
   'v46-room-member-rebind': V46RoomMemberRebindMock,
   'v47-room-member-files': V47RoomMemberFilesMock,
-  'v48-workspace-sources': V48WorkspaceSourcesMock
+  'v48-workspace-sources': V48WorkspaceSourcesMock,
+  'm122-hub': M122HubMock,
+  'm122-dispatch-off': M122DispatchOffMock,
+  'm122-dispatch-on': M122DispatchOnMock
 }
