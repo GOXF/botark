@@ -7,24 +7,31 @@ import {
 } from '@shared/dispatchMcp'
 import type { PublicAddressMode, PublicAddressTestResult } from '@shared/publicAddress'
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
-import { newProbeNonce, probePublicBase, startProbeServer } from '../publicAddress/probe'
+import type { GatewayMount } from '../publicAddress/gateway'
+import type { FetchLike } from '../publicAddress/probe'
+import {
+  modeLabel,
+  publicAddressProblem,
+  setSharedGatewayProbeOptions,
+  setSharedGatewayTunnelEnabled,
+  sharedGateway,
+  sharedGatewayTunnelEnabled,
+  testPublicAddress
+} from '../publicAddress/sharedGateway'
 import {
   ensurePathKey,
   loadPublicAddress,
   publicAddressView,
-  readNgrokAuthtoken,
   rotatePathKey,
   setNgrokAuthtoken,
-  setPublicAddress,
-  type StoredPublicAddress
+  setPublicAddress
 } from '../publicAddress/store'
-import { startTunnel, type TunnelHandle } from '../publicAddress/tunnels'
 import { listGrokAgentsForAccounts, runDelegatedGrokTask } from './dispatchGrok'
 import {
+  createDispatchMcpHandler,
   generateDispatchToken,
   hashDispatchToken,
-  startDispatchMcpServer,
-  type RunningDispatchServer
+  type DispatchMcpHandler
 } from './dispatchServer'
 import { loadDispatchMcpConfig, sanitizeDispatchTargets, saveDispatchMcpConfig, type StoredDispatchMcpConfig } from './dispatchStore'
 
@@ -33,14 +40,14 @@ const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60 * 1000
 const PATH_KEY_NAME = 'dispatch'
 
 interface ActiveConnector {
-  server: RunningDispatchServer
-  tunnel: TunnelHandle | null
+  handler: DispatchMcpHandler
+  /** GOXF #122 二期：挂在统一网关 /mcp 下。 */
+  mount: GatewayMount
   mode: PublicAddressMode
   /** 公网基地址（测试时为本地地址），不带路径。 */
   publicBase: string
   expiresAt: number
   idleTimer: ReturnType<typeof setTimeout> | null
-  probeNonce?: string
 }
 
 let cachedConfig: StoredDispatchMcpConfig | undefined
@@ -49,7 +56,6 @@ let sessionToken: string | undefined
 let active: ActiveConnector | undefined
 let pendingStart: Promise<DispatchMcpStateView> | undefined
 let currentOwner: (() => BrowserWindow | null) | null = null
-let tunnelEnabled = true
 let idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS
 let registered = false
 /** GOXF #122：路径密钥明文只在主进程内存；磁盘上是系统钥匙串加密的密文。 */
@@ -68,12 +74,6 @@ function connectorUrls(connector: ActiveConnector): { mcpUrl: string; bearerUrl:
     mcpUrl: pathKey ? `${connector.publicBase}/mcp/${pathKey.key}` : `${connector.publicBase}/mcp`,
     bearerUrl: `${connector.publicBase}/mcp`
   }
-}
-
-function modeLabel(mode: PublicAddressMode): { zh: string; en: string } {
-  if (mode === 'ngrok') return { zh: '固定 ngrok 地址', en: 'your fixed ngrok address' }
-  if (mode === 'custom') return { zh: '你的自定义公网地址', en: 'your custom public address' }
-  return { zh: '临时 HTTPS 隧道（trycloudflare.com）', en: 'a temporary HTTPS tunnel (trycloudflare.com)' }
 }
 
 function config(): StoredDispatchMcpConfig {
@@ -206,28 +206,6 @@ async function listAllowedAgents(targets: readonly DispatchAgentTarget[]) {
   return agents.filter((agent) => allowedKeys.has(`${agent.accountId}:${agent.agentId}`))
 }
 
-async function tunnelOptions(addr: StoredPublicAddress, localUrl: string) {
-  const ngrokAuthtoken = addr.mode === 'ngrok' ? await readNgrokAuthtoken() : undefined
-  return {
-    mode: addr.mode,
-    localUrl,
-    ...(ngrokAuthtoken ? { ngrokAuthtoken } : {}),
-    ...(addr.ngrokDomain ? { ngrokDomain: addr.ngrokDomain } : {}),
-    ...(addr.customBaseUrl ? { customBaseUrl: addr.customBaseUrl } : {}),
-    ...(addr.customCommand ? { customCommand: addr.customCommand } : {})
-  }
-}
-
-function addressProblem(addr: StoredPublicAddress, ngrokToken: string | undefined): string | undefined {
-  if (addr.mode === 'ngrok' && !ngrokToken) {
-    return nativeDisplayCopy('还没有填 ngrok authtoken。', 'Add your ngrok authtoken first.')
-  }
-  if (addr.mode === 'custom' && !addr.customBaseUrl) {
-    return nativeDisplayCopy('自定义方式需要先填公网基地址。', 'Enter your public base URL first.')
-  }
-  return undefined
-}
-
 async function startConnectorInternal(owner: BrowserWindow): Promise<DispatchMcpStateView> {
   const cfg = config()
   if (cfg.allowedTargets.length === 0) {
@@ -245,8 +223,8 @@ async function startConnectorInternal(owner: BrowserWindow): Promise<DispatchMcp
   }
 
   const addr = loadPublicAddress()
-  if (tunnelEnabled) {
-    const problem = addressProblem(addr, addr.mode === 'ngrok' ? await readNgrokAuthtoken() : undefined)
+  if (sharedGatewayTunnelEnabled()) {
+    const problem = await publicAddressProblem(addr)
     if (problem) return stateView({ error: problem })
     const approved = await confirmPublicTunnel(owner, cfg.allowedTargets.length, addr.mode)
     if (!approved) {
@@ -258,22 +236,28 @@ async function startConnectorInternal(owner: BrowserWindow): Promise<DispatchMcp
 
   ensureSessionToken()
   await currentPathKey()
+  const handler = createDispatchMcpHandler({
+    getTokenHash: () => config().tokenSha256,
+    getPathKeyHash: () => pathKey?.hash,
+    getAllowlist: () => config().allowedTargets,
+    listAgents: listAllowedAgents,
+    runTask: runDelegatedGrokTask,
+    shouldConfirmTask: () => config().confirmEachTask,
+    confirmTask: confirmTaskDispatch,
+    onActivity: touchConnector
+  })
   let connectorRef: ActiveConnector | undefined
-  let server: RunningDispatchServer
+  let mount: GatewayMount
   try {
-    server = await startDispatchMcpServer({
-      getTokenHash: () => config().tokenSha256,
-      getPathKeyHash: () => pathKey?.hash,
-      getProbeNonce: () => connectorRef?.probeNonce,
-      getAllowlist: () => config().allowedTargets,
-      listAgents: listAllowedAgents,
-      runTask: runDelegatedGrokTask,
-      shouldConfirmTask: () => config().confirmEachTask,
-      confirmTask: confirmTaskDispatch,
-      onActivity: touchConnector,
-      ...(tunnelEnabled && addr.mode === 'custom' && addr.localPort ? { port: addr.localPort } : {})
+    mount = await sharedGateway().mount({
+      prefix: '/mcp',
+      handler: (req, res) => handler.handle(req, res),
+      onClosed: () => {
+        if (connectorRef && active === connectorRef) void stopDispatchConnector()
+      }
     })
   } catch (error) {
+    handler.abortAll()
     const msg = error instanceof Error ? error.message : String(error)
     return stateView({
       error: /EADDRINUSE/.test(msg)
@@ -282,81 +266,27 @@ async function startConnectorInternal(owner: BrowserWindow): Promise<DispatchMcp
     })
   }
 
-  let tunnel: TunnelHandle | null = null
-  let publicBase = server.localUrl
-  let mode: PublicAddressMode = addr.mode
-  if (tunnelEnabled) {
-    try {
-      tunnel = await startTunnel(await tunnelOptions(addr, server.localUrl))
-      publicBase = tunnel.publicBase
-      mode = tunnel.mode
-    } catch (error) {
-      await server.close()
-      return stateView({ error: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
   const connector: ActiveConnector = {
-    server,
-    tunnel,
-    mode,
-    publicBase,
+    handler,
+    mount,
+    mode: mount.mode,
+    publicBase: mount.publicBase,
     expiresAt: Date.now() + idleTimeoutMs,
     idleTimer: null
   }
   connectorRef = connector
   active = connector
-  tunnel?.onExit(() => {
-    if (active === connector) void stopDispatchConnector()
-  })
   touchConnector()
   return stateView({ includeToken: true })
 }
-
-/** GOXF #122：连通测试。连接器开着就测它的地址；没开就临时起探针服务 + 隧道测一下再关掉。 */
-async function testPublicAddress(): Promise<PublicAddressTestResult> {
-  if (active) {
-    const nonce = newProbeNonce()
-    active.probeNonce = nonce
-    try {
-      const result = await probePublicBase(active.publicBase, nonce, probeOptions)
-      return { ...result, publicBase: active.publicBase }
-    } finally {
-      if (active) active.probeNonce = undefined
-    }
-  }
-  if (!tunnelEnabled) return { ok: false, error: nativeDisplayCopy('测试模式未开隧道。', 'Tunnel disabled in tests.') }
-  const addr = loadPublicAddress()
-  const problem = addressProblem(addr, addr.mode === 'ngrok' ? await readNgrokAuthtoken() : undefined)
-  if (problem) return { ok: false, error: problem }
-  let probe: Awaited<ReturnType<typeof startProbeServer>>
-  try {
-    probe = await startProbeServer(addr.mode === 'custom' ? addr.localPort ?? 0 : 0)
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  }
-  let tunnel: TunnelHandle | undefined
-  try {
-    tunnel = await startTunnel(await tunnelOptions(addr, probe.localUrl))
-    const result = await probePublicBase(tunnel.publicBase, probe.nonce, probeOptions)
-    return { ...result, publicBase: tunnel.publicBase }
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) }
-  } finally {
-    tunnel?.stop()
-    await probe.close()
-  }
-}
-
-let probeOptions: Parameters<typeof probePublicBase>[2] = {}
 
 export async function stopDispatchConnector(): Promise<void> {
   const connector = active
   active = undefined
   if (!connector) return
   if (connector.idleTimer) clearTimeout(connector.idleTimer)
-  connector.tunnel?.stop()
-  await connector.server.close()
+  connector.handler.abortAll()
+  await connector.mount.unmount()
 }
 
 export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void {
@@ -396,14 +326,8 @@ export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void 
         sessionToken = token
         return stateView({ includeToken: true })
       }
-      case 'start': {
-        if (pendingStart) return pendingStart
-        const run = startConnectorInternal(win).finally(() => {
-          if (pendingStart === run) pendingStart = undefined
-        })
-        pendingStart = run
-        return run
-      }
+      case 'start':
+        return startDispatchConnector(win)
       case 'stop': {
         await stopDispatchConnector()
         return stateView()
@@ -414,8 +338,8 @@ export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void 
         } catch (error) {
           return stateView({ error: error instanceof Error ? error.message : String(error) })
         }
-        if (active) {
-          await stopDispatchConnector()
+        if (sharedGateway().isRunning) {
+          await sharedGateway().stop(true)
           return stateView({
             error: nativeDisplayCopy('公网地址方式已更改，连接器已停止，重新开启即生效。', 'Public address changed; the connector stopped. Enable it again to apply.')
           })
@@ -431,8 +355,7 @@ export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void 
         return stateView()
       }
       case 'rotatePathKey': {
-        const got = await rotatePathKey(PATH_KEY_NAME)
-        pathKey = { ...got, hash: hashDispatchToken(got.key) }
+        await rotateDispatchPathKey()
         return stateView()
       }
       case 'testPublicAddress': {
@@ -445,9 +368,47 @@ export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void 
   })
 }
 
+/** GOXF #122 二期：给「对外发布」页用的调度连接器摘要（不含明文 Bearer 令牌）。 */
+export async function dispatchConnectorSummary(): Promise<{
+  running: boolean
+  allowedCount: number
+  mcpUrl?: string
+  bearerUrl?: string
+  expiresAt?: number
+  hasToken: boolean
+}> {
+  const cfg = config()
+  const urls = active ? connectorUrls(active) : undefined
+  return {
+    running: Boolean(active),
+    allowedCount: cfg.allowedTargets.length,
+    hasToken: Boolean(cfg.tokenSha256),
+    ...(active && urls ? { mcpUrl: urls.mcpUrl, bearerUrl: urls.bearerUrl, expiresAt: active.expiresAt } : {})
+  }
+}
+
+/** 本次运行里的 Bearer 令牌（只给「复制配置」用；没有就新生成并替换旧的）。 */
+export function dispatchSessionTokenForCopy(): string {
+  return ensureSessionToken()
+}
+
+export async function startDispatchConnector(owner: BrowserWindow): Promise<DispatchMcpStateView> {
+  if (pendingStart) return pendingStart
+  const run = startConnectorInternal(owner).finally(() => {
+    if (pendingStart === run) pendingStart = undefined
+  })
+  pendingStart = run
+  return run
+}
+
+export async function rotateDispatchPathKey(): Promise<void> {
+  const got = await rotatePathKey(PATH_KEY_NAME)
+  pathKey = { ...got, hash: hashDispatchToken(got.key) }
+}
+
 /** Test hooks */
 export function setDispatchTunnelEnabled(enabled: boolean): void {
-  tunnelEnabled = enabled
+  setSharedGatewayTunnelEnabled(enabled)
 }
 
 export function setDispatchIdleTimeoutMs(ms: number): void {
@@ -460,6 +421,6 @@ export function resetDispatchMcpForTests(): void {
   pathKey = undefined
 }
 
-export function setDispatchProbeOptionsForTests(next: Parameters<typeof probePublicBase>[2]): void {
-  probeOptions = next
+export function setDispatchProbeOptionsForTests(next: { fetchImpl?: FetchLike; attempts?: number; delayMs?: number; timeoutMs?: number }): void {
+  setSharedGatewayProbeOptions(next)
 }

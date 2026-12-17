@@ -7,6 +7,8 @@ import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
 import { appendFileSync } from 'node:fs'
 import { registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
+import { registerPublicGatewayIpc } from './publicAddress/gatewayIpc'
+import { stopSharedGateway } from './publicAddress/sharedGateway'
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, ipcMain, Menu, type Rectangle } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -357,6 +359,7 @@ app.on('before-quit', (event) => {
     stopWorkspaces(),
     stopWorkspacePortals(),
     stopDispatchConnector(),
+    stopSharedGateway(),
     stopMobileSyncServer(),
     closeAllLocalProxyBridges(),
     stopProxySubs() // GOXF: kill every Mihomo process
@@ -415,6 +418,7 @@ app.whenReady().then(async () => {
   registerWorkspaceIpc(() => mainWindow)
   registerWorkspacePortalIpc(() => mainWindow)
   registerDispatchMcpIpc(() => mainWindow)
+  registerPublicGatewayIpc(() => mainWindow)
   registerSlackIpc(() => mainWindow)
   registerPopoutIpc(() => mainWindow, createPopoutWindow)
   registerInAppIpc()

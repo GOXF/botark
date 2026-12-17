@@ -89,9 +89,9 @@ ngrok 免费额度（ngrok.com/docs/pricing-limits/free-plan-limits，2026-12 �
 - [x] 1 隧道提供方抽象 + ngrok（`src/main/publicAddress/tunnels.ts`）
 - [x] 2 自定义地址 + 连通测试（`tunnels.ts` 的 custom、`probe.ts`）
 - [x] 3 路径密钥 + 持久化 + 文案修正（`store.ts`、`dispatchServer.ts`、`dispatchIpc.ts`、设置页第 3 步）
-- [ ] 4 统一网关（第二期；一期只接了调度连接器）
-- [ ] 5 自加服务对外发布（第二期）
-- [ ] 6 设置向导（效果图 → 开工）
+- [x] 4 统一网关（2026-12-17 二期：调度连接器 /mcp、MCP 控制 /control、工作区门户 /portal/<id>）
+- [ ] 5 自加服务对外发布（推迟，见二期「没做」）
+- [x] 6 设置向导（效果图 m122w-* 用户 11:54 说「开工」，已按图实现）
 - [ ] 7 本地 OAuth（可选）
 
 ### 一期做了什么
@@ -117,3 +117,25 @@ ngrok 免费额度（ngrok.com/docs/pricing-limits/free-plan-limits，2026-12 �
 1. 设置 → Dot MCP 连接器，勾一个 Grok 智能体，点「开启连接器」。地址应形如 `https://xxx.trycloudflare.com/mcp/一串密钥`。
 2. ChatGPT / Dot 添加自定义 MCP，填这个地址，认证选「不认证」，能列出智能体、委派任务。
 3. 停止再开启：临时方式的域名会变，但末尾密钥不变；重启 BotArk 后密钥也不变。
+
+### 二期做了什么（2026-12-17 12:10 北京）
+- **统一网关**（`src/main/publicAddress/gateway.ts`、`sharedGateway.ts`）：一个本地监听 + 一条隧道，按路径前缀最长匹配分给各入口；没挂上的路径一律 404；连通测试探针在网关层应答。最后一个入口摘下时整体关闭；换方式时整体停掉并通知各入口。本机计数本月请求数和收到的字节数（`userData/botark-public-usage.json`）。
+- **调度连接器**：`dispatchServer.ts` 拆出 `createDispatchMcpHandler`，`dispatchIpc.ts` 改为挂到网关 `/mcp` 下（不再自己起服务和隧道）；行为、地址格式、确认弹窗不变。
+- **MCP 控制**（`src/main/mobileSync/mcp/mcpPublish.ts`）：「对外发布」里开了、且手机同步在运行时挂到 `/control`。`/control` 仍要 Bearer（MCP 控制口令）；`/control/<路径密钥>` 给只能「不认证」的客户端，密钥对了才代填口令转给 #96。开关开着就一直在线（不设空闲超时）；网关断开后 5 秒 / 30 秒 / 2 分钟重连三次。
+- **工作区门户**：「对外发布 → 工作区门户」开着时，门户挂到 `/portal/<随机 id>`（仍要门户自己的随机口令），不再单独起 cloudflared；关着时沿用原来的临时隧道。编辑表单改为相对路径，前缀下也能保存。
+- **设置页「对外发布」**（`PublicGatewaySettingsPanel.tsx`，新 IPC `botark:public-gateway`）：选方式；ngrok 四步（找程序 / 注册 / 粘 authtoken / 保存并测试），配好后显示固定地址、更换 authtoken、指定域名、本月用量；自定义填基地址、启动命令、本地端口，附 Caddy / nginx / frpc 示例；三个入口开关；按客户端给地址（ChatGPT / Dot 带密钥地址、Claude / Cursor / Codex 的 mcp.json 片段由主进程写剪贴板，令牌不进渲染进程、Hark 说明）。Dot MCP 连接器页加了跳转链接。
+- 测试：`gateway.test.ts` 10 个（路由、探针、停止通知、隧道失败不留挂载、MCP 控制路径密钥代填）；门户集成测试 +1（挂在网关前缀下浏览、保存、关闭后网关停）。
+
+### 二期没做 / 与效果图的出入
+- **ngrok 自动下载没做**：ngrok 官方下载页不给固定版本的校验值，做成「下载 + 校验」需要钉版本和各平台哈希，先改成「打开下载页 + 选择已下载的程序」（复制到 userData/bin）。
+- 效果图里的「恢复默认中转（botark-m.haisiku.com）」按钮没做：#95 中转是手机同步自己的 frp 配置，接进来要改 #95，单独再说。
+- 「本月用量」只显示本机计数，不写 ngrok 额度上限（官方额度会变，没有核实）。
+- 自加 MCP 服务对外发布推迟（需要先定每个服务的认证方式）。
+- 隧道仍不走代理设置。
+
+### 真机验收步骤（二期）
+1. 设置 → 对外发布：选「固定 · ngrok」，按四步装好程序、粘 authtoken、点「保存并测试」，应显示「测试通过」和固定地址。
+2. 打开「调度连接器」开关（先在 Dot MCP 连接器里勾智能体）：「添加到客户端 → ChatGPT / Dot」出现 `…ngrok-free.dev/mcp/密钥`，在 ChatGPT 选「不认证」能用。关掉再开、重启 BotArk，地址不变。
+3. 开「手机同步」，再打开「MCP 控制」开关：出现 `…/control/密钥`；Claude / Cursor 用「复制（含令牌）」的 mcp.json 能连上。
+4. 打开「工作区门户」开关，在群聊里发布门户：链接应是同一个域名下的 `/portal/…`，能浏览、能保存（仍逐次确认）。
+5. 改成「自定义」或「临时」：已开的入口停下，MCP 控制自动用新地址重连。

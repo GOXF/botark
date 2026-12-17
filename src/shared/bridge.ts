@@ -10,6 +10,7 @@ import type { GoxfImageBridge } from './goxfImage'
 import type { GoxfProxySubsBridge } from './goxfProxySubs'
 import type { RoomsBridge } from './ipc'
 import type { DispatchMcpBridge } from './dispatchMcp'
+import type { PublicGatewayBridge } from './publicGateway'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -375,6 +376,7 @@ export interface BotHubBridge {
   readonly workspace?: WorkspaceBridge
   readonly workspacePortal?: PortalBridge
   readonly dispatchMcp?: DispatchMcpBridge
+  readonly publicGateway?: PublicGatewayBridge
   readonly vault?: VaultBridge
   /** GOXF fork: upstream-merge + portable self-update prompts. */
   readonly goxfUpdates?: GoxfUpdateBridge

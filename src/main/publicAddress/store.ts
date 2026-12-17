@@ -30,6 +30,13 @@ export interface StoredPublicAddress {
   localPort?: number
   /** 入口名 → 加密的路径密钥（如 dispatch）。 */
   pathKeysEnc: Record<string, string>
+  /** GOXF #122 二期：哪些入口走统一网关对外发布（调度连接器以自身开关为准）。 */
+  publish?: PublishSettings
+}
+
+export interface PublishSettings {
+  portal: boolean
+  control: boolean
 }
 
 const DEFAULT: StoredPublicAddress = { mode: 'temporary', pathKeysEnc: {} }
@@ -67,6 +74,8 @@ export function sanitizeStoredPublicAddress(raw: unknown): StoredPublicAddress {
   const customBaseUrl = normalizePublicBaseUrl(rec['customBaseUrl'])
   const customCommand = sanitizeCommand(rec['customCommand'])
   const localPort = normalizeLocalPort(rec['localPort'])
+  const pub = rec['publish'] && typeof rec['publish'] === 'object' ? (rec['publish'] as Record<string, unknown>) : {}
+  const publish: PublishSettings = { portal: pub['portal'] === true, control: pub['control'] === true }
   return {
     mode,
     ...(ngrokTokenEnc ? { ngrokTokenEnc } : {}),
@@ -74,8 +83,21 @@ export function sanitizeStoredPublicAddress(raw: unknown): StoredPublicAddress {
     ...(customBaseUrl ? { customBaseUrl } : {}),
     ...(customCommand ? { customCommand } : {}),
     ...(localPort ? { localPort } : {}),
-    pathKeysEnc
+    pathKeysEnc,
+    ...(publish.portal || publish.control ? { publish } : {})
   }
+}
+
+export function getPublishSettings(): PublishSettings {
+  const p = loadPublicAddress().publish
+  return { portal: Boolean(p?.portal), control: Boolean(p?.control) }
+}
+
+export function setPublishSetting(entry: keyof PublishSettings, on: boolean): PublishSettings {
+  const cfg = loadPublicAddress()
+  const publish = { ...getPublishSettings(), [entry]: Boolean(on) }
+  save({ ...cfg, publish })
+  return publish
 }
 
 export function loadPublicAddress(): StoredPublicAddress {
@@ -126,7 +148,8 @@ export function setPublicAddress(input: PublicAddressInput): StoredPublicAddress
     ...(customBaseUrl ? { customBaseUrl } : {}),
     ...(customCommand ? { customCommand } : {}),
     ...(localPort ? { localPort } : {}),
-    pathKeysEnc: cfg.pathKeysEnc
+    pathKeysEnc: cfg.pathKeysEnc,
+    ...(cfg.publish ? { publish: cfg.publish } : {})
   }
   save(next)
   return next

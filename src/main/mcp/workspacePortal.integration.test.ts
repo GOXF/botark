@@ -283,3 +283,60 @@ function tokenOf(state: { entryUrl?: string }): string {
   const url = new URL(state.entryUrl ?? 'http://127.0.0.1')
   return url.searchParams.get('token') ?? ''
 }
+
+describe('workspace portal behind the shared gateway (GOXF #122)', () => {
+  beforeEach(async () => {
+    mocks.handle.mockReset()
+    mocks.confirm.mockReset()
+    mocks.confirm.mockResolvedValue({ response: 1 })
+    tempBase = await mkdtemp(join(tmpdir(), 'botark-portal-gw-'))
+    root = join(tempBase, 'ws')
+    await mkdir(join(root, 'docs'), { recursive: true })
+    await writeFile(join(root, 'docs', 'guide.md'), '# guide\n', 'utf-8')
+    mocks.userDataDir = tempBase
+    const store = await import('../publicAddress/store')
+    store.resetPublicAddressForTests()
+    store.setPublishSetting('portal', true)
+    const shared = await import('../publicAddress/sharedGateway')
+    shared.setSharedGatewayTunnelEnabled(false)
+    setWorkspacePortalTunnelEnabled(true)
+    registerWorkspaceIpc(() => win as unknown as BrowserWindow)
+    registerWorkspacePortalIpc(() => win as unknown as BrowserWindow)
+  })
+
+  afterEach(async () => {
+    await stopWorkspacePortals()
+    await stopWorkspaces()
+    setWorkspacePortalTunnelEnabled(false)
+    const shared = await import('../publicAddress/sharedGateway')
+    await shared.resetSharedGatewayForTests()
+    shared.setSharedGatewayTunnelEnabled(true)
+    ;(await import('../publicAddress/store')).resetPublicAddressForTests()
+    await rm(tempBase, { recursive: true, force: true })
+  })
+
+  it('mounts under /portal/<id>, keeps links and the write form inside the prefix, and unmounts on close', async () => {
+    await bindRoot('room-gw', root)
+    const state = await portalRequest({ op: 'open', scope: 'room-gw' })
+    expect(state.running).toBe(true)
+    expect(state.publicUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/portal\/[A-Za-z0-9_-]+$/)
+    const tok = tokenOf(state)
+    const base = state.publicUrl!
+
+    const browse = await (await fetch(`${base}/browse?path=docs&token=${tok}`)).text()
+    expect(browse).toContain(`${base}/raw?path=docs%2Fguide.md`)
+    const writeForm = await (await fetch(`${base}/write?path=docs/new.md&token=${tok}`)).text()
+    expect(writeForm).toContain('action="write"')
+    const saved = await fetch(`${base}/write`, { method: 'POST', body: new URLSearchParams({ path: 'docs/new.md', text: 'hi', token: tok }) })
+    expect(saved.status).toBe(200)
+    expect(await readFile(join(root, 'docs', 'new.md'), 'utf-8')).toBe('hi')
+
+    const origin = base.replace(/\/portal\/.*$/, '')
+    expect((await fetch(`${origin}/browse?path=docs&token=${tok}`)).status).toBe(404)
+
+    const { sharedGateway } = await import('../publicAddress/sharedGateway')
+    expect(sharedGateway().isRunning).toBe(true)
+    await portalRequest({ op: 'close', scope: 'room-gw' })
+    expect(sharedGateway().isRunning).toBe(false)
+  })
+})

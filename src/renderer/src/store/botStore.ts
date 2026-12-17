@@ -186,6 +186,7 @@ export interface BotHubState {
     | 'orca-accounts'
     | 'mcp-hub'
     | 'dispatch-mcp'
+    | 'public-address'
     | 'mobile-sync'
     | 'proxy-pool'
   /** Active document/article opened in the right-side Split-Pane Document Canvas. */
@@ -249,6 +250,8 @@ export interface BotHubState {
       | 'orca-accounts'
       | 'mcp-hub'
       | 'dispatch-mcp'
+      | 'public-address'
+    | 'public-address'
       | 'mobile-sync'
       | 'proxy-pool'
   ) => void

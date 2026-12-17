@@ -26,6 +26,7 @@ import { MobileSyncRelay } from './mobileSyncRelay'
 import type { MobileQuery, MobileQueryResult } from '@shared/mobileSyncSessions'
 import { readMcpPatch } from '@shared/mobileSyncMcp'
 import { mcpStoreDeps } from './mcp/mcpStore'
+import { syncControlPublish } from './mcp/mcpPublish'
 
 let syncServer: MobileSyncServer | null = null
 let relay: MobileSyncRelay | null = null
@@ -38,6 +39,8 @@ const pendingSnapshots = new Map<WebContents, { id: string; promise: Promise<voi
 /** #95 方案 B: frpc follows the server (on while it listens), and its status rides on the state. */
 function onServerState(state: MobileSyncStateView): void {
   ensureRelay().sync(state.running ? state.port : null)
+  // GOXF #122 二期：MCP 控制随手机同步挂上/摘下统一网关（「对外发布」里开了才挂）。
+  void syncControlPublish(state.running && syncServer ? syncServer.mcp : null)
   broadcastState(syncServer ? syncServer.getState() : state)
 }
 
@@ -309,4 +312,9 @@ export function registerMobileSyncIpc(): void {
     if (!syncServer || !payload || typeof payload !== 'object') return
     syncServer.broadcastLiveEvent(payload as MobileBridgeLiveEvent)
   })
+}
+
+/** GOXF #122 二期：「对外发布」页切 MCP 控制开关时用；手机同步没在运行返回 null。 */
+export function currentMobileSyncMcp(): import('./mcp/mcpHub').McpHub | null {
+  return syncServer && syncServer.getState().running ? syncServer.mcp : null
 }

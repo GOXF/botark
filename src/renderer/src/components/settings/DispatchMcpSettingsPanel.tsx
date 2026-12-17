@@ -28,6 +28,7 @@ export function DispatchMcpSettingsPanel() {
   // GOXF: filter 每次返回新数组，zustand v5 需 useShallow，否则无限重渲染（React #185）
   const grokBots = useBotStore(useShallow((s) => s.bots.filter((b) => b.platformId === 'grok')))
   const accounts = useBotStore((s) => s.accounts)
+  const setSettingsOpen = useBotStore((s) => s.setSettingsOpen)
   const [state, setState] = useState<DispatchMcpStateView | null>(null)
   const [catalog, setCatalog] = useState<DispatchGrokAgentOption[]>([])
   const [busy, setBusy] = useState(false)
@@ -143,6 +144,13 @@ export function DispatchMcpSettingsPanel() {
           </div>
           <p className="mt-1 max-w-[620px] text-[13px] text-ink-secondary">
             {tr('Delegate a single task from your ChatGPT / Dot private chat to an authorized Grok Bot agent over a secure MCP connector, and get the result back in Dot.')}
+          </p>
+          {/* GOXF #122 二期：公网地址方式（临时 / ngrok / 自定义）在「对外发布」里设置。 */}
+          <p className="mt-1 text-[12px] text-ink-muted">
+            {tr('The public address (temporary, fixed ngrok, or custom) is set in')}{' '}
+            <button type="button" className="text-accent-700 hover:underline dark:text-accent-400" onClick={() => setSettingsOpen(true, 'public-address')}>
+              {tr('Publish to the internet')}
+            </button>
           </p>
         </div>
         {running ? (

@@ -1,5 +1,6 @@
 import { DISPLAY_LOCALE_CHANNEL, isDisplayLocale } from '@shared/displayLocale'
 import { DISPATCH_MCP_CHANNEL } from '@shared/dispatchMcp'
+import { PUBLIC_GATEWAY_CHANNEL } from '@shared/publicGateway'
 import type { GeminiEvent } from '@shared/gemini'
 import { EXTERNAL_CHANNELS, type ExternalEvent } from '@shared/externalAgents'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -422,6 +423,9 @@ const bridge: BotHubBridge = {
   },
   workspacePortal: {
     manage: (request) => ipcRenderer.invoke(WORKSPACE_PORTAL_CHANNEL, request)
+  },
+  publicGateway: {
+    request: (request) => ipcRenderer.invoke(PUBLIC_GATEWAY_CHANNEL, request)
   },
   dispatchMcp: {
     request: (request) => ipcRenderer.invoke(DISPATCH_MCP_CHANNEL, request)

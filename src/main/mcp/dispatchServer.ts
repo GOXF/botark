@@ -121,7 +121,14 @@ function writeJson(res: import('node:http').ServerResponse, status: number, body
   res.end(payload)
 }
 
-export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<RunningDispatchServer> {
+export interface DispatchMcpHandler {
+  handle(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void>
+  /** 中止进行中的任务等待。 */
+  abortAll(): void
+}
+
+/** GOXF #122 二期：拆出请求处理，既能自己监听（startDispatchMcpServer），也能挂到统一网关的 /mcp 下。 */
+export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpHandler {
   const registry = deps.registry ?? new DispatchTaskRegistry()
   const maxWaitMs = deps.maxWaitMs ?? DISPATCH_MAX_WAIT_MS
   const defaultWaitMs = Math.min(maxWaitMs, deps.defaultWaitMs ?? DISPATCH_DEFAULT_WAIT_MS)
@@ -234,8 +241,8 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
     return jsonResult({ error: 'unknown_tool', message: `Unknown tool: ${name}` }, true)
   }
 
-  const http: HttpServer = createServer((req, res) => {
-    void (async () => {
+  const handle = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+    {
       if (req.headers.origin) {
         writeJson(res, 403, { error: 'forbidden' })
         return
@@ -335,7 +342,22 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
         if (!res.headersSent) writeJson(res, 500, { error: 'internal_error' })
         else res.end()
       }
-    })()
+    }
+  }
+
+  return {
+    handle,
+    abortAll() {
+      for (const controller of inFlight.values()) controller.abort()
+      inFlight.clear()
+    }
+  }
+}
+
+export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<RunningDispatchServer> {
+  const handler = createDispatchMcpHandler(deps)
+  const http: HttpServer = createServer((req, res) => {
+    void handler.handle(req, res)
   })
 
   try {
@@ -358,8 +380,7 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
     mcpUrl: `${localUrl}/mcp`,
     port: address.port,
     async close(): Promise<void> {
-      for (const controller of inFlight.values()) controller.abort()
-      inFlight.clear()
+      handler.abortAll()
       await new Promise<void>((resolve) => {
         http.closeAllConnections?.()
         http.close(() => resolve())

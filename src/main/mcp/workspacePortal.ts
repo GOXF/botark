@@ -14,6 +14,9 @@ import type {
   PortalToolSummary
 } from '@shared/workspacePortal'
 import { WORKSPACE_PORTAL_CHANNEL } from '@shared/workspacePortal'
+import type { GatewayMount } from '../publicAddress/gateway'
+import { modeLabel, publicAddressProblem, sharedGateway } from '../publicAddress/sharedGateway'
+import { getPublishSettings, loadPublicAddress } from '../publicAddress/store'
 
 /**
  * Workspace portal.
@@ -45,7 +48,10 @@ interface PortalSession {
   root: string
   backend: WorkspaceBackend
   token: string
-  server: Server
+  /** 自己监听时的本地服务；走统一网关时为 null。 */
+  server: Server | null
+  /** GOXF #122 二期：「对外发布 → 工作区门户」开着时挂在统一网关 /portal/<id> 下。 */
+  mount?: GatewayMount
   tunnel: ChildProcessByStdio<null, Readable, Readable> | null
   publicUrl?: string
   localUrl: string
@@ -248,7 +254,7 @@ function writePage(session: PortalSession, path: string, content: string): strin
   return page(
     `Edit ${cleanPath}`,
     `<h1>${nativeDisplayCopy("编辑文件", "Edit file")}</h1>
-<form method="POST" action="/write">
+<form method="POST" action="write">
 <p>${nativeDisplayCopy("文件路径（相对工作区根目录，可改成任意新文件名来新建文件）：", "File path relative to the workspace root. Enter a new path to create a file.")}</p>
 <input type="text" name="path" size="70" value="${escapeHtml(cleanPath === '.' ? '' : cleanPath)}"><br>
 <input type="hidden" name="token" value="${escapeHtml(session.token)}">
@@ -442,14 +448,16 @@ async function runPortalTool(
   }
 }
 
-async function confirmPublicTunnel(owner: BrowserWindow, root: string): Promise<boolean> {
+async function confirmPublicTunnel(owner: BrowserWindow, root: string, viaGateway = false): Promise<boolean> {
   const idleMinutes = Math.max(1, Math.round(idleTimeoutMs / 60_000))
   const choice = await dialog.showMessageBox(owner, {
     type: 'question',
     message: nativeDisplayCopy("发布临时工作区门户供 Hark 访问？", "Publish a temporary workspace portal for Hark?"),
     detail:
       nativeDisplayCopy("目录：{0}\n\n", "Folder: {0}\n\n", [(root)]) +
-      nativeDisplayCopy("Hark 不支持外部 [TOOL] 协议。开启后将通过临时 HTTPS 隧道（trycloudflare.com）发布带随机口令的网页门户：\n", "Hark does not support the external [TOOL] protocol. This publishes a password-protected web portal through a temporary public HTTPS tunnel (trycloudflare.com).\n") +
+      (viaGateway
+        ? nativeDisplayCopy("开启后将通过{0}发布带随机口令的网页门户：\n", "This publishes a password-protected web portal through {0}.\n", [nativeDisplayCopy(modeLabel(loadPublicAddress().mode).zh, modeLabel(loadPublicAddress().mode).en)])
+        : nativeDisplayCopy("Hark 不支持外部 [TOOL] 协议。开启后将通过临时 HTTPS 隧道（trycloudflare.com）发布带随机口令的网页门户：\n", "Hark does not support the external [TOOL] protocol. This publishes a password-protected web portal through a temporary public HTTPS tunnel (trycloudflare.com).\n")) +
       nativeDisplayCopy("• 默认屏蔽 .env、私钥和 .git 目录\n", "• .env files, private keys, and .git folders are blocked by default.\n") +
       nativeDisplayCopy("• 所有写入操作仍需你逐次点击确认\n", "• You must confirm each write.\n") +
       nativeDisplayCopy("• 空闲 {0} 分钟后或关闭/更换工作区时自动停止", "• The portal closes after {0} minutes of inactivity or when you close or switch workspaces.", [(idleMinutes)]),
@@ -489,7 +497,9 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
 
   const existing = sessions.get(scopeId)
   if (existing) {
-    const tunnelAlive = !tunnelEnabled || Boolean(existing.publicUrl && existing.tunnel && existing.tunnel.exitCode === null)
+    const tunnelAlive = existing.mount
+      ? sharedGateway().isMounted(existing.mount.prefix)
+      : !tunnelEnabled || Boolean(existing.publicUrl && existing.tunnel && existing.tunnel.exitCode === null)
     if (existing.backend.key === backend.key && tunnelAlive) {
       touchSession(existing)
       return stateOf(existing)
@@ -497,8 +507,13 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
     await closePortal(scopeId)
   }
 
+  const viaGateway = tunnelEnabled && getPublishSettings().portal
+  if (viaGateway) {
+    const problem = await publicAddressProblem()
+    if (problem) return { scope: scopeId, running: false, tools: [], error: problem }
+  }
   if (tunnelEnabled) {
-    const approved = await confirmPublicTunnel(owner, root)
+    const approved = await confirmPublicTunnel(owner, root, viaGateway)
     if (!approved) {
       return { scope: scopeId, running: false, tools: [], error: '用户已取消发布工作区门户' }
     }
@@ -509,7 +524,7 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
     root,
     backend,
     token: generateToken(),
-    server: null as unknown as Server,
+    server: null,
     tunnel: null,
     localUrl: '',
     expiresAt: Date.now() + idleTimeoutMs,
@@ -521,7 +536,7 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
     }))
   }
 
-  const server = createServer((req, res) => {
+  const handle = (req: IncomingMessage, res: ServerResponse): void => {
     handlePortalRequest(session, req, res).catch((error: unknown) => {
       html(
         res,
@@ -532,7 +547,29 @@ async function openPortalInternal(scopeId: string, owner: BrowserWindow): Promis
         )
       )
     })
-  })
+  }
+
+  if (viaGateway) {
+    try {
+      session.mount = await sharedGateway().mount({
+        prefix: `/portal/${randomBytes(9).toString('base64url')}`,
+        strip: true,
+        handler: handle,
+        onClosed: () => {
+          if (sessions.get(scopeId) === session) void closePortal(scopeId)
+        }
+      })
+    } catch (error) {
+      return { scope: scopeId, running: false, tools: [], error: error instanceof Error ? error.message : String(error) }
+    }
+    session.publicUrl = session.mount.url
+    session.localUrl = session.mount.url
+    sessions.set(scopeId, session)
+    touchSession(session)
+    return stateOf(session)
+  }
+
+  const server = createServer(handle)
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, PORTAL_HOST, () => resolve())
@@ -582,9 +619,15 @@ export async function closePortal(scope: string): Promise<void> {
   } catch {
     /* ignore */
   }
+  if (session.mount) {
+    await session.mount.unmount()
+    return
+  }
+  const server = session.server
+  if (!server) return
   await new Promise<void>((resolve) => {
-    session.server.closeAllConnections?.()
-    session.server.close(() => resolve())
+    server.closeAllConnections?.()
+    server.close(() => resolve())
   })
 }
 
@@ -631,4 +674,14 @@ export async function stopWorkspacePortals(): Promise<void> {
   rootChangeUnsubscribe?.()
   rootChangeUnsubscribe = null
   for (const scope of [...sessions.keys()]) await closePortal(scope)
+}
+
+/** GOXF #122 二期：走统一网关的门户个数（给「对外发布」页显示）。 */
+export function gatewayPortalCount(): number {
+  return [...sessions.values()].filter((s) => s.mount).length
+}
+
+/** 「对外发布 → 工作区门户」关掉时，关掉所有走统一网关的门户。 */
+export async function closeGatewayPortals(): Promise<void> {
+  for (const [scope, session] of [...sessions.entries()]) if (session.mount) await closePortal(scope)
 }
