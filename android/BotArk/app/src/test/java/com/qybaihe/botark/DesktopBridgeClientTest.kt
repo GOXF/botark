@@ -27,7 +27,7 @@ class DesktopBridgeClientTest {
     fun advertisesOrcaPlatformAndRoomCreateCapabilities() {
         // The desktop only syncs Orca entries and advertises room creation to capable clients.
         assertEquals("caps=open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1", DesktopBridgeClient.CAPS_QUERY)
-        val bridge = bridgeResponding { 200 }
+        val bridge = bridgeResponding(status = { 200 })
         assertEquals(
             "http://127.0.0.1:19472/api/mobile/v1/pair?caps=open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1",
             bridge.pairUrl("127.0.0.1", 19472)
@@ -64,7 +64,7 @@ class DesktopBridgeClientTest {
         val newSession = "/api/mobile/v1/bots/bot%2Fone/new-session"
         val approve = "/api/mobile/v1/approvals/account%2Fone/request%23two"
         val paths = listOf(send, stop, newSession, approve)
-        val bridge = bridgeResponding { request -> if (request.url.encodedPath in paths) 200 else 404 }
+        val bridge = bridgeResponding(status = { request -> if (request.url.encodedPath in paths) 200 else 404 })
 
         runBlocking {
             bridge.sendMessage(desktop, "bot/one", "Hello", "client-1")
@@ -88,7 +88,7 @@ class DesktopBridgeClientTest {
 
     @Test
     fun postsAttachmentsInSendMessageBody() {
-        val bridge = bridgeResponding { 200 }
+        val bridge = bridgeResponding(status = { 200 })
         val att = MobileOutboundAttachment(
             name = "dog.png",
             mimeType = "image/png",
@@ -111,7 +111,7 @@ class DesktopBridgeClientTest {
 
     @Test
     fun reportsRejectedStopAndNewSessionCommands() {
-        val bridge = bridgeResponding { request -> if (request.url.encodedPath.endsWith("/stop")) 401 else 503 }
+        val bridge = bridgeResponding(status = { request -> if (request.url.encodedPath.endsWith("/stop")) 401 else 503 })
 
         val stopError = assertThrows(DesktopBridgeException::class.java) {
             runBlocking { bridge.stopGeneration(desktop, "bot") }
