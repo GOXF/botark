@@ -18,7 +18,6 @@ import type { CollabRoom, RoomMember, RoomMessage } from './model'
 
 const originalLocale = usePrefsStore.getState().locale
 
-// GOXF: this fork defaults to Chinese; these cases assert the English copy unless they switch.
 beforeEach(() => {
   usePrefsStore.setState({ locale: 'en' })
 })

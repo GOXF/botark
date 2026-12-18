@@ -1,4 +1,5 @@
 import type { MuseMediaPartView, MuseRichWidgetView, MuseToolCallView } from '@shared/ipc'
+import { isSameMediaPart, stripUrlSignatureParams } from '@shared/mediaIdentity'
 import { asArray, asObj, str, trimStr } from '@shared/parse'
 import { guessMediaMimeFromName, inferMediaMime } from '../mediaMime'
 import type { DotStoredAccount } from './dotAuth'
@@ -129,12 +130,27 @@ export function dotAttachmentsToMedia(
       att.downloadUrl ||
       (att.fileId ? `dotfile://${att.fileId}` : '')
     if (!path) continue
-    out.push({
+    const imageId = att.fileId || att.attachmentId || undefined
+    const part: MuseMediaPartView = {
       kind: isImg ? 'image' : 'file',
       path,
       name,
-      mimeType
-    })
+      mimeType,
+      ...(imageId ? { imageId } : {})
+    }
+    const existing = out.findIndex((item) => isSameMediaPart(item, part))
+    if (existing < 0) {
+      out.push(part)
+    } else {
+      const cur = out[existing]!
+      out[existing] = {
+        ...cur,
+        path: att.downloadUrl || cur.path,
+        kind: cur.kind === 'image' || part.kind === 'image' ? 'image' : cur.kind,
+        mimeType: cur.mimeType || part.mimeType,
+        imageId: cur.imageId || part.imageId
+      }
+    }
   }
   return out.length > 0 ? out : undefined
 }
@@ -159,7 +175,7 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
     ...asArray(contentObj['cards']).map((w) => tagWidget(w)),
     ...asArray(raw['widgets']).map((w) => tagWidget(w))
   ]
-  const seenAtt = new Set<string>()
+  const attByKey = new Map<string, DotRoomAttachment>()
   const attachments: DotRoomAttachment[] = []
   for (const a of rawAtts) {
     const ao = asObj(a)
@@ -189,10 +205,15 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
     const widget = isWidgetObject(ao) ? ao : undefined
     const dedupKey = widget
       ? `widget:${attachmentId || str(ao['id']) || JSON.stringify(ao).slice(0, 400)}`
-      : downloadUrl || fileId || attachmentId || name || ''
-    if (!dedupKey || seenAtt.has(dedupKey)) continue
-    seenAtt.add(dedupKey)
-    attachments.push({
+      : fileId || attachmentId || (downloadUrl ? stripUrlSignatureParams(downloadUrl) : '') || name || ''
+    if (!dedupKey) continue
+    const existing = attByKey.get(dedupKey)
+    if (existing) {
+      if (!existing.downloadUrl && downloadUrl) existing.downloadUrl = downloadUrl
+      if (!existing.fileId && fileId) existing.fileId = fileId
+      continue
+    }
+    const attachment: DotRoomAttachment = {
       attachmentId,
       type: str(ao['type'] ?? 'file'),
       fileId,
@@ -200,7 +221,9 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
       mimeType: inferDotFileMimeType(name, rawMime),
       downloadUrl,
       ...(widget ? { widget } : {})
-    })
+    }
+    attByKey.set(dedupKey, attachment)
+    attachments.push(attachment)
   }
 
   // A present metadata object supplies the fields even when they are empty.
@@ -226,7 +249,13 @@ export function normalizeRoomMessage(raw: Record<string, unknown>, fallbackRoomI
 }
 
 export function messageSignature(msg: DotRoomMessage): string {
-  return JSON.stringify([msg.text, msg.attachments ?? []])
+  return JSON.stringify([
+    msg.text,
+    (msg.attachments ?? []).map((att) => ({
+      ...att,
+      downloadUrl: att.downloadUrl ? stripUrlSignatureParams(att.downloadUrl) : att.downloadUrl
+    }))
+  ])
 }
 
 export function normalizeRoomHistory(

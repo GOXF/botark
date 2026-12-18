@@ -31,11 +31,14 @@ const MAX_MEDIA_CACHE_CHARS = 48 * 1024 * 1024
 const MAX_MOBILE_IMAGE_BYTES = 6 * 1024 * 1024
 const MAX_MOBILE_VIDEO_BYTES = 8 * 1024 * 1024
 
-/** Version 1 companion clients decode platform IDs as closed enums. */
-// GOXF: gemini and external go to phones too; the server hides them from closed-enum clients
-// (legacyMobileSnapshot). Only Orca stays desktop-only, as upstream decided.
-export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'orca' {
-  return platformId === 'orca'
+/**
+ * Version 1 companion clients decode platform IDs as closed enums.
+ * GOXF: gemini and external go to phones too; the server hides them from closed-enum clients
+ * (legacyMobileSnapshot). Orca syncs as upstream does now: the server strips it for clients
+ * without `orca-platform-v1` (stripOrcaFromMobileSnapshot). Only Gemini Web stays desktop-only.
+ */
+export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini-web' {
+  return platformId === 'gemini-web'
 }
 
 const resolvedMediaCache = new Map<string, MuseMediaPartView>()
@@ -213,7 +216,8 @@ const MOBILE_PLATFORM_IDS = new Set<string>([
   'cue',
   'ds-bot',
   'gemini',
-  'external'
+  'external',
+  'orca'
 ])
 
 // GOXF #92 撤回 / #96 MCP 来源: these change what phones show without touching messages,

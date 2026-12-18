@@ -18,6 +18,8 @@ const SUPPORT: Record<PlatformId, AttachmentSupport> = {
   grok: 'any',
   cue: 'any',
   gemini: 'gemini',
+  // Upstream Gemini Web: text only in a group for now.
+  'gemini-web': 'none',
   hermes: 'images',
   'ds-bot': 'images',
   antigravity: 'none',

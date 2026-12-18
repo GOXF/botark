@@ -5,6 +5,12 @@ import {
   hasMobileCap,
   legacyMobileSnapshot,
   MOBILE_CAP_OPEN_PLATFORMS,
+  MOBILE_ROOM_GOAL_MAX_CHARS,
+  MOBILE_ROOM_TITLE_MAX_CHARS,
+  MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY,
+  MOBILE_SYNC_ROOM_CREATE_CAPABILITY,
+  stripOrcaFromMobileSnapshot,
+  validateMobileRoomCreateInput,
   type MobileWorkspaceSnapshot,
   type MobileWorkspaceSnapshotPatch
 } from './mobileSync'
@@ -258,5 +264,157 @@ describe('mobile snapshot dirty-section patches', () => {
     expect(patch?.messages?.remove).toEqual(['bot_1'])
     expect(patch?.rooms?.remove).toEqual(['room_1', 'room_2'])
     expect(applied).toEqual(next)
+  })
+})
+
+describe('stripOrcaFromMobileSnapshot', () => {
+  function orcaSnapshot(): MobileWorkspaceSnapshot {
+    const base = baseSnapshot()
+    return {
+      ...base,
+      selectedBotId: 'bot_orca',
+      bots: [
+        ...base.bots,
+        { id: 'bot_orca', platformId: 'orca', name: 'Orcy', groupId: 'g1', activeAccountId: 'acc_orca', lastActivityAt: 30 }
+      ],
+      accounts: {
+        ...base.accounts,
+        acc_orca: { id: 'acc_orca', platformId: 'orca', displayName: 'Orcy', handle: 'Orcy @ local', status: 'online' }
+      },
+      messages: {
+        ...base.messages,
+        bot_orca: [{ id: 'o1', botId: 'bot_orca', accountId: 'acc_orca', role: 'bot', text: 'From Orca', createdAt: 3 }]
+      },
+      approvals: { acc_1: [{ id: 'ap1', status: 'pending', title: 'Allow' }], acc_orca: [] },
+      rooms: base.rooms!.map((room, index) =>
+        index === 0
+          ? {
+              ...room,
+              members: [
+                ...room.members,
+                { botId: 'bot_orca', name: 'Orcy', platformId: 'orca' as const, role: 'member' as const, state: 'idle' as const }
+              ]
+            }
+          : room
+      )
+    }
+  }
+
+  it('advertises the orca-platform-v1 capability name', () => {
+    expect(MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY).toBe('orca-platform-v1')
+  })
+
+  it('removes orca bots, accounts, messages and approvals, clears selection, omits member platformId', () => {
+    const snapshot = orcaSnapshot()
+    const filtered = stripOrcaFromMobileSnapshot(snapshot)
+
+    expect(filtered).not.toBe(snapshot)
+    expect(filtered.bots.map((bot) => bot.id)).toEqual(['bot_1', 'bot_2'])
+    expect(Object.keys(filtered.accounts)).toEqual(['acc_1', 'acc_2'])
+    expect(Object.keys(filtered.messages)).toEqual(['bot_1', 'bot_2'])
+    expect(Object.keys(filtered.approvals)).toEqual(['acc_1'])
+    expect(filtered.selectedBotId).toBeNull()
+    expect(filtered.rooms?.[0]?.members).toEqual([
+      { botId: 'bot_1', name: 'Hermes', platformId: 'hermes', role: 'coordinator', state: 'done' },
+      { botId: 'bot_orca', name: 'Orcy', role: 'member', state: 'idle' }
+    ])
+    // Untouched sections/rooms keep their references for the JSON encoder cache.
+    expect(filtered.groups).toBe(snapshot.groups)
+    expect(filtered.messages.bot_1).toBe(snapshot.messages.bot_1)
+    expect(filtered.rooms?.[1]).toBe(snapshot.rooms?.[1])
+    // The input snapshot is not mutated.
+    expect(snapshot.bots).toHaveLength(3)
+    expect(snapshot.rooms?.[0]?.members[1]?.platformId).toBe('orca')
+    expect(JSON.stringify(filtered)).not.toContain('"orca"')
+  })
+
+  it('returns the same reference when there is no orca content', () => {
+    const snapshot = baseSnapshot()
+    expect(stripOrcaFromMobileSnapshot(snapshot)).toBe(snapshot)
+  })
+
+  it('keeps a non-orca selection and snapshots without rooms', () => {
+    const snapshot: MobileWorkspaceSnapshot = {
+      ...orcaSnapshot(),
+      selectedBotId: 'bot_1',
+      rooms: undefined
+    }
+    const filtered = stripOrcaFromMobileSnapshot(snapshot)
+    expect(filtered.selectedBotId).toBe('bot_1')
+    expect(filtered.rooms).toBeUndefined()
+    expect('rooms' in filtered).toBe(false)
+  })
+})
+
+describe('validateMobileRoomCreateInput', () => {
+  it('advertises the room-create-v1 capability name', () => {
+    expect(MOBILE_SYNC_ROOM_CREATE_CAPABILITY).toBe('room-create-v1')
+  })
+
+  it('accepts minimal and full room creation payloads and trims optional text', () => {
+    const minimal = validateMobileRoomCreateInput({ memberIds: ['bot_1', 'bot_2'] })
+    expect(minimal).toEqual({ ok: true, command: { memberIds: ['bot_1', 'bot_2'] } })
+
+    const full = validateMobileRoomCreateInput({
+      title: '  发布互审  ',
+      goal: '  请审阅发布方案\n',
+      memberIds: ['bot_1', 'bot_2', 'bot_3'],
+      mode: 'manual',
+      turnLimit: 6,
+      clientRequestId: 'ios_roomcreate_abc-123'
+    })
+    expect(full).toEqual({
+      ok: true,
+      command: {
+        title: '发布互审',
+        goal: '请审阅发布方案',
+        memberIds: ['bot_1', 'bot_2', 'bot_3'],
+        mode: 'manual',
+        turnLimit: 6,
+        clientRequestId: 'ios_roomcreate_abc-123'
+      }
+    })
+  })
+
+  it('enforces member count, uniqueness, bot ID shape, text limits, mode, turn limit and request ID', () => {
+    expect(validateMobileRoomCreateInput(null)).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput([])).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({})).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: 'bot_1' })).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['bot_1'] })).toMatchObject({ ok: false, code: 'invalid_member_count' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7'] }))
+      .toMatchObject({ ok: false, code: 'invalid_member_count' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['bot_1', 'bot_1'] }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['bot_1', 2] }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['bot_1', ' bot_2'] }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['bot_1', ''] }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+
+    expect(validateMobileRoomCreateInput({
+      memberIds: ['b1', 'b2'],
+      title: '标'.repeat(MOBILE_ROOM_TITLE_MAX_CHARS + 1)
+    })).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({
+      memberIds: ['b1', 'b2'],
+      goal: 'g'.repeat(MOBILE_ROOM_GOAL_MAX_CHARS + 1)
+    })).toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], title: 42 }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+    expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], goal: null }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+
+    expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], mode: 'coordinator' }))
+      .toMatchObject({ ok: false, code: 'invalid_request' })
+    for (const turnLimit of [0, 25, 1.5, Number.NaN, '8']) {
+      expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], turnLimit }))
+        .toMatchObject({ ok: false, code: 'invalid_request' })
+    }
+    for (const clientRequestId of ['', 'has space', 'slash/id', 'x'.repeat(129)]) {
+      expect(validateMobileRoomCreateInput({ memberIds: ['b1', 'b2'], clientRequestId }))
+        .toMatchObject({ ok: false, code: 'invalid_request' })
+    }
   })
 })

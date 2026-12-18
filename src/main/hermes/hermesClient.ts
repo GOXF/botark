@@ -86,6 +86,12 @@ interface ActiveRunState {
 
 const activeRuns = new Map<string, ActiveRunState>()
 
+const HERMES_CONNECT_TIMEOUT_MS = 45_000
+const HERMES_STREAM_IDLE_TIMEOUT_MS = 90_000
+const HERMES_STREAM_MAX_TURN_MS = 10 * 60_000
+const MAX_HERMES_ERROR_BODY_BYTES = 64 * 1024
+const MAX_HERMES_JSON_BODY_BYTES = 8 * 1024 * 1024
+
 function isLoopbackUrl(urlStr: string): boolean {
   try {
     const host = new URL(urlStr).hostname.toLowerCase()
@@ -124,8 +130,85 @@ function buildAuthHeaders(apiKey?: string, extra?: Record<string, string>): Reco
   return headers
 }
 
-async function readErrorMessage(res: Response): Promise<{ message: string; code?: string; body?: unknown }> {
-  const text = await res.text().catch(() => '')
+async function readBoundedBodyText(
+  res: Response,
+  opts: { maxBytes: number; signal?: AbortSignal; startedAtMs?: number }
+): Promise<{ text: string; truncated: boolean; timedOut?: 'idle' | 'total' }> {
+  if (!res.body) return { text: '', truncated: false }
+  const contentLength = Number(res.headers.get('content-length'))
+  if (Number.isFinite(contentLength) && contentLength > opts.maxBytes) {
+    await res.body.cancel().catch(() => undefined)
+    return { text: '', truncated: true }
+  }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  const idle = new AbortController()
+  const total = new AbortController()
+  const { signal } = opts
+  const streamSignal = signal
+    ? AbortSignal.any([signal, idle.signal, total.signal])
+    : AbortSignal.any([idle.signal, total.signal])
+  const totalTimer = setTimeout(
+    () => total.abort(),
+    Math.max(1, HERMES_STREAM_MAX_TURN_MS - (Date.now() - (opts.startedAtMs ?? Date.now())))
+  )
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const resetIdle = () => {
+    clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => idle.abort(), HERMES_STREAM_IDLE_TIMEOUT_MS)
+  }
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  streamSignal.addEventListener('abort', cancel, { once: true })
+  resetIdle()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const timedOutReason = (): 'idle' | 'total' | undefined =>
+    signal?.aborted ? undefined : idle.signal.aborted ? 'idle' : total.signal.aborted ? 'total' : undefined
+  try {
+    signal?.throwIfAborted()
+    while (true) {
+      const { value, done } = await reader.read()
+      signal?.throwIfAborted()
+      const timedOut = timedOutReason()
+      if (timedOut) return { text: '', truncated: true, timedOut }
+      if (done) break
+      resetIdle()
+      if (size + value.byteLength > opts.maxBytes) {
+        chunks.push(value.subarray(0, opts.maxBytes - size))
+        let text = ''
+        for (const part of chunks) text += decoder.decode(part, { stream: true })
+        return { text: text + decoder.decode(), truncated: true }
+      }
+      chunks.push(value)
+      size += value.byteLength
+    }
+    let text = ''
+    for (const part of chunks) text += decoder.decode(part, { stream: true })
+    return { text: text + decoder.decode(), truncated: false }
+  } catch (error) {
+    signal?.throwIfAborted()
+    const timedOut = timedOutReason()
+    if (timedOut) return { text: '', truncated: true, timedOut }
+    return { text: '', truncated: false }
+  } finally {
+    clearTimeout(idleTimer)
+    clearTimeout(totalTimer)
+    streamSignal.removeEventListener('abort', cancel)
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+async function readErrorMessage(
+  res: Response,
+  signal?: AbortSignal,
+  startedAtMs?: number
+): Promise<{ message: string; code?: string; body?: unknown }> {
+  const { text } = await readBoundedBodyText(res, {
+    maxBytes: MAX_HERMES_ERROR_BODY_BYTES,
+    signal,
+    startedAtMs
+  })
   if (!text) return { message: `Hermes HTTP ${res.status}` }
   try {
     const parsed = JSON.parse(text) as Record<string, unknown>
@@ -181,7 +264,7 @@ async function hermesJsonRequest<T = unknown>(args: {
     )
     args.signal?.throwIfAborted()
     if (!res.ok) {
-      const err = await readErrorMessage(res)
+      const err = await readErrorMessage(res, timeoutController.signal)
       throw new HermesApiError(err.message, res.status, err.code, err.body)
     }
     const text = await res.text()
@@ -955,26 +1038,74 @@ export interface HermesSendResult {
   media?: MuseMediaPartView[]
 }
 
+async function openHermesStream(
+  accountId: string,
+  url: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  explicitFetch?: typeof fetch
+): Promise<Response> {
+  const connectTimeout = new AbortController()
+  const timer = setTimeout(() => connectTimeout.abort(), HERMES_CONNECT_TIMEOUT_MS)
+  try {
+    return await fetchForAccount(accountId, url, {
+      ...init,
+      signal: AbortSignal.any([signal, connectTimeout.signal])
+    }, explicitFetch)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (connectTimeout.signal.aborted) {
+      throw new HermesApiError('Hermes 连接超时（45 秒未响应），请检查网络或网关状态', 504, 'connect_timeout')
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function readHermesStream(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
-  handle: (frame: ParsedSseFrame) => boolean
+  handle: (frame: ParsedSseFrame) => boolean,
+  startedAtMs = Date.now()
 ): Promise<void> {
   const reader = body.getReader()
   const decoder = new TextDecoder()
   const parser = new SseParser()
+  const idle = new AbortController()
+  const total = new AbortController()
+  const streamSignal = AbortSignal.any([signal, idle.signal, total.signal])
+  const totalTimer = setTimeout(() => total.abort(), Math.max(1, HERMES_STREAM_MAX_TURN_MS - (Date.now() - startedAtMs)))
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const resetIdle = () => {
+    clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => idle.abort(), HERMES_STREAM_IDLE_TIMEOUT_MS)
+  }
+  const throwIfTimedOut = () => {
+    if (signal.aborted || (!idle.signal.aborted && !total.signal.aborted)) return
+    throw new HermesApiError(
+      idle.signal.aborted
+        ? 'Hermes 流式响应超时（90 秒未收到数据），请重试'
+        : 'Hermes 运行超过 10 分钟上限，已停止等待',
+      504,
+      idle.signal.aborted ? 'stream_idle_timeout' : 'turn_timeout'
+    )
+  }
   let cancelled = false
   const cancel = () => {
     if (cancelled) return
     cancelled = true
     void reader.cancel().catch(() => undefined)
   }
-  signal.addEventListener('abort', cancel, { once: true })
+  streamSignal.addEventListener('abort', cancel, { once: true })
+  resetIdle()
   try {
     signal.throwIfAborted()
     while (true) {
       const { value, done } = await reader.read()
       signal.throwIfAborted()
+      throwIfTimedOut()
+      if (!done) resetIdle()
       const chunk = done ? decoder.decode() : decoder.decode(value, { stream: true })
       for (const frame of parser.frames(chunk)) {
         if (handle(frame)) return
@@ -984,8 +1115,13 @@ async function readHermesStream(
     for (const frame of parser.flush()) {
       if (handle(frame)) return
     }
+  } catch (error) {
+    throwIfTimedOut()
+    throw error
   } finally {
-    signal.removeEventListener('abort', cancel)
+    clearTimeout(idleTimer)
+    clearTimeout(totalTimer)
+    streamSignal.removeEventListener('abort', cancel)
     cancel()
     reader.releaseLock()
   }
@@ -1064,6 +1200,15 @@ function streamFailure(payload: Record<string, unknown>): HermesApiError {
   return new HermesApiError(summary || 'Hermes run failed', 502, 'run_failed')
 }
 
+function throwIfFinishReasonFailed(rawReason: unknown, payload: Record<string, unknown>): void {
+  if (typeof rawReason !== 'string') return
+  const reason = rawReason.trim().toLowerCase()
+  if (reason === 'error' || reason === 'failed') throw streamFailure(payload)
+  if (reason === 'cancelled' || reason === 'canceled' || reason === 'interrupted') {
+    throw new HermesApiError('Hermes 已取消运行', 0, 'aborted')
+  }
+}
+
 export async function streamNativeSessionTurn(args: {
   accountId: string
   baseUrl: string
@@ -1087,7 +1232,8 @@ export async function streamNativeSessionTurn(args: {
     state.sessionId = args.sessionId
   }
 
-  const res = await fetchForAccount(
+  const startedAtMs = Date.now()
+  const res = await openHermesStream(
     args.accountId,
     url,
     {
@@ -1097,16 +1243,16 @@ export async function streamNativeSessionTurn(args: {
         Accept: 'text/event-stream',
         'X-Hermes-Session-Key': args.sessionKey
       }),
-      body: JSON.stringify(body),
-      signal
+      body: JSON.stringify(body)
     },
+    signal,
     args.fetchImpl
   )
 
   signal.throwIfAborted()
   if (!res.ok) {
     if (state) state.dispatched = false
-    const err = await readErrorMessage(res)
+    const err = await readErrorMessage(res, signal, startedAtMs)
     throw new HermesApiError(err.message, res.status, err.code, err.body)
   }
 
@@ -1261,7 +1407,7 @@ export async function streamNativeSessionTurn(args: {
         break
     }
     return false
-  })
+  }, startedAtMs)
 
   signal.throwIfAborted()
   if (!terminal && completedText === undefined) {
@@ -1296,7 +1442,8 @@ export async function streamOpenAICompatTurn(args: {
   signal.throwIfAborted()
   const state = streamRunState(args.accountId, args.controller)
   if (state) state.dispatched = true
-  const res = await fetchForAccount(
+  const startedAtMs = Date.now()
+  const res = await openHermesStream(
     args.accountId,
     url,
     {
@@ -1311,16 +1458,16 @@ export async function streamOpenAICompatTurn(args: {
         model: args.model?.trim() || 'hermes-agent',
         stream: true,
         messages: [{ role: 'user', content: args.userContent }]
-      }),
-      signal
+      })
     },
+    signal,
     args.fetchImpl
   )
 
   signal.throwIfAborted()
   if (!res.ok) {
     if (state) state.dispatched = false
-    const err = await readErrorMessage(res)
+    const err = await readErrorMessage(res, signal, startedAtMs)
     throw new HermesApiError(err.message, res.status, err.code, err.body)
   }
 
@@ -1336,11 +1483,32 @@ export async function streamOpenAICompatTurn(args: {
 
   // Non-streaming JSON fallback if server returned application/json
   if (contentType.includes('application/json')) {
-    const json = (await res.json()) as Record<string, unknown>
+    const { text: jsonText, truncated, timedOut } = await readBoundedBodyText(res, {
+      maxBytes: MAX_HERMES_JSON_BODY_BYTES,
+      signal,
+      startedAtMs
+    })
     signal.throwIfAborted()
+    if (timedOut) {
+      throw new HermesApiError(
+        timedOut === 'idle'
+          ? 'Hermes 流式响应超时（90 秒未收到数据），请重试'
+          : 'Hermes 运行超过 10 分钟上限，已停止等待',
+        504,
+        timedOut === 'idle' ? 'stream_idle_timeout' : 'turn_timeout'
+      )
+    }
+    if (truncated) throw new HermesApiError('Hermes JSON 响应超过大小限制', 502, 'response_too_large')
+    let json: Record<string, unknown>
+    try {
+      json = JSON.parse(jsonText) as Record<string, unknown>
+    } catch {
+      throw new HermesApiError('Hermes 返回了无效的 JSON 响应', 502, 'invalid_json')
+    }
     if (json['error']) throw streamFailure(json)
-    if (typeof json['id'] === 'string' && json['id']) messageId = `hermes_${json['id']}`
     const choices = Array.isArray(json['choices']) ? (json['choices'] as Array<Record<string, unknown>>) : []
+    throwIfFinishReasonFailed(choices[0]?.['finish_reason'], json)
+    if (typeof json['id'] === 'string' && json['id']) messageId = `hermes_${json['id']}`
     const msg = (choices[0]?.['message'] as Record<string, unknown> | undefined) ?? {}
     const rawText = contentToText(msg['content'])
     const { text, media } = extractInlineDataUrlImages(rawText)
@@ -1349,8 +1517,12 @@ export async function streamOpenAICompatTurn(args: {
   }
 
   const accumulated = new HermesStreamText()
+  let terminal = false
   await readHermesStream(res.body, signal, ({ event, data }) => {
-    if (data === '[DONE]') return true
+    if (data === '[DONE]') {
+      terminal = true
+      return true
+    }
     const parsed = parseStreamEvent(data)
     const type = event === 'message' ? parsed['type'] ?? parsed['event'] : event
     if (type === 'run.failed' || type === 'error' || parsed['error']) throw streamFailure(parsed)
@@ -1365,7 +1537,10 @@ export async function streamOpenAICompatTurn(args: {
       recordApproval(state, runId || '', parsed, args.callbacks)
       return false
     }
-    if (type === 'run.completed' || type === 'done') return true
+    if (type === 'run.completed' || type === 'done') {
+      terminal = true
+      return true
+    }
     if (typeof parsed['id'] === 'string' && parsed['id']) messageId = `hermes_${parsed['id']}`
     const choices = Array.isArray(parsed['choices']) ? (parsed['choices'] as Array<Record<string, unknown>>) : []
     const delta = choices[0]?.['delta'] as Record<string, unknown> | undefined
@@ -1373,10 +1548,16 @@ export async function streamOpenAICompatTurn(args: {
       accumulated.append(delta['content'])
       args.callbacks.onDelta({ messageId, sessionId: effectiveSessionId, text: accumulated.preview(), done: false })
     }
-    return typeof choices[0]?.['finish_reason'] === 'string' && Boolean(choices[0]['finish_reason'])
-  })
+    throwIfFinishReasonFailed(choices[0]?.['finish_reason'], parsed)
+    const finished = typeof choices[0]?.['finish_reason'] === 'string' && Boolean(choices[0]['finish_reason'])
+    if (finished) terminal = true
+    return finished
+  }, startedAtMs)
 
   signal.throwIfAborted()
+  if (!terminal) {
+    throw new HermesApiError('Hermes 流式连接在运行完成前关闭', 502, 'stream_incomplete')
+  }
   const { text, media } = extractInlineDataUrlImages(accumulated.raw)
   const result = { messageId, sessionId: effectiveSessionId, text, media: media.length ? media : undefined }
   args.callbacks.onDelta({ ...result, done: true })

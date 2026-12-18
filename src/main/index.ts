@@ -41,6 +41,8 @@ import { registerCueIpc } from './cue/cueIpc'
 import { findCueCallbackArg, handleCueDesktopCallbackUrl } from './cue/cueDesktopHandoff'
 import { stopCueAccountWatch } from './cue/cueWatchManager'
 import { registerGeminiIpc, disposeGeminiIpc } from './gemini/geminiIpc'
+import { registerGeminiWebIpc } from './gemini-web/geminiWebIpc'
+import { cancelAllGeminiWebRuns } from './gemini-web/geminiWebClient'
 import { registerDsBotIpc } from './dsbot/dsBotIpc'
 import { registerExternalIpc, disposeExternalIpc } from './external/externalIpc'
 import { registerOrcaIpc, cancelAllOrcaRuns } from './orca/orcaIpc'
@@ -346,6 +348,7 @@ app.on('before-quit', (event) => {
   cancelAllAntigravityRuns('*')
   disposeGeminiIpc()
   disposeExternalIpc()
+  cancelAllGeminiWebRuns('*')
   cancelAllDsBotRuns('*')
   cancelAllOrcaRuns('*')
   stopCueAccountWatch('*')
@@ -410,6 +413,7 @@ app.whenReady().then(async () => {
   registerAntigravityIpc()
   registerCueIpc()
   registerGeminiIpc(() => mainWindow)
+  registerGeminiWebIpc()
   registerDsBotIpc()
   registerExternalIpc(() => mainWindow) // GOXF 外部成员
   registerOrcaIpc(() => mainWindow)

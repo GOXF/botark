@@ -64,6 +64,7 @@ import com.qybaihe.botark.ui.screens.ChatScreen
 import com.qybaihe.botark.ui.screens.LocalChatDrafts
 import com.qybaihe.botark.service.ChatDraftStore
 import java.io.File
+import com.qybaihe.botark.ui.screens.CreateRoomSheet
 import com.qybaihe.botark.ui.screens.QRScannerSheet
 import com.qybaihe.botark.ui.screens.RoomChatScreen
 import com.qybaihe.botark.ui.screens.RoomsScreen
@@ -168,12 +169,17 @@ private fun BotArkRoot(
     var showScanner by remember { mutableStateOf(false) }
     var showMcp by remember { mutableStateOf(false) }
     val mcpUi by viewModel.mcp.state.collectAsState()
+    var showCreateRoom by remember { mutableStateOf(false) }
     var showAddHermes by remember { mutableStateOf(false) }
     var showAddPicker by remember { mutableStateOf(false) }
     var pendingWebPlatform by remember { mutableStateOf<PlatformId?>(null) }
 
     val handlePickPlatform: (PlatformId) -> Unit = { platform ->
-        if (platform == PlatformId.HERMES) {
+        // Orca is desktop-configured and synced to the phone; it is excluded
+        // from the standalone picker and must never start a phone-side add flow.
+        if (platform == PlatformId.ORCA) {
+            // no-op
+        } else if (platform == PlatformId.HERMES) {
             showAddHermes = true
         } else {
             pendingWebPlatform = platform
@@ -242,7 +248,8 @@ private fun BotArkRoot(
                     state = state,
                     onOpenRoom = { activeRoomId = it },
                     onOpenScanner = { showScanner = true },
-                    onReconnect = { viewModel.reconnectDesktop() }
+                    onReconnect = { viewModel.reconnectDesktop() },
+                    onOpenCreateRoom = { showCreateRoom = true }
                 )
                 MainTab.APPROVALS -> ApprovalsScreen(
                     state = state,
@@ -297,6 +304,29 @@ private fun BotArkRoot(
                 viewModel.pair(uri) { showScanner = false }
             },
             onDismiss = { showScanner = false }
+        )
+    }
+
+    if (showCreateRoom) {
+        CreateRoomSheet(
+            state = state,
+            onCreate = { title, goal, memberIds, mode, turnLimit, clientRequestId, _, onError ->
+                viewModel.createRoom(
+                    title = title,
+                    goal = goal,
+                    memberIds = memberIds,
+                    mode = mode,
+                    turnLimit = turnLimit,
+                    clientRequestId = clientRequestId,
+                    onSuccess = { roomId ->
+                        showCreateRoom = false
+                        currentTab = MainTab.ROOMS
+                        activeRoomId = roomId
+                    },
+                    onError = onError
+                )
+            },
+            onDismiss = { if (!state.creatingRoom) showCreateRoom = false }
         )
     }
 

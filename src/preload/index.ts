@@ -25,6 +25,7 @@ import {
   DOT_CHANNELS,
   DS_BOT_CHANNELS,
   GEMINI_CHANNELS,
+  GEMINI_WEB_CHANNELS,
   GROK_CHANNELS,
   HARK_CHANNELS,
   HERMES_CHANNELS,
@@ -38,6 +39,7 @@ import {
   type CueMainEvent,
   type DotMainEvent,
   type DsBotMainEvent,
+  type GeminiWebMainEvent,
   type GrokMainEvent,
   type HarkMainEvent,
   type HermesMainEvent,
@@ -48,6 +50,8 @@ import {
 import {
   MOBILE_SYNC_CHANNELS,
   type MobileRelayCommand,
+  type MobileRoomCreateCommand,
+  type MobileRoomCreateResult,
   type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
@@ -332,6 +336,22 @@ const bridge: BotHubBridge = {
       return () => ipcRenderer.removeListener(ANTIGRAVITY_CHANNELS.event, handler)
     }
   },
+  geminiWeb: {
+    openLogin: (request) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.openLogin, request),
+    cancelLogin: (accountId) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.cancelLogin, accountId),
+    importCredentials: (request) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.importCredentials, request),
+    clearAuth: (accountId) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.clearAuth, accountId),
+    authStatus: (accountId) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.authStatus, accountId),
+    listAccounts: () => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.listAccounts),
+    sendMessage: (request) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.sendMessage, request),
+    cancelRun: (accountId) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.cancelRun, accountId),
+    rpc: (request) => ipcRenderer.invoke(GEMINI_WEB_CHANNELS.rpc, request),
+    onEvent: (listener) => {
+      const handler = (_event: unknown, payload: GeminiWebMainEvent) => listener(payload)
+      ipcRenderer.on(GEMINI_WEB_CHANNELS.event, handler)
+      return () => ipcRenderer.removeListener(GEMINI_WEB_CHANNELS.event, handler)
+    }
+  },
   cue: {
     openLogin: (request) => ipcRenderer.invoke(CUE_CHANNELS.openLogin, request),
     cancelLogin: (accountId) => ipcRenderer.invoke(CUE_CHANNELS.cancelLogin, accountId),
@@ -478,6 +498,19 @@ const bridge: BotHubBridge = {
       }
       ipcRenderer.on(MOBILE_SYNC_CHANNELS.sendRoomCommand, handler)
       return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.sendRoomCommand, handler)
+    },
+    onCreateRoomCommand: (listener) => {
+      const handler = (_event: unknown, requestId: string, command: MobileRoomCreateCommand) => {
+        let result: MobileRoomCreateResult
+        try {
+          result = listener(command)
+        } catch {
+          result = { ok: false, status: 503, code: 'unavailable', message: 'Desktop could not create the room' }
+        }
+        ipcRenderer.send(MOBILE_SYNC_CHANNELS.createRoomCommandResult, requestId, result)
+      }
+      ipcRenderer.on(MOBILE_SYNC_CHANNELS.createRoomCommand, handler)
+      return () => ipcRenderer.removeListener(MOBILE_SYNC_CHANNELS.createRoomCommand, handler)
     },
     onQuery: (listener) => {
       const handler = (_event: unknown, requestId: string, query: Parameters<typeof listener>[0]) => {

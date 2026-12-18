@@ -171,6 +171,152 @@ describe('hermesClient protocol helpers', () => {
     expect(onDelta.mock.calls.map(([delta]) => delta.done)).toEqual([false])
   })
 
+  it('rejects an OpenAI-compatible SSE stream that closes before [DONE] or finish_reason', async () => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"id":"chatcmpl_cut","choices":[{"delta":{"content":"truncated"}}]}\n\n'))
+        controller.close()
+      }
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+    const onDelta = vi.fn()
+    await expect(streamOpenAICompatTurn({
+      accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+      sessionKey: 'fixture', userContent: 'Hello',
+      controller: new AbortController(), callbacks: { onDelta }, fetchImpl: async () => response
+    })).rejects.toMatchObject({ name: 'HermesApiError', code: 'stream_incomplete', status: 502 })
+    expect(onDelta).not.toHaveBeenCalledWith(expect.objectContaining({ done: true }))
+  })
+
+  it.each([streamNativeSessionTurn, streamOpenAICompatTurn])('bounds stalled response headers and silent SSE streams (%s)', async (stream) => {
+    vi.useFakeTimers()
+    try {
+      const stalledHeaders = stream({
+        accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+        sessionId: 'session', sessionKey: 'fixture', userContent: 'Hello',
+        controller: new AbortController(), callbacks: { onDelta: vi.fn() },
+        fetchImpl: (_input, init) => new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        })
+      })
+      const headersRejected = expect(stalledHeaders).rejects.toMatchObject({ name: 'HermesApiError', code: 'connect_timeout' })
+      await vi.advanceTimersByTimeAsync(46_000)
+      await headersRejected
+
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('event: run.started\ndata: {"run_id":"run_1"}\n\n'))
+        }
+      })
+      const silent = stream({
+        accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+        sessionId: 'session', sessionKey: 'fixture', userContent: 'Hello',
+        controller: new AbortController(), callbacks: { onDelta: vi.fn() },
+        fetchImpl: async () => new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      })
+      const idleRejected = expect(silent).rejects.toMatchObject({ name: 'HermesApiError', code: 'stream_idle_timeout' })
+      await vi.advanceTimersByTimeAsync(121_000)
+      await idleRejected
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('caps oversized error bodies without reading unbounded bytes and preserves the HTTP status', async () => {
+    let pulledChunks = 0
+    const cancel = vi.fn()
+    const chunk = new Uint8Array(64 * 1024).fill(0x78)
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulledChunks += 1
+        controller.enqueue(chunk)
+      },
+      cancel
+    })
+    await expect(streamNativeSessionTurn({
+      accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+      sessionId: 'session', sessionKey: 'fixture', userContent: 'Hello',
+      controller: new AbortController(), callbacks: { onDelta: vi.fn() },
+      fetchImpl: async () => new Response(body, { status: 502 })
+    })).rejects.toMatchObject({ name: 'HermesApiError', status: 502 })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(pulledChunks * chunk.byteLength).toBeLessThanOrEqual(1024 * 1024)
+  })
+
+  it('caps oversized non-SSE JSON fallback bodies and bounds stalled error/JSON body reads', async () => {
+    let pulledChunks = 0
+    const cancel = vi.fn()
+    const chunk = new TextEncoder().encode(' '.repeat(64 * 1024))
+    const hugeJson = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulledChunks += 1
+        controller.enqueue(chunk)
+      },
+      cancel
+    })
+    await expect(streamOpenAICompatTurn({
+      accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+      sessionKey: 'fixture', userContent: 'Hello',
+      controller: new AbortController(), callbacks: { onDelta: vi.fn() },
+      fetchImpl: async () => new Response(hugeJson, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'Content-Length': String(64 * 1024 * 1024) }
+      })
+    })).rejects.toMatchObject({ name: 'HermesApiError', code: 'response_too_large' })
+    expect(pulledChunks).toBeLessThanOrEqual(1)
+    expect(cancel).toHaveBeenCalledOnce()
+
+    vi.useFakeTimers()
+    try {
+      const stalledErrorBody = new ReadableStream<Uint8Array>({ start() { /* never emits */ } })
+      const pending = streamOpenAICompatTurn({
+        accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+        sessionKey: 'fixture', userContent: 'Hello',
+        controller: new AbortController(), callbacks: { onDelta: vi.fn() },
+        fetchImpl: async () => new Response(stalledErrorBody, { status: 500 })
+      })
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'HermesApiError', status: 500 })
+      await vi.advanceTimersByTimeAsync(121_000)
+      await rejected
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['error', 'cancelled', 'canceled', 'interrupted'])('treats OpenAI finish_reason %s as a failure rather than a normal reply', async (finishReason) => {
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(
+          `data: {"id":"chatcmpl_fail","choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n` +
+          `data: {"id":"chatcmpl_fail","choices":[{"delta":{},"finish_reason":"${finishReason}"}]}\n\n` +
+          'data: [DONE]\n\n'
+        ))
+        controller.close()
+      }
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+    const onDelta = vi.fn()
+    await expect(streamOpenAICompatTurn({
+      accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+      sessionKey: 'fixture', userContent: 'Hello',
+      controller: new AbortController(), callbacks: { onDelta }, fetchImpl: async () => response
+    })).rejects.toMatchObject({
+      name: 'HermesApiError',
+      code: finishReason === 'error' ? 'run_failed' : 'aborted'
+    })
+    expect(onDelta).not.toHaveBeenCalledWith(expect.objectContaining({ done: true }))
+  })
+
+  it.each(['stop', 'length', 'tool_calls'])('keeps normal OpenAI finish_reason %s resolving cleanly', async (finishReason) => {
+    const response = new Response(
+      `data: {"id":"chatcmpl_ok","choices":[{"delta":{"content":"done"},"finish_reason":"${finishReason}"}]}\n\n`,
+      { headers: { 'Content-Type': 'text/event-stream' } }
+    )
+    await expect(streamOpenAICompatTurn({
+      accountId: 'fixture', baseUrl: 'http://127.0.0.1:8642',
+      sessionKey: 'fixture', userContent: 'Hello',
+      controller: new AbortController(), callbacks: { onDelta: vi.fn() }, fetchImpl: async () => response
+    })).resolves.toMatchObject({ text: 'done' })
+  })
+
   it('maps Hermes session transcript rows including tool calls', () => {
     const msgs = mapHermesTranscriptMessages([
       { id: 1, role: 'user', content: 'check disk', timestamp: 1700000000 },

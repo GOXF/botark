@@ -13,7 +13,6 @@ import {
 let target: Server
 let openProxy: Server
 let authProxy: Server
-let deadPort: number
 let targetUrl: string
 let openProxyUrl: string
 let authProxyUrlBase: string
@@ -74,10 +73,6 @@ beforeAll(async () => {
   authProxy.listen(0, '127.0.0.1')
   await once(authProxy, 'listening')
   authProxyUrlBase = `127.0.0.1:${(authProxy.address() as AddressInfo).port}`
-
-  // GOXF: port 1 is privileged and unused, so nothing (not even a parallel test) can grab it; a freed
-  // ephemeral port could be reused by another test file's proxy and answer 407 instead of refusing.
-  deadPort = 1
 })
 
 afterAll(async () => {
@@ -139,11 +134,18 @@ describe('proxy availability & latency health check', () => {
   })
 
   it('fails fast on connection refused and reports timeout cleanly', async () => {
-    const refused = await probeProxyUrl(`http://127.0.0.1:${deadPort}`, {
-      probeUrls: [`${targetUrl}/cdn-cgi/trace`, `${targetUrl}/generate_204`]
+    const refusedFetch = vi.fn(async () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { code: 'ECONNREFUSED' })
+      })
+    })
+    const refused = await probeProxyUrl('http://127.0.0.1:9', {
+      probeUrls: [`${targetUrl}/cdn-cgi/trace`, `${targetUrl}/generate_204`],
+      fetchImpl: refusedFetch
     })
     expect(refused.ok).toBe(false)
     expect(refused.error).toContain('拒绝连接')
+    expect(refusedFetch).toHaveBeenCalledTimes(1)
 
     const timedOut = await probeProxyUrl(openProxyUrl, {
       probeUrls: [`${targetUrl}/slow`],

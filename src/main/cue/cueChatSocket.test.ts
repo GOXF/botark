@@ -238,6 +238,301 @@ describe('Cue native Engine.IO / Socket.IO chat client', () => {
     ).rejects.toThrow('Insufficient Cue credits')
   })
 
+  it('emits accepted when the agent starts or streams even if no user echo packet arrives', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+
+    wss.on('connection', (ws) => {
+      ws.send('0{"sid":"eio_no_echo"}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{"sid":"sio_no_echo"}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        if (payload.type !== 'user_message') return
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        // Server never echoes the user message back; it starts running, streams a partial delta, then errors.
+        emit({ type: 'statusUpdate', agentStatus: 'running' })
+        emit({ type: 'chatDelta', sender: 'assistant', targetEventId: 'partial_1', delta: { content: 'Working on it' } })
+        ws.send(encodeSocketIoEvent('message', {
+          type: 'agent_error', sessionId: payload.sessionId, message: 'Agent crashed mid-turn'
+        }))
+      })
+    })
+
+    await expect(
+      sendCueNativeMessage({
+        accountId: 'acc_no_echo',
+        sessionId: 'sess_no_echo',
+        requestId: 'req_no_echo',
+        text: 'run',
+        wsBaseUrl: `http://127.0.0.1:${port}`,
+        timeoutMs: 2_000
+      })
+    ).rejects.toThrow('Agent crashed mid-turn')
+    expect(watchEvents).toContainEqual(expect.objectContaining({
+      type: 'accepted', accountId: 'acc_no_echo', sessionId: 'sess_no_echo', requestId: 'req_no_echo'
+    }))
+  })
+
+  it.each(['stale-timestamped', 'untimestamped-status'] as const)('does not mark a turn accepted or stream join_session replays (%s) before agent_error 4001', async (mode) => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+    const staleTs = Date.now() - 120_000
+
+    wss.on('connection', (ws) => {
+      ws.send('0{"sid":"eio_replay_guard"}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{"sid":"sio_replay_guard"}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        if (payload.type === 'join_session') {
+          // Replays from a session already running on web/mobile, followed by historical events.
+          emit({
+            type: 'statusUpdate',
+            agentStatus: 'running',
+            ...(mode === 'stale-timestamped' ? { timestamp: staleTs } : {})
+          })
+          emit({ type: 'toolUsed', id: 'replay_tool', tool: 'browser', title: 'Old tool', ...(mode === 'stale-timestamped' ? { timestamp: staleTs } : {}) })
+          emit({ type: 'liveStatus', title: 'Old live status' })
+          emit({ type: 'chatDelta', sender: 'assistant', targetEventId: 'replay_msg', delta: { content: 'Old delta' } })
+          emit({ type: 'chat', sender: 'assistant', id: 'replay_old_chat', content: 'Old untimestamped reply' })
+          return
+        }
+        if (payload.type === 'user_message') {
+          setTimeout(() => {
+            ws.send(encodeSocketIoEvent('message', {
+              type: 'agent_error', sessionId: payload.sessionId, code: 4001, message: 'Insufficient Cue credits'
+            }))
+          }, 10)
+        }
+      })
+    })
+
+    await expect(
+      sendCueNativeMessage({
+        accountId: 'acc_replay_guard',
+        sessionId: 'sess_replay_guard',
+        requestId: 'req_replay_guard',
+        text: 'run',
+        wsBaseUrl: `http://127.0.0.1:${port}`,
+        timeoutMs: 2_000
+      })
+    ).rejects.toThrow('Insufficient Cue credits')
+    expect(watchEvents.some((ev) => (ev as { type?: string }).type === 'accepted')).toBe(false)
+    expect(watchEvents.some((ev) => (ev as { type?: string }).type === 'stream')).toBe(false)
+  })
+
+  it('does not settle an empty turn on a replayed untimestamped running -> stopped before agent_error 4001', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+
+    wss.on('connection', (ws) => {
+      ws.send('0{"sid":"eio_replay_empty"}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{"sid":"sio_replay_empty"}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        if (payload.type === 'join_session') {
+          emit({ type: 'statusUpdate', agentStatus: 'running' })
+          emit({ type: 'statusUpdate', agentStatus: 'stopped' })
+          return
+        }
+        if (payload.type === 'user_message') {
+          setTimeout(() => {
+            ws.send(encodeSocketIoEvent('message', {
+              type: 'agent_error', sessionId: payload.sessionId, code: 4001, message: 'Insufficient Cue credits'
+            }))
+          }, 15)
+        }
+      })
+    })
+
+    await expect(
+      sendCueNativeMessage({
+        accountId: 'acc_replay_empty',
+        sessionId: 'sess_replay_empty',
+        requestId: 'req_replay_empty',
+        text: 'run',
+        wsBaseUrl: `http://127.0.0.1:${port}`,
+        timeoutMs: 2_000
+      })
+    ).rejects.toThrow('Insufficient Cue credits')
+    expect(watchEvents.some((ev) => (ev as { type?: string }).type === 'accepted')).toBe(false)
+  })
+
+  it('does not settle an empty warm-session turn on unverified untimestamped running -> stopped before agent_error', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+    let turnCount = 0
+
+    wss.on('connection', (ws) => {
+      ws.send('0{}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        if (payload.type !== 'user_message') return
+        turnCount += 1
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        if (turnCount === 1) {
+          emit({ type: 'chat', sender: 'user', id: (payload as { id?: string }).id })
+          emit({ type: 'chat', sender: 'assistant', id: 'warm_ok', content: 'ok', timestamp: Date.now() })
+          emit({ type: 'statusUpdate', agentStatus: 'stopped', timestamp: Date.now() })
+          return
+        }
+        // Already-joined session: unverified untimestamped statuses must not settle an empty turn.
+        emit({ type: 'statusUpdate', agentStatus: 'running' })
+        emit({ type: 'statusUpdate', agentStatus: 'stopped' })
+        setTimeout(() => {
+          ws.send(encodeSocketIoEvent('message', {
+            type: 'agent_error', sessionId: payload.sessionId, code: 4001, message: 'Insufficient Cue credits'
+          }))
+        }, 15)
+      })
+    })
+
+    const opts = {
+      accountId: 'acc_warm_empty', sessionId: 'sess_warm_empty',
+      wsBaseUrl: `http://127.0.0.1:${port}`, timeoutMs: 2_000
+    }
+    await expect(sendCueNativeMessage({ ...opts, text: 'first' })).resolves.toMatchObject({ reply: { id: 'warm_ok' } })
+    await expect(sendCueNativeMessage({ ...opts, requestId: 'req_warm_empty', text: 'second' }))
+      .rejects.toThrow('Insufficient Cue credits')
+    expect(watchEvents.some((ev) => (ev as { requestId?: string }).requestId === 'req_warm_empty' && (ev as { type?: string }).type === 'accepted')).toBe(false)
+  })
+
+  it.each([60, 300])('drains cold join_session replays delayed by %ims RTT before sending user_message, while warm sends do not wait', async (joinDelayMs) => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+    const timers = new Set<ReturnType<typeof setTimeout>>()
+    const later = (fn: () => void, ms: number) => {
+      const t = setTimeout(() => { timers.delete(t); fn() }, ms)
+      timers.add(t)
+    }
+    let userMessages = 0
+    let secondSendReceivedAt = 0
+    let secondSendInitiatedAt = 0
+
+    wss.on('connection', (ws) => {
+      ws.send('0{"sid":"eio_delayed_replay"}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{"sid":"sio_delayed_replay"}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        if (payload.type === 'join_session') {
+          later(() => {
+            emit({ type: 'statusUpdate', agentStatus: 'running' })
+            emit({ type: 'toolUsed', id: 'late_tool', tool: 'browser', title: 'Old tool' })
+            emit({ type: 'liveStatus', title: 'Old live status' })
+            emit({ type: 'chatDelta', sender: 'assistant', targetEventId: 'late_msg', delta: { content: 'Old delta' } })
+            emit({ type: 'chat', sender: 'assistant', id: 'late_chat', content: 'Old reply' })
+          }, joinDelayMs)
+          return
+        }
+        if (payload.type === 'user_message') {
+          userMessages += 1
+          if (userMessages === 2) secondSendReceivedAt = Date.now()
+          later(() => {
+            ws.send(encodeSocketIoEvent('message', {
+              type: 'agent_error', sessionId: payload.sessionId, code: 4001, message: 'Insufficient Cue credits'
+            }))
+          }, joinDelayMs)
+        }
+      })
+    })
+
+    const opts = {
+      accountId: 'acc_delayed_replay', sessionId: 'sess_delayed_replay',
+      wsBaseUrl: `http://127.0.0.1:${port}`, timeoutMs: 3_000
+    }
+    try {
+      await expect(sendCueNativeMessage({ ...opts, requestId: 'req_delayed_1', text: 'first' }))
+        .rejects.toThrow('Insufficient Cue credits')
+      expect(watchEvents.some((ev) => (ev as { type?: string }).type === 'accepted')).toBe(false)
+      expect(watchEvents.some((ev) => (ev as { type?: string }).type === 'stream')).toBe(false)
+
+      // The session is now warm (already joined); sending must not wait on a cold-join drain.
+      secondSendInitiatedAt = Date.now()
+      await expect(sendCueNativeMessage({ ...opts, requestId: 'req_delayed_2', text: 'second' }))
+        .rejects.toThrow('Insufficient Cue credits')
+      expect(secondSendReceivedAt - secondSendInitiatedAt).toBeLessThan(100)
+    } finally {
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
+    }
+  })
+
+  it('marks a fresh-timestamped post-send running frame accepted even without a user echo', async () => {
+    const wss = new WebSocketServer({ port: 0 })
+    servers.push(wss)
+    const port = (wss.address() as AddressInfo).port
+
+    wss.on('connection', (ws) => {
+      ws.send('0{}')
+      ws.on('message', (data) => {
+        const packet = parseSocketIoPacket(data.toString())
+        if (packet.kind === 'connect') {
+          ws.send('40{}')
+          return
+        }
+        if (packet.kind !== 'event') return
+        const payload = packet.payload as { type: string; sessionId: string }
+        if (payload.type !== 'user_message') return
+        const emit = (event: object) =>
+          ws.send(encodeSocketIoEvent('message', { type: 'event', sessionId: payload.sessionId, event }))
+        emit({ type: 'statusUpdate', agentStatus: 'running', timestamp: Date.now() })
+        emit({ type: 'chat', sender: 'assistant', id: 'fresh_reply', content: 'Done', timestamp: Date.now() })
+        emit({ type: 'statusUpdate', agentStatus: 'stopped', timestamp: Date.now() })
+      })
+    })
+
+    const result = await sendCueNativeMessage({
+      accountId: 'acc_fresh_ts',
+      sessionId: 'sess_fresh_ts',
+      requestId: 'req_fresh_ts',
+      text: 'hi',
+      wsBaseUrl: `http://127.0.0.1:${port}`,
+      timeoutMs: 2_000
+    })
+    expect(result.reply?.text).toBe('Done')
+    expect(watchEvents).toContainEqual(expect.objectContaining({
+      type: 'accepted', accountId: 'acc_fresh_ts', sessionId: 'sess_fresh_ts', requestId: 'req_fresh_ts'
+    }))
+  })
+
   it('registers one connection before proxy lookup and expires it when Engine.IO pings stop', async () => {
     let releaseProxy!: () => void
     createProxyAgent.mockImplementationOnce(() => new Promise((resolve) => { releaseProxy = () => resolve(undefined) }))
@@ -445,7 +740,7 @@ describe('Cue native Engine.IO / Socket.IO chat client', () => {
             encodeSocketIoEvent('message', {
               type: 'event',
               sessionId: payload.sessionId,
-              event: { type: 'chat', sender: 'assistant', id: 'after_cancel', content: '第二次回复' }
+              event: { type: 'chat', sender: 'assistant', id: 'after_cancel', content: '第二次回复', timestamp: Date.now() }
             })
           )
           ws.send(

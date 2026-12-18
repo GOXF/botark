@@ -8,6 +8,7 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
     case hermes = "hermes"
     case antigravity = "antigravity"
     case cue = "cue"
+    case orca = "orca"
 
     public var id: String { rawValue }
 
@@ -20,6 +21,7 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         case .hermes: return "Hermes"
         case .antigravity: return "Antigravity"
         case .cue: return "Cue (Manus)"
+        case .orca: return "Orca"
         }
     }
 
@@ -32,6 +34,7 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         case .hermes: return "Hermes"
         case .antigravity: return "Antigravity"
         case .cue: return "Cue"
+        case .orca: return "Orca"
         }
     }
 
@@ -44,11 +47,16 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         case .hermes: return "PlatformHermes"
         case .antigravity: return "PlatformAntigravity"
         case .cue: return "PlatformCue"
+        case .orca: return "PlatformOrca"
         }
     }
 
     public var supportsQuickNewSession: Bool {
         self == .metaMuse || self == .grok || self == .hermes || self == .antigravity
+    }
+
+    public var supportsCollabRooms: Bool {
+        self != .orca
     }
 
     public var defaultHomeUrl: String {
@@ -59,6 +67,7 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dot: return "https://chatgpt.com/dots"
         case .hark: return "https://app.hark.com"
         case .cue: return "https://cue.im"
+        case .orca: return "https://orca.dev/docs/bots"
         case .hermes: return ""
         }
     }
@@ -72,6 +81,7 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         case .hark: return String(localized: "Hark Personal Assistant")
         case .cue: return String(localized: "Manus Cue Personal Agent")
         case .hermes: return String(localized: "Open-Source SSE Gateway")
+        case .orca: return "Orca Desktop Agent"
         }
     }
 
@@ -79,6 +89,9 @@ public enum PlatformId: String, Codable, CaseIterable, Identifiable, Sendable {
         self == .hermes ? String(localized: "Direct Connection") : String(localized: "Standalone Sign-In")
     }
 
+    /// Standalone add-bot picker order. Orca is intentionally excluded: it is
+    /// configured on the desktop (via the `orca` CLI) and only synced to the
+    /// phone, so it must not be offered for on-device account creation.
     public static let pickerOrder: [PlatformId] = [
         .antigravity, .metaMuse, .grok, .dot, .hark, .cue, .hermes
     ]
@@ -601,6 +614,103 @@ public struct DirectHermesCredential: Codable, Identifiable, Equatable, Sendable
     }
 }
 
+public enum RoomReplyMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case auto
+    case manual
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .auto: return String(localized: "Auto Handoff")
+        case .manual: return String(localized: "Manual @")
+        }
+    }
+}
+
+public struct CreateRoomRequest: Encodable, Equatable, Sendable {
+    public static let minMembers = 2
+    public static let maxMembers = 6
+    public static let minTurnLimit = 1
+    public static let maxTurnLimit = 24
+    public static let defaultTurnLimit = 8
+    public static let titleMaxChars = 120
+    public static let goalMaxChars = 8_000
+
+    public let title: String?
+    public let goal: String?
+    public let memberIds: [String]
+    public let mode: String
+    public let turnLimit: Int
+    public let clientRequestId: String
+
+    public init(
+        title: String? = nil,
+        goal: String? = nil,
+        memberIds: [String],
+        mode: RoomReplyMode = .auto,
+        turnLimit: Int = CreateRoomRequest.defaultTurnLimit,
+        clientRequestId: String
+    ) {
+        let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedGoal = goal?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.title = trimmedTitle?.isEmpty == false ? trimmedTitle : nil
+        self.goal = trimmedGoal?.isEmpty == false ? trimmedGoal : nil
+        self.memberIds = memberIds
+        self.mode = mode.rawValue
+        self.turnLimit = turnLimit
+        self.clientRequestId = clientRequestId
+    }
+}
+
+public struct RoomCreateRequestTracker: Sendable {
+    private struct FormSignature: Hashable, Sendable {
+        let title: String
+        let goal: String
+        let memberIds: [String]
+        let mode: RoomReplyMode
+        let turnLimit: Int
+    }
+
+    private var idsBySignature: [FormSignature: String] = [:]
+
+    public init() {}
+
+    public static func makeClientRequestId() -> String {
+        "ios_roomcreate_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
+    }
+
+    public mutating func clientRequestId(
+        title: String,
+        goal: String,
+        memberIds: [String],
+        mode: RoomReplyMode,
+        turnLimit: Int
+    ) -> String {
+        let signature = FormSignature(
+            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+            goal: goal.trimmingCharacters(in: .whitespacesAndNewlines),
+            memberIds: memberIds,
+            mode: mode,
+            turnLimit: turnLimit
+        )
+        if let existing = idsBySignature[signature] {
+            return existing
+        }
+        let nextId = Self.makeClientRequestId()
+        idsBySignature[signature] = nextId
+        return nextId
+    }
+}
+
+public struct CreateRoomApiResponse: Decodable, Sendable {
+    public let ok: Bool
+    public let roomId: String?
+    public let room: SyncedRoom?
+    public let code: String?
+    public let message: String?
+}
+
 public struct PairedDesktopInfo: Codable, Equatable, Sendable {
     public var deviceId: String
     public var deviceToken: String
@@ -610,6 +720,29 @@ public struct PairedDesktopInfo: Codable, Equatable, Sendable {
     public var port: Int
     public var fingerprint: String
     public var pairedAtMs: Double
+    public var serverCapabilities: [String]?
+
+    public init(
+        deviceId: String,
+        deviceToken: String,
+        hostName: String,
+        activeHost: String,
+        candidateHosts: [String],
+        port: Int,
+        fingerprint: String,
+        pairedAtMs: Double,
+        serverCapabilities: [String]? = nil
+    ) {
+        self.deviceId = deviceId
+        self.deviceToken = deviceToken
+        self.hostName = hostName
+        self.activeHost = activeHost
+        self.candidateHosts = candidateHosts
+        self.port = port
+        self.fingerprint = fingerprint
+        self.pairedAtMs = pairedAtMs
+        self.serverCapabilities = serverCapabilities
+    }
 }
 
 public struct PairingPayload: Equatable, Sendable {
@@ -669,6 +802,7 @@ public struct PairApiResponse: Codable, Sendable {
     public let fp: String?
     public let snapshot: WorkspaceSnapshot?
     public let directCredentialsEnc: String?
+    public let capabilities: [String]?
 }
 
 public struct OfflineSyncOuterBundle: Codable, Sendable {
@@ -702,4 +836,5 @@ public struct MobileWsEnvelope: Codable, Sendable {
     public let status: ConnectionStatus?
     public let detail: String?
     public let pending: [SyncedApproval]?
+    public let capabilities: [String]?
 }
