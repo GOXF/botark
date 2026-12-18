@@ -17,10 +17,16 @@ import { WebSocketServer, WebSocket } from 'ws'
 import {
   applyMobileSnapshotPatch,
   buildPairingUri,
+  MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY,
+  MOBILE_SYNC_ROOM_CREATE_CAPABILITY,
   MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY,
+  stripOrcaFromMobileSnapshot,
+  validateMobileRoomCreateInput,
   type DirectHermesCredential,
   type MobileBridgeLiveEvent,
   type MobileRelayCommand,
+  type MobileRoomCreateCommand,
+  type MobileRoomCreateResult,
   type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
@@ -32,7 +38,6 @@ import {
   type PairedMobileDeviceView,
   MOBILE_CAPS_HEADER,
   MOBILE_CAP_OPEN_PLATFORMS,
-  hasMobileCap,
   legacyMobileSnapshot,
 } from '@shared/mobileSync'
 import { readJsonFile, writeJsonAtomic } from '../jsonFile'
@@ -64,6 +69,7 @@ const DEVICE_SEEN_UPDATE_MS = 60_000
 export const SEND_RETRY_TTL_MS = 2 * 60 * 1000
 const SEND_ACK_TIMEOUT_MS = 5_000
 const MAX_SEND_RECORDS = 512
+const MAX_ROOM_CREATE_RECORDS = 256
 const MAX_WS_BUFFERED_BYTES = 16 * 1024 * 1024
 const HEARTBEAT_INTERVAL_MS = 15_000
 const WS_HEARTBEAT_PAYLOAD = 'botark'
@@ -78,12 +84,73 @@ interface ClientSocket {
   awaitingPong: boolean
   ready: boolean
   supportsSnapshotPatch: boolean
+  /**
+   * Advertised `orca-platform-v1`: this client's platform enum decodes
+   * `'orca'`. Clients without it get Orca stripped from every snapshot,
+   * never receive snapshot patches (a patch could reintroduce Orca
+   * entries), and never receive live events for Orca bots/accounts.
+   */
+  supportsOrcaPlatform: boolean
+  /** Advertised `room-create-v1`: receives desktop server capabilities in snapshots. */
+  supportsRoomCreate: boolean
+}
+
+/** Parses a `caps=a,b` query value into a capability set. */
+function parseCapabilities(raw: string | null | undefined): Set<string> {
+  return new Set(
+    (raw || '')
+      .split(',')
+      .map((cap) => cap.trim())
+      .filter(Boolean)
+  )
+}
+
+/** What a client can decode; decides which snapshot it gets. */
+type ClientView = Pick<ClientSocket, 'openPlatforms' | 'sessions' | 'supportsOrcaPlatform' | 'supportsRoomCreate'>
+
+const LEGACY_CLIENT_VIEW: ClientView = {
+  openPlatforms: false,
+  sessions: false,
+  supportsOrcaPlatform: false,
+  supportsRoomCreate: false
+}
+
+/** Capabilities from the `caps` query (upstream) plus the X-BotArk-Caps header (GOXF). */
+function requestCapabilities(req: IncomingMessage, query: string | null | undefined): Set<string> {
+  const caps = parseCapabilities(query)
+  const header = req.headers[MOBILE_CAPS_HEADER]
+  for (const cap of parseCapabilities(Array.isArray(header) ? header.join(',') : header)) caps.add(cap)
+  return caps
+}
+
+function clientViewFromCaps(caps: Set<string>): ClientView & { supportsSnapshotPatch: boolean; mcp: boolean } {
+  return {
+    openPlatforms: caps.has(MOBILE_CAP_OPEN_PLATFORMS),
+    sessions: caps.has(MOBILE_CAP_SESSIONS),
+    mcp: caps.has(MOBILE_CAP_MCP),
+    supportsSnapshotPatch: caps.has(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY),
+    supportsOrcaPlatform: caps.has(MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY),
+    supportsRoomCreate: caps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY)
+  }
+}
+
+function clientViewKey(view: ClientView): string {
+  return `${view.supportsOrcaPlatform ? 'orca' : 'legacy'}:${view.openPlatforms ? 'open' : 'closed'}:${
+    view.sessions ? 'sessions' : 'plain'
+  }:${view.supportsRoomCreate ? 'room-create' : 'base'}`
 }
 
 interface PendingSend {
   fingerprint: string
   result?: MobileSendResult
   waiters: Set<(result: MobileSendResult) => void>
+  expiresAt: number
+}
+
+interface PendingRoomCreate {
+  fingerprint: string
+  result?: MobileRoomCreateResult
+  waiters: Set<(result: MobileRoomCreateResult) => void>
   expiresAt: number
 }
 
@@ -111,6 +178,7 @@ export interface MobileSyncServerOptions {
   /** #94: session list / history, answered by the renderer. */
   onQuery?: (query: MobileQuery) => Promise<MobileQueryResult>
   onSendRoomMessage?: (command: MobileRoomSendCommand) => Promise<MobileSendResult>
+  onCreateRoom?: (command: MobileRoomCreateCommand) => Promise<MobileRoomCreateResult>
   sendAckTimeoutMs?: number
   heartbeatIntervalMs?: number
   refreshSnapshot?: () => Promise<void>
@@ -132,6 +200,13 @@ export const MOBILE_SEND_UNCONFIRMED = {
   ok: false,
   status: 503,
   message: 'Desktop did not confirm that it queued the message'
+} as const
+
+export const MOBILE_ROOM_CREATE_UNCONFIRMED = {
+  ok: false,
+  status: 503,
+  code: 'unavailable',
+  message: 'Desktop did not confirm room creation'
 } as const
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -182,12 +257,17 @@ export class MobileSyncServer {
   private pairExpiresAtMs: number | null = null
   private includeDirectCredentials = true
   private latestSnapshot: MobileWorkspaceSnapshot
+  /** Cached Orca-stripped view of `latestSnapshot`, keyed by its identity. */
+  private legacySnapshotCache:
+    | { source: MobileWorkspaceSnapshot; filtered: MobileWorkspaceSnapshot }
+    | undefined
   private syncEpoch: string | undefined
   private syncRevision = 0
   private readonly snapshotJson = new MobileSnapshotJsonEncoder()
   private readonly devices = new Map<string, StoredDeviceRecord>()
   private readonly sockets = new Map<WebSocket, ClientSocket>()
   private readonly sends = new Map<string, PendingSend>()
+  private readonly roomCreates = new Map<string, PendingRoomCreate>()
   private readonly options: MobileSyncServerOptions
   private readonly hostLabel: string
   private readonly appVersion: string
@@ -428,11 +508,9 @@ export class MobileSyncServer {
           socket.destroy()
           return
         }
-        const caps = (u.searchParams.get('caps') || '').split(',').map((c) => c.trim())
-        const supportsSnapshotPatch = caps.includes(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY)
+        const caps = requestCapabilities(req, u.searchParams.get('caps'))
         wss.handleUpgrade(req, socket, head, (ws) => {
-          const caps = u.searchParams.get('caps')
-          void this.connectSocket(ws, device.deviceId, hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS), hasMobileCap(caps, MOBILE_CAP_MCP), supportsSnapshotPatch)
+          void this.connectSocket(ws, device.deviceId, clientViewFromCaps(caps))
         })
       } catch {
         socket.destroy()
@@ -593,69 +671,150 @@ export class MobileSyncServer {
     this.broadcastSnapshot(patch)
   }
 
+  /**
+   * The snapshot a client can decode: Orca only with `orca-platform-v1` (upstream), gemini/external
+   * only with `open-platforms` and #94 widgets only with `sessions-widgets` (GOXF).
+   */
+  private snapshotForClient(view: ClientView, source: MobileWorkspaceSnapshot = this.latestSnapshot): MobileWorkspaceSnapshot {
+    let snapshot = source
+    if (!view.supportsOrcaPlatform) {
+      if (source === this.latestSnapshot) {
+        if (this.legacySnapshotCache?.source !== this.latestSnapshot) {
+          this.legacySnapshotCache = {
+            source: this.latestSnapshot,
+            filtered: stripOrcaFromMobileSnapshot(this.latestSnapshot)
+          }
+        }
+        snapshot = this.legacySnapshotCache.filtered
+      } else {
+        snapshot = stripOrcaFromMobileSnapshot(source)
+      }
+    }
+    if (!view.openPlatforms) snapshot = legacyMobileSnapshot(snapshot)
+    return view.sessions ? this.sessions.decorate(snapshot) : withoutSessionsWidgets(snapshot)
+  }
+
+  /** Full-snapshot frame for one client (revision only for patch-capable clients, as before). */
+  private encodeSnapshotForClient(client: ClientSocket): string {
+    return this.snapshotJson.encodeSnapshotEvent(
+      this.snapshotForClient(client),
+      client.supportsSnapshotPatch ? this.syncRevision : undefined,
+      client.supportsRoomCreate ? [MOBILE_SYNC_ROOM_CREATE_CAPABILITY] : undefined
+    )
+  }
+
   private broadcastSnapshot(patch?: MobileWorkspaceSnapshotPatch): void {
-    const fullLegacy: Record<string, string> = {}
-    let fullVersioned: string | undefined
-    let patchEncoded: string | undefined
+    const encodedByClientKind = new Map<string, string>()
     for (const [ws, client] of this.sockets) {
       if (!client.ready) continue
-      if (client.supportsSnapshotPatch && patch) {
-        patchEncoded ??= JSON.stringify({ type: 'snapshot_patch', patch })
+      // Clients without the Orca capability always get a full filtered
+      // snapshot: a patch could reintroduce Orca bots/accounts/messages
+      // their closed platform enum cannot decode.
+      if (client.supportsSnapshotPatch && client.supportsOrcaPlatform && patch) {
+        let patchEncoded = encodedByClientKind.get('patch')
+        if (patchEncoded === undefined) {
+          patchEncoded = JSON.stringify({ type: 'snapshot_patch', patch })
+          encodedByClientKind.set('patch', patchEncoded)
+        }
         this.sendWs(ws, patchEncoded)
-      } else if (client.supportsSnapshotPatch) {
-        fullVersioned ??= this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision)
-        this.sendWs(ws, fullVersioned)
       } else {
-        // GOXF: each kind of client gets the snapshot it can decode (closed platform enums, no #94 widgets).
-        const kind = `${client.openPlatforms}/${client.sessions}`
-        fullLegacy[kind] ??= JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(client.openPlatforms, client.sessions) })
-        this.sendWs(ws, fullLegacy[kind]!)
+        const kind = `${clientViewKey(client)}:${client.supportsSnapshotPatch ? 'versioned' : 'plain'}`
+        let encoded = encodedByClientKind.get(kind)
+        if (encoded === undefined) {
+          encoded = this.encodeSnapshotForClient(client)
+          encodedByClientKind.set(kind, encoded)
+        }
+        this.sendWs(ws, encoded)
       }
     }
   }
 
-  /** The snapshot this client can decode (see MOBILE_CAP_OPEN_PLATFORMS, MOBILE_CAP_SESSIONS). */
-  private snapshotFor(openPlatforms: boolean, sessions = false): MobileWorkspaceSnapshot {
-    const base = openPlatforms ? this.latestSnapshot : legacyMobileSnapshot(this.latestSnapshot)
-    return sessions ? this.sessions.decorate(base) : withoutSessionsWidgets(base)
-  }
-
-  private snapshotForRequest(req: IncomingMessage): MobileWorkspaceSnapshot {
-    const caps = req.headers[MOBILE_CAPS_HEADER]
-    return this.snapshotFor(hasMobileCap(caps, MOBILE_CAP_OPEN_PLATFORMS), hasMobileCap(caps, MOBILE_CAP_SESSIONS))
+  /** True when a live event belongs to an Orca bot/account in the latest snapshot. */
+  private isOrcaLiveEvent(event: MobileBridgeLiveEvent): boolean {
+    const botIds: string[] = []
+    const accountIds: string[] = []
+    switch (event.type) {
+      case 'message_delta':
+        botIds.push(event.botId)
+        accountIds.push(event.accountId)
+        break
+      case 'message':
+        botIds.push(event.botId, event.message.botId)
+        accountIds.push(event.message.accountId)
+        break
+      case 'typing':
+        botIds.push(event.botId)
+        break
+      case 'status':
+      case 'approvals':
+        accountIds.push(event.accountId)
+        break
+      default:
+        return false
+    }
+    return (
+      botIds.some(
+        (botId) => this.latestSnapshot.bots.find((bot) => bot.id === botId)?.platformId === 'orca'
+      ) ||
+      accountIds.some((accountId) => this.latestSnapshot.accounts[accountId]?.platformId === 'orca')
+    )
   }
 
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
-    const encoded: Record<string, string> = {}
+    const encodedByKind = new Map<string, string>()
+    const orcaEvent = this.isOrcaLiveEvent(event)
     for (const [ws, client] of this.sockets) {
-      if (!client.ready || (event.type === 'interaction' && !client.sessions) || (event.type === 'mcp' && !client.mcp)) continue
-      if (event.type === 'snapshot_patch' && !client.supportsSnapshotPatch) continue
-      const kind = `${client.openPlatforms}/${client.sessions}`
-      encoded[kind] ??= JSON.stringify(
-        event.type === 'snapshot' ? { ...event, snapshot: this.snapshotFor(client.openPlatforms, client.sessions) } : event
-      )
-      this.sendWs(ws, encoded[kind]!)
+      if (!client.ready) continue
+      // GOXF: #94 interactions only to sessions-widgets clients, #96 mcp only to mcp-control clients.
+      if ((event.type === 'interaction' && !client.sessions) || (event.type === 'mcp' && !client.mcp)) continue
+      if (event.type === 'snapshot_patch') {
+        // Same rule as broadcastSnapshot: patches only for clients that decode the full snapshot.
+        if (!client.supportsSnapshotPatch || !client.supportsOrcaPlatform) continue
+      } else if (!client.supportsOrcaPlatform && orcaEvent) {
+        continue
+      }
+      if (event.type === 'snapshot') {
+        const kind = clientViewKey(client)
+        let encoded = encodedByKind.get(kind)
+        if (encoded === undefined) {
+          encoded = JSON.stringify({
+            ...event,
+            snapshot: this.snapshotForClient(client, event.snapshot),
+            ...(client.supportsRoomCreate
+              ? { capabilities: [MOBILE_SYNC_ROOM_CREATE_CAPABILITY] }
+              : {})
+          })
+          encodedByKind.set(kind, encoded)
+        }
+        this.sendWs(ws, encoded)
+        continue
+      }
+      let encoded = encodedByKind.get('event')
+      if (encoded === undefined) {
+        encoded = JSON.stringify(event)
+        encodedByKind.set('event', encoded)
+      }
+      this.sendWs(ws, encoded)
     }
   }
 
   private async connectSocket(
     ws: WebSocket,
     deviceId: string,
-    openPlatforms = false,
-    sessions = false,
-    mcp = false,
-    supportsSnapshotPatch = false
+    view: ClientView & { supportsSnapshotPatch?: boolean; mcp?: boolean } = LEGACY_CLIENT_VIEW
   ): Promise<void> {
     // GOXF: patches are diffed on the full snapshot, so only clients that decode every
     // platform and #94 widgets take them; the others keep getting their filtered full snapshot.
     const client: ClientSocket = {
       deviceId,
-      openPlatforms,
-      sessions,
-      mcp,
+      openPlatforms: view.openPlatforms,
+      sessions: view.sessions,
+      mcp: Boolean(view.mcp),
       ready: false,
       awaitingPong: false,
-      supportsSnapshotPatch: supportsSnapshotPatch && openPlatforms && sessions
+      supportsSnapshotPatch: Boolean(view.supportsSnapshotPatch) && view.openPlatforms && view.sessions,
+      supportsOrcaPlatform: view.supportsOrcaPlatform,
+      supportsRoomCreate: view.supportsRoomCreate
     }
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
@@ -672,17 +831,35 @@ export class MobileSyncServer {
         const msg = JSON.parse(String(raw)) as { type?: string; capabilities?: unknown }
         if (msg?.type === 'ping') {
           this.sendWs(ws, JSON.stringify({ type: 'pong', ts: Date.now() }))
-        } else if (
-          msg?.type === 'hello' &&
-          Array.isArray(msg.capabilities) &&
-          msg.capabilities.includes(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY) &&
-          !client.supportsSnapshotPatch &&
-          client.openPlatforms &&
-          client.sessions
-        ) {
-          client.supportsSnapshotPatch = true
-          if (client.ready) {
-            this.sendWs(ws, this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision))
+        } else if (msg?.type === 'hello' && Array.isArray(msg.capabilities)) {
+          // Capability upgrade after connect: resend a full snapshot in the
+          // newly negotiated form (with Orca and/or a patch revision).
+          let upgraded = false
+          if (
+            msg.capabilities.includes(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY) &&
+            !client.supportsSnapshotPatch &&
+            client.openPlatforms &&
+            client.sessions
+          ) {
+            client.supportsSnapshotPatch = true
+            upgraded = true
+          }
+          if (
+            msg.capabilities.includes(MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY) &&
+            !client.supportsOrcaPlatform
+          ) {
+            client.supportsOrcaPlatform = true
+            upgraded = true
+          }
+          if (
+            msg.capabilities.includes(MOBILE_SYNC_ROOM_CREATE_CAPABILITY) &&
+            !client.supportsRoomCreate
+          ) {
+            client.supportsRoomCreate = true
+            upgraded = true
+          }
+          if (upgraded && client.ready) {
+            this.sendWs(ws, this.encodeSnapshotForClient(client))
           }
         }
       } catch {
@@ -700,11 +877,9 @@ export class MobileSyncServer {
       await this.options.refreshSnapshot?.()
       if (this.sockets.get(ws) !== client) return
       client.ready = true
-      this.sendWs(ws, client.supportsSnapshotPatch
-        ? this.snapshotJson.encodeSnapshotEvent(this.snapshotFor(true, true), this.syncRevision)
-        : JSON.stringify({ type: 'snapshot', snapshot: this.snapshotFor(openPlatforms, sessions) }))
+      this.sendWs(ws, this.encodeSnapshotForClient(client))
       this.sendWs(ws, JSON.stringify(this.hostsEvent()))
-      if (mcp) this.sendWs(ws, JSON.stringify({ type: 'mcp', mcp: this.mcp.view() }))
+      if (client.mcp) this.sendWs(ws, JSON.stringify({ type: 'mcp', mcp: this.mcp.view() }))
     } catch {
       this.dropSocket(ws)
     }
@@ -746,7 +921,9 @@ export class MobileSyncServer {
       version: 1,
       exportedAtMs: Date.now(),
       hostName: this.hostLabel,
-      snapshot: withoutSessionsWidgets(legacyMobileSnapshot(this.latestSnapshot)),
+      // No capability handshake on bundle import: the most conservative view (no Orca,
+      // no gemini/external, no #94 widgets) so every companion build can decode it.
+      snapshot: this.snapshotForClient(LEGACY_CLIENT_VIEW),
       directCredentials
     })
     const ciphertext = encryptAesGcmCombined(innerPayload, transferKey)
@@ -768,8 +945,11 @@ export class MobileSyncServer {
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method || 'GET').toUpperCase()
     let pathname = '/'
+    let searchParams = new URLSearchParams()
     try {
-      pathname = new URL(req.url || '/', 'http://localhost').pathname
+      const url = new URL(req.url || '/', 'http://localhost')
+      pathname = url.pathname
+      searchParams = url.searchParams
     } catch {
       sendJson(res, 400, { ok: false, message: 'Bad URL' })
       return
@@ -798,7 +978,8 @@ export class MobileSyncServer {
           app: 'botark',
           version: this.appVersion,
           hostName: this.hostLabel,
-          fp: this.pairKey ? fingerprintFromKey(this.pairKey) : ''
+          fp: this.pairKey ? fingerprintFromKey(this.pairKey) : '',
+          capabilities: [MOBILE_SYNC_ROOM_CREATE_CAPABILITY]
         })
         return
       }
@@ -870,13 +1051,25 @@ export class MobileSyncServer {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
           return
         }
+        // Include Orca only when the pairing client advertised it via
+        // `?caps=orca-platform-v1` (or a `capabilities` body field); older
+        // builds send neither and get the filtered snapshot they can decode.
+        const pairCaps = requestCapabilities(req, searchParams.get('caps'))
+        if (Array.isArray(body['capabilities'])) {
+          for (const cap of body['capabilities']) {
+            if (typeof cap === 'string') pairCaps.add(cap.trim())
+          }
+        }
         sendJson(res, 200, {
           ok: true,
           deviceId,
           deviceToken,
           hostName: this.hostLabel,
           fp,
-          snapshot: this.snapshotForRequest(req),
+          snapshot: this.snapshotForClient(clientViewFromCaps(pairCaps)),
+          ...(pairCaps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY)
+            ? { capabilities: [MOBILE_SYNC_ROOM_CREATE_CAPABILITY] }
+            : {}),
           ...(directCredentialsEnc ? { directCredentialsEnc } : {})
         })
         return
@@ -892,7 +1085,15 @@ export class MobileSyncServer {
       if (method === 'GET' && pathname === '/api/mobile/v1/snapshot') {
         await this.options.refreshSnapshot?.()
         if (this.devices.has(device.deviceId)) {
-          sendJson(res, 200, { ok: true, snapshot: this.snapshotForRequest(req) })
+          // Caps from `?caps=` (upstream) and the X-BotArk-Caps header (GOXF); none = safe filtered default.
+          const caps = requestCapabilities(req, searchParams.get('caps'))
+          sendJson(res, 200, {
+            ok: true,
+            snapshot: this.snapshotForClient(clientViewFromCaps(caps)),
+            ...(caps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY)
+              ? { capabilities: [MOBILE_SYNC_ROOM_CREATE_CAPABILITY] }
+              : {})
+          })
         } else {
           sendJson(res, 401, { ok: false, message: '设备未授权或已被电脑端移除' })
         }
@@ -956,6 +1157,40 @@ export class MobileSyncServer {
         const botId = decodeURIComponent(stopMatch[1]!)
         this.options.onCommand?.({ kind: 'stopGeneration', botId })
         sendJson(res, 200, { ok: true })
+        return
+      }
+
+      if (method === 'POST' && pathname === '/api/mobile/v1/rooms') {
+        if (!this.devices.has(device.deviceId) || !this.server) {
+          sendJson(res, 401, { ok: false, code: 'unavailable', message: '设备未授权或已被电脑端移除' })
+          return
+        }
+        let rawBody: Record<string, unknown>
+        try {
+          rawBody = await readJsonBody(req)
+        } catch (error) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'invalid_request',
+            message: error instanceof Error ? error.message : 'Invalid JSON body'
+          })
+          return
+        }
+        const parsed = validateMobileRoomCreateInput(rawBody)
+        if (!parsed.ok) {
+          sendJson(res, 400, { ok: false, code: parsed.code, message: parsed.message })
+          return
+        }
+        const result = await this.createRoom(device.deviceId, parsed.command)
+        if (!result.ok) {
+          sendJson(res, result.status, { ok: false, code: result.code, message: result.message })
+        } else {
+          sendJson(res, 201, {
+            ok: true,
+            roomId: result.roomId,
+            ...(result.room ? { room: result.room } : {})
+          })
+        }
         return
       }
 
@@ -1079,6 +1314,78 @@ export class MobileSyncServer {
         message: error instanceof Error ? error.message : String(error)
       })
     }
+  }
+
+  private async createRoom(
+    deviceId: string,
+    command: MobileRoomCreateCommand
+  ): Promise<MobileRoomCreateResult> {
+    const dispatch = this.options.onCreateRoom
+    if (!dispatch) {
+      return { ok: false, status: 503, code: 'unavailable', message: 'Desktop is unavailable' }
+    }
+    const dispatched: MobileRoomCreateCommand = { ...command, deviceId }
+    if (!command.clientRequestId) {
+      try {
+        return await dispatch(dispatched)
+      } catch {
+        return MOBILE_ROOM_CREATE_UNCONFIRMED
+      }
+    }
+
+    const now = Date.now()
+    for (const [id, entry] of this.roomCreates) {
+      if (entry.expiresAt <= now) this.roomCreates.delete(id)
+    }
+    const key = JSON.stringify([deviceId, command.clientRequestId])
+    const fingerprint = sha256Hex(JSON.stringify([
+      command.title ?? '',
+      command.goal ?? '',
+      command.memberIds,
+      command.mode ?? 'auto',
+      command.turnLimit ?? 8
+    ]))
+    const previous = this.roomCreates.get(key)
+    if (previous) {
+      return previous.fingerprint === fingerprint
+        ? this.waitForRoomCreateAcknowledgment(previous)
+        : { ok: false, status: 409, code: 'duplicate_request', message: 'Request ID is already in use' }
+    }
+    if (this.roomCreates.size >= MAX_ROOM_CREATE_RECORDS) {
+      const oldest = this.roomCreates.keys().next().value
+      if (oldest !== undefined) this.roomCreates.delete(oldest)
+    }
+
+    const entry: PendingRoomCreate = { fingerprint, waiters: new Set(), expiresAt: Infinity }
+    this.roomCreates.set(key, entry)
+    void Promise.resolve()
+      .then(() => dispatch(dispatched))
+      .catch(() => MOBILE_ROOM_CREATE_UNCONFIRMED as MobileRoomCreateResult)
+      .then((result) => {
+        if (result.ok) {
+          entry.result = { ok: true, roomId: result.roomId }
+          entry.expiresAt = Date.now() + SEND_RETRY_TTL_MS
+        } else {
+          this.roomCreates.delete(key)
+        }
+        for (const waiter of entry.waiters) waiter(result)
+      })
+    return this.waitForRoomCreateAcknowledgment(entry)
+  }
+
+  private waitForRoomCreateAcknowledgment(entry: PendingRoomCreate): Promise<MobileRoomCreateResult> {
+    if (entry.result) return Promise.resolve(entry.result)
+    return new Promise((resolve) => {
+      const finish = (result: MobileRoomCreateResult) => {
+        clearTimeout(timer)
+        entry.waiters.delete(finish)
+        resolve(result)
+      }
+      const timer = setTimeout(
+        () => finish(MOBILE_ROOM_CREATE_UNCONFIRMED), this.options.sendAckTimeoutMs ?? SEND_ACK_TIMEOUT_MS
+      )
+      entry.waiters.add(finish)
+    })
   }
 
   private async queueSend<T extends MobileSendCommand | MobileRoomSendCommand>(

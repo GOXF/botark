@@ -129,6 +129,7 @@ fun PlatformId.brandColor(): Color = when (this) {
     PlatformId.CUE -> Color(0xFF429DFA)
     PlatformId.DS_BOT -> Color(0xFF4D6BFE)
     PlatformId.GEMINI -> Color(0xFF7B61FF)
+    PlatformId.ORCA -> Color(0xFF1A1A1A)
     PlatformId.EXTERNAL, PlatformId.UNKNOWN -> Color(0xFF6B7280)
 }
 

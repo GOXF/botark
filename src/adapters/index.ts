@@ -4,6 +4,7 @@ import { createGrokBotAdapter } from "./grokbot/GrokBotAdapter"
 import { createHarkAdapter } from "./hark/HarkAdapter"
 import { createDotAdapter } from "./dot/DotAdapter"
 import { GeminiAdapter } from "./gemini/adapter"
+import { createGeminiWebAdapter } from "./gemini-web/GeminiWebAdapter"
 import { createHermesAdapter } from "./hermes/HermesAdapter"
 import { createAntigravityAdapter } from "./antigravity/AntigravityAdapter"
 import { createCueAdapter } from "./cue/CueAdapter"
@@ -36,7 +37,7 @@ function useMockMuse(): boolean {
  */
 export function registerBuiltInAdapters(registry: AdapterRegistry = adapterRegistry): void {
   // GOXF: an acceptance run (scripts/goxf-fixture.mjs) puts a scripted platform first.
-  const fake = typeof window === "undefined" ? undefined : readFakeScript(window.localStorage, window.location.search)
+  const fake = typeof window === "undefined" ? undefined : readFakeScript(window.localStorage, window.location?.search ?? "")
   if (fake && !registry.has(fake.platform ?? "meta-muse")) registry.register(new FakeAdapter(fake))
   if (!registry.has("meta-muse")) {
     if (useMockMuse()) registry.register(createMetaMuseMockAdapter())
@@ -46,6 +47,7 @@ export function registerBuiltInAdapters(registry: AdapterRegistry = adapterRegis
   if (!registry.has("hark")) registry.register(createHarkAdapter())
   if (!registry.has("dot")) registry.register(createDotAdapter())
   if (!registry.has("gemini")) registry.register(new GeminiAdapter())
+  if (!registry.has("gemini-web")) registry.register(createGeminiWebAdapter())
   if (!registry.has("hermes")) registry.register(createHermesAdapter())
   if (!registry.has("antigravity")) registry.register(createAntigravityAdapter())
   if (!registry.has("cue")) registry.register(createCueAdapter())

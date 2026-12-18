@@ -22,6 +22,7 @@ export type PlatformId =
   | 'ds-bot'
   | 'gemini'
   | 'external'
+  | 'gemini-web'
   | 'orca'
 
 /** Connection state of a single platform account. */

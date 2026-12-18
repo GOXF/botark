@@ -4,6 +4,7 @@ import { Download, FileText, Film, Image as ImageIcon, Music, ZoomIn } from 'luc
 import type { GoxfDownloadEvent } from '@shared/goxfDownload'
 import { isCdpFilePath } from '@shared/cdpFallback'
 import { ImageLightbox, ImageOverlayButton, LIGHTBOX_ATTR } from './ImageLightbox'
+import { isSameMediaPart } from '@shared/mediaIdentity'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
@@ -90,13 +91,34 @@ function isMuseAuthHttpUrl(path: string): boolean {
   return /^https?:\/\/(?:[^/]*\.)?muse\.ai\//i.test(path.trim())
 }
 
-function needsAuthProxyHttpUrl(path: string): boolean {
+export function isGeminiWebMediaHost(path: string): boolean {
+  try {
+    const url = new URL(path.trim())
+    if (url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    return ['googleusercontent.com', 'ggpht.com', 'gstatic.com', 'storage.googleapis.com']
+      .some((domain) => host === domain || host.endsWith(`.${domain}`))
+  } catch {
+    return false
+  }
+}
+
+function isGeminiWebMedia(accountId: string | undefined, path: string): boolean {
+  const trimmed = path.trim()
+  if (!trimmed || /^data:/i.test(trimmed)) return false
+  if (isGeminiWebMediaHost(trimmed)) return true
+  if (accountId && useBotStore.getState().accounts[accountId]?.platformId === 'gemini-web') return true
+  return false
+}
+
+export function needsAuthProxyHttpUrl(path: string): boolean {
   const trimmed = path.trim()
   return (
     /^https?:\/\/(?:[^/]*\.)?muse\.ai\//i.test(trimmed) ||
     /^https?:\/\/app\.hark\.com\/api\//i.test(trimmed) ||
     /^https?:\/\/(?:[^/]*\.)?chatgpt\.com\/backend-api\//i.test(trimmed) ||
-    /^https?:\/\/(?:[^/]*\.)?(?:cue\.im|api\.manus\.im|api\.manus\.ai)\//i.test(trimmed)
+    /^https?:\/\/(?:[^/]*\.)?(?:cue\.im|api\.manus\.im|api\.manus\.ai)\//i.test(trimmed) ||
+    isGeminiWebMediaHost(trimmed)
   )
 }
 
@@ -192,7 +214,7 @@ export function getMessageMedia({ role, media, text, attachments }: ChatMessage)
   if (inlineImages.length === 0) return parts
   return [
     ...parts,
-    ...inlineImages.filter((image) => !parts.some((part) => part.path === image.path))
+    ...inlineImages.filter((image) => !parts.some((part) => isSameMediaPart(part, image)))
   ]
 }
 
@@ -221,7 +243,7 @@ async function downloadDotMedia(accountId: string, part: ChatMediaPart) {
     accountId,
     op: 'downloadFile',
     url: isHttpUrl ? rawPath : undefined,
-    fileId: !isHttpUrl ? rawPath.replace(/^(sediment|dotfile|dotatt):\/\//i, '') : undefined,
+    fileId: (!isHttpUrl ? rawPath.replace(/^(sediment|dotfile|dotatt):\/\//i, '') : part.imageId) || undefined,
     name: part.name
   })
   if (!result.ok) throw new Error(result.message || `Dot download failed (${result.status})`)
@@ -275,6 +297,26 @@ async function downloadCueMedia(accountId: string, part: ChatMediaPart) {
   }
 }
 
+async function downloadGeminiWebMedia(accountId: string, part: ChatMediaPart) {
+  const bridge = getBridge()?.geminiWeb
+  if (!bridge?.rpc) throw new Error('Gemini Web media download unavailable')
+  const result = await bridge.rpc({
+    accountId,
+    action: 'fetchMedia',
+    url: part.path.trim(),
+    name: part.name
+  })
+  if (!result.ok) throw new Error(result.message || `Gemini Web media download failed (${result.status})`)
+  if (!result.data || typeof result.data !== 'object') throw new Error('Gemini Web media returned no data')
+  const d = result.data as { dataBase64?: string; mimeType?: string; filename?: string }
+  if (!d.dataBase64) throw new Error('Empty Gemini Web media payload')
+  return {
+    dataBase64: d.dataBase64,
+    mimeType: d.mimeType || part.mimeType || 'application/octet-stream',
+    filename: d.filename || part.name
+  }
+}
+
 export async function fetchPlatformMediaBytes(
   accountId: string,
   part: ChatMediaPart,
@@ -311,6 +353,9 @@ export async function fetchPlatformMediaBytes(
   }
   if (isCueMedia(accountId, rawPath)) {
     return downloadCueMedia(accountId, part)
+  }
+  if (isGeminiWebMedia(accountId, rawPath)) {
+    return downloadGeminiWebMedia(accountId, part)
   }
   return null
 }

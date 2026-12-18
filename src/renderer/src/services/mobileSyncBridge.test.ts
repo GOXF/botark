@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AntigravityAdapter } from '@adapters/antigravity/AntigravityAdapter'
 import { HermesAdapter } from '@adapters/hermes/HermesAdapter'
+import { OrcaAdapter } from '@adapters/orca/OrcaAdapter'
 import { adapterRegistry } from '@adapters/registry'
 import type { AdapterListener } from '@adapters/types'
+import type { OrcaRpcRequest, OrcaRpcResponse } from '@shared/ipc'
 import {
   applyMobileSnapshotPatch,
   type MobileRelayCommand,
+  type MobileRoomCreateCommand,
+  type MobileRoomCreateResult,
   type MobileRoomSendCommand,
   type MobileSendCommand,
   type MobileSendResult,
@@ -23,6 +27,7 @@ let onCommand: (command: MobileRelayCommand) => void
 let onStateChanged: (status: MobileSyncStateView) => void
 let onSendCommand: (command: MobileSendCommand) => MobileSendResult
 let onSendRoomCommand: (command: MobileRoomSendCommand) => MobileSendResult
+let onCreateRoomCommand: (command: MobileRoomCreateCommand) => MobileRoomCreateResult
 const accountId = 'snapshot-account'
 const approval = { id: 'approval', status: 'pending', title: 'Fixture approval' }
 const otherApproval = { id: 'other', status: 'pending', title: 'Other approval' }
@@ -56,6 +61,7 @@ beforeEach(() => {
     onStateChanged: (listener: typeof onStateChanged) => { onStateChanged = listener; return unsubscribe },
     onSendCommand: (listener: typeof onSendCommand) => { onSendCommand = listener; return unsubscribe },
     onSendRoomCommand: (listener: typeof onSendRoomCommand) => { onSendRoomCommand = listener; return unsubscribe },
+    onCreateRoomCommand: (listener: typeof onCreateRoomCommand) => { onCreateRoomCommand = listener; return unsubscribe },
     onCommand: (listener: typeof onCommand) => { onCommand = listener; return unsubscribe }
   } } })
   adapter = new HermesAdapter()
@@ -270,6 +276,96 @@ describe('mobile snapshots', () => {
 
 })
 
+describe('Orca mobile delivery', () => {
+  it('routes mobile sends to OrcaAdapter and reflects async send failures as failed in the next snapshot', async () => {
+    const { mobileSync } = (window as unknown as { electron: { mobileSync: unknown } }).electron
+    const rpc = vi.fn(async (req: OrcaRpcRequest): Promise<OrcaRpcResponse> => {
+      if (req.op === 'sendMessage') {
+        return { ok: true, data: { messageId: 'orca-reply-1', sessionId: 'sess-1', replyText: 'pong', noReply: false } }
+      }
+      return { ok: true, data: [] }
+    })
+    vi.stubGlobal('window', {
+      electron: {
+        mobileSync,
+        orca: {
+          authStatus: vi.fn().mockResolvedValue({
+            accountId: 'acc_orca', signedIn: true, botName: 'scout', displayName: 'scout', handle: 'scout @ local'
+          }),
+          clearAuth: vi.fn(),
+          rpc,
+          onEvent: () => () => undefined
+        }
+      }
+    })
+    const orcaAdapter = new OrcaAdapter()
+    const sendMessage = vi.spyOn(orcaAdapter, 'sendMessage')
+    vi.spyOn(adapterRegistry, 'list').mockReturnValue([orcaAdapter])
+    vi.spyOn(adapterRegistry, 'has').mockImplementation((id) => id === 'orca')
+    vi.spyOn(adapterRegistry, 'get').mockImplementation((id) => (id === 'orca' ? orcaAdapter : undefined))
+    useBotStore.setState({
+      queueMobileMessage: useBotStore.getInitialState().queueMobileMessage,
+      accounts: {
+        acc_orca: { id: 'acc_orca', platformId: 'orca', status: 'online', handle: 'scout @ local', displayName: 'scout' }
+      },
+      bots: [
+        {
+          id: 'bot_orca', name: 'scout', emoji: '', description: '', platformId: 'orca', groupId: 'group',
+          accountIds: ['acc_orca'], activeAccountId: 'acc_orca', memory: [], notes: '', createdAt: 1, unread: 0
+        }
+      ],
+      messages: {},
+      replyingTo: {}
+    })
+
+    expect(onSendCommand({ botId: 'bot_orca', text: 'ping', clientMessageId: 'mobile-orca-1' }))
+      .toEqual({ ok: true, messageId: 'mobile-orca-1' })
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(sendMessage.mock.calls[0]?.[0]).toMatchObject({
+      userMessageId: 'mobile-orca-1',
+      conversationId: 'bot_orca',
+      accountId: 'acc_orca',
+      text: 'ping'
+    })
+    await vi.advanceTimersByTimeAsync(750)
+    expect(rpc).toHaveBeenCalledWith(expect.objectContaining({ op: 'sendMessage', botId: 'bot_orca', text: 'ping' }))
+    expect(snapshots).toHaveBeenCalledOnce()
+    expect(snapshots.mock.lastCall?.[0].messages['bot_orca']).toMatchObject([
+      { id: 'mobile-orca-1', role: 'user', text: 'ping', delivery: 'sent' }
+    ])
+
+    expect(onSendCommand({
+      botId: 'bot_orca',
+      text: 'see attachment',
+      clientMessageId: 'mobile-orca-2',
+      attachments: [{ name: 'note.txt', mimeType: 'text/plain', dataUrl: 'data:text/plain;base64,aGk=', size: 2 }]
+    })).toEqual({ ok: true, messageId: 'mobile-orca-2' })
+    expect(sendMessage).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useBotStore.getState().messages['bot_orca']?.[1]).toMatchObject({
+      id: 'mobile-orca-2',
+      delivery: 'failed',
+      error: 'Orca CLI adapter does not support attachments yet'
+    })
+    expect(snapshots).toHaveBeenCalledOnce()
+
+    await vi.advanceTimersByTimeAsync(750)
+    expect(snapshots).toHaveBeenCalledTimes(2)
+    const next = snapshots.mock.lastCall?.[0]
+    expect(next?.bots.map((b) => b.id)).toEqual(['bot_orca'])
+    expect(next?.messages['bot_orca']).toMatchObject([
+      { id: 'mobile-orca-1', role: 'user', text: 'ping', delivery: 'sent' },
+      {
+        id: 'mobile-orca-2',
+        role: 'user',
+        text: 'see attachment',
+        delivery: 'failed',
+        error: 'Orca CLI adapter does not support attachments yet'
+      }
+    ])
+  })
+})
+
 describe('mobile collaboration rooms sync', () => {
   function seedRoom() {
     useBotStore.setState({
@@ -333,13 +429,14 @@ describe('mobile collaboration rooms sync', () => {
       isFinal: true,
       goal: '@Grok 研究员 请检查发布清单'
     })
-    // GOXF: Gemini goes to phones (the server hides it from closed-enum clients); only Orca stays desktop-only.
-    expect(snap?.accounts && Object.keys(snap.accounts)).toEqual(['acc_grok', 'acc_gem'])
-    expect(snap?.bots?.map((b: { id: string }) => b.id)).toEqual(['bot_grok', 'bot_gem'])
+    // GOXF: Gemini goes to phones (the server hides it from closed-enum clients); Orca syncs too
+    // (the server strips it for clients without `orca-platform-v1`).
+    expect(snap?.accounts && Object.keys(snap.accounts)).toEqual(['acc_grok', 'acc_gem', 'acc_orca'])
+    expect(snap?.bots?.map((b: { id: string }) => b.id)).toEqual(['bot_grok', 'bot_gem', 'bot_orca'])
     expect(room?.members).toEqual([
       { botId: 'bot_grok', name: 'Grok 研究员', platformId: 'grok', role: 'coordinator', state: 'done' },
       { botId: 'bot_gem', name: 'Gemini 审阅', platformId: 'gemini', role: 'member', state: 'idle' },
-      { botId: 'bot_orca', name: 'Orcy', role: 'member', state: 'idle' }
+      { botId: 'bot_orca', name: 'Orcy', platformId: 'orca', role: 'member', state: 'idle' }
     ])
     expect(room?.taskCounts).toMatchObject({ done: 1, total: 1 })
     expect(room?.messages).toHaveLength(2)
@@ -382,6 +479,131 @@ describe('mobile collaboration rooms sync', () => {
     useRooms.setState((s) => ({ speakers: { ...s.speakers, room_1: 'Grok 研究员' } }))
     onCommand({ kind: 'stopRoom', roomId: 'room_1' })
     expect(useRooms.getState().speakers.room_1).toBeUndefined()
+  })
+
+  it('creates collaboration rooms from mobile commands, submits an optional goal, and rejects ineligible or offline bots', async () => {
+    useBotStore.setState({
+      accounts: {
+        acc_grok: { id: 'acc_grok', platformId: 'grok', status: 'online', handle: '@grok', displayName: 'Grok' },
+        acc_muse: { id: 'acc_muse', platformId: 'meta-muse', status: 'busy', handle: '@muse', displayName: 'Muse' },
+        acc_off: { id: 'acc_off', platformId: 'hark', status: 'offline', handle: '@hark', displayName: 'Hark' },
+        acc_gem: { id: 'acc_gem', platformId: 'gemini', status: 'online', handle: '@gem', displayName: 'Gemini' },
+        acc_gemweb: { id: 'acc_gemweb', platformId: 'gemini-web', status: 'online', handle: '@gemweb', displayName: 'Gemini Web' },
+        acc_orca: { id: 'acc_orca', platformId: 'orca', status: 'online', handle: 'Orcy @ local', displayName: 'Orcy' }
+      },
+      bots: [
+        { id: 'bot_grok', name: 'Grok 研究', emoji: '', description: '', platformId: 'grok', groupId: 'group', accountIds: ['acc_grok'], activeAccountId: 'acc_grok', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_muse', name: 'Muse 审阅', emoji: '', description: '', platformId: 'meta-muse', groupId: 'group', accountIds: ['acc_muse'], activeAccountId: 'acc_muse', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_off', name: 'Hark 离线', emoji: '', description: '', platformId: 'hark', groupId: 'group', accountIds: ['acc_off'], activeAccountId: 'acc_off', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_gem', name: 'Gemini', emoji: '', description: '', platformId: 'gemini', groupId: 'group', accountIds: ['acc_gem'], activeAccountId: 'acc_gem', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_gemweb', name: 'Gemini Web', emoji: '', description: '', platformId: 'gemini-web', groupId: 'group', accountIds: ['acc_gemweb'], activeAccountId: 'acc_gemweb', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_orca', name: 'Orcy', emoji: '', description: '', platformId: 'orca', groupId: 'group', accountIds: ['acc_orca'], activeAccountId: 'acc_orca', memory: [], notes: '', createdAt: 1, unread: 0 }
+      ]
+    })
+    onStateChanged({ ...connected, snapshotRequestId: 'base' })
+    snapshots.mockClear()
+
+    expect(onCreateRoomCommand({ memberIds: ['bot_grok'] }))
+      .toMatchObject({ ok: false, status: 400, code: 'invalid_member_count' })
+    expect(onCreateRoomCommand({ memberIds: ['bot_grok', 'bot_missing'] }))
+      .toMatchObject({ ok: false, status: 404, code: 'unknown_bot' })
+    expect(onCreateRoomCommand({ memberIds: ['bot_grok', 'bot_orca'] }))
+      .toMatchObject({ ok: false, status: 400, code: 'ineligible_bot' })
+    // GOXF: Gemini (API Key) is phone-visible here, so it may join a room created from the phone.
+    expect(onCreateRoomCommand({ memberIds: ['bot_grok', 'bot_gemweb'] }))
+      .toMatchObject({ ok: false, status: 400, code: 'ineligible_bot' })
+    expect(onCreateRoomCommand({ memberIds: ['bot_grok', 'bot_off'] }))
+      .toMatchObject({ ok: false, status: 409, code: 'bot_offline' })
+    expect(useRooms.getState().rooms).toHaveLength(0)
+
+    const created = onCreateRoomCommand({
+      title: '  移动端新建评审  ',
+      goal: '请审阅发布清单',
+      memberIds: ['bot_grok', 'bot_muse'],
+      mode: 'manual',
+      turnLimit: 6,
+      clientRequestId: 'ios_roomcreate_e2e'
+    })
+    expect(created).toMatchObject({
+      ok: true,
+      room: {
+        title: '移动端新建评审',
+        mode: 'manual',
+        turnLimit: 6,
+        goal: '请审阅发布清单'
+      }
+    })
+    const roomId = created.ok ? created.roomId : ''
+    const desktopRoom = useRooms.getState().rooms.find((r) => r.id === roomId)
+    expect(desktopRoom).toBeDefined()
+    expect(desktopRoom?.members.map((m) => m.botId)).toEqual(['bot_grok', 'bot_muse'])
+    expect(desktopRoom?.limit).toBe(6)
+    expect(desktopRoom?.messages[0]).toMatchObject({
+      id: 'ios_roomcreate_e2e_brief',
+      author: 'User',
+      text: '请审阅发布清单'
+    })
+    expect(snapshots).toHaveBeenCalledOnce()
+    expect(snapshots.mock.lastCall?.[0].rooms?.some((r) => r.id === roomId)).toBe(true)
+
+    const duplicateRetry = onCreateRoomCommand({
+      title: '移动端新建评审',
+      goal: '请审阅发布清单',
+      memberIds: ['bot_grok', 'bot_muse'],
+      mode: 'manual',
+      turnLimit: 6,
+      clientRequestId: 'ios_roomcreate_e2e'
+    })
+    expect(duplicateRetry).toEqual({ ok: true, roomId })
+    expect(useRooms.getState().rooms).toHaveLength(1)
+    expect(onCreateRoomCommand({
+      title: 'Changed',
+      memberIds: ['bot_grok', 'bot_muse'],
+      clientRequestId: 'ios_roomcreate_e2e'
+    })).toMatchObject({ ok: false, status: 409, code: 'duplicate_request' })
+
+    const unnamed = onCreateRoomCommand({ title: '   ', memberIds: ['bot_grok', 'bot_muse'] })
+    expect(unnamed).toMatchObject({ ok: true, room: { title: 'Grok 研究 · Muse 审阅', mode: 'auto', turnLimit: 8 } })
+    expect(useRooms.getState().rooms).toHaveLength(2)
+  })
+
+  it('scopes room-create idempotency by device ID so two paired devices can reuse a clientRequestId', () => {
+    useBotStore.setState({
+      accounts: {
+        acc_grok: { id: 'acc_grok', platformId: 'grok', status: 'online', handle: '@grok', displayName: 'Grok' },
+        acc_muse: { id: 'acc_muse', platformId: 'meta-muse', status: 'online', handle: '@muse', displayName: 'Muse' }
+      },
+      bots: [
+        { id: 'bot_grok', name: 'Grok', emoji: '', description: '', platformId: 'grok', groupId: 'group', accountIds: ['acc_grok'], activeAccountId: 'acc_grok', memory: [], notes: '', createdAt: 1, unread: 0 },
+        { id: 'bot_muse', name: 'Muse', emoji: '', description: '', platformId: 'meta-muse', groupId: 'group', accountIds: ['acc_muse'], activeAccountId: 'acc_muse', memory: [], notes: '', createdAt: 1, unread: 0 }
+      ]
+    })
+    onStateChanged({ ...connected, snapshotRequestId: 'base-devices' })
+
+    const baseCommand = {
+      title: '跨设备同 ID',
+      goal: '请审阅',
+      memberIds: ['bot_grok', 'bot_muse'],
+      clientRequestId: 'shared_mobile_req_1'
+    }
+    const first = onCreateRoomCommand({ ...baseCommand, deviceId: 'ios_dev_1' })
+    const second = onCreateRoomCommand({ ...baseCommand, deviceId: 'and_dev_2' })
+    expect(first.ok && second.ok).toBe(true)
+    if (!first.ok || !second.ok) return
+    expect(first.roomId).not.toBe(second.roomId)
+    expect(useRooms.getState().rooms).toHaveLength(2)
+
+    expect(onCreateRoomCommand({ ...baseCommand, deviceId: 'ios_dev_1' })).toEqual({ ok: true, roomId: first.roomId })
+    expect(onCreateRoomCommand({ ...baseCommand, deviceId: 'and_dev_2' })).toEqual({ ok: true, roomId: second.roomId })
+    expect(onCreateRoomCommand({
+      ...baseCommand,
+      deviceId: 'and_dev_2',
+      title: '修改后的标题'
+    })).toMatchObject({ ok: false, status: 409, code: 'duplicate_request' })
+
+    const unscoped = onCreateRoomCommand(baseCommand)
+    expect(unscoped.ok && unscoped.roomId !== first.roomId && unscoped.roomId !== second.roomId).toBe(true)
+    expect(useRooms.getState().rooms).toHaveLength(3)
   })
 
   it('sends dirty-section IPC patches after the base snapshot and skips no-op updates', async () => {

@@ -1050,7 +1050,8 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
     botMeta?.platformId === 'meta-muse' ||
     botMeta?.platformId === 'hark' ||
     botMeta?.platformId === 'dot' ||
-    botMeta?.platformId === 'antigravity'
+    botMeta?.platformId === 'antigravity' ||
+    botMeta?.platformId === 'gemini-web'
 
   /**
    * Keep cloud browser, cloud computer, and credential vault links inside BotArk's
@@ -1058,7 +1059,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
    */
   const handleMarkdownLinkClick = useCallback((href: string, label: string): boolean => {
     if (!supportsInAppWeb) return false
-    const isPlatformDomain = /^https?:\/\/([^/]+\.)?(muse\.ai|hark\.com|chatgpt\.com|antigravity\.google\.com)(\/|$)/i.test(href)
+    const isPlatformDomain = /^https?:\/\/([^/]+\.)?(muse\.ai|hark\.com|chatgpt\.com|antigravity\.google\.com|gemini\.google\.com)(\/|$)/i.test(href)
     const isRelativeAction = !/^https?:\/\//i.test(href)
     const isSessionActionLabel =
       /登录|安全存储|安全卡片|密码|浏览器|云电脑|验证码|授权|sign\s*in|log\s*in|vault|browser/i.test(label) ||

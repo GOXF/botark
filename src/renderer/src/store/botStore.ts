@@ -40,20 +40,8 @@ import {
 } from './delivery'
 import { createShardedWorkspaceStorage } from './workspaceStorage'
 import {
-  antigravityHistory,
-  cueHistory,
-  dotHistory,
-  dsBotHistory,
-  grokHistory,
-  harkHistory,
-  hermesHistory,
-  mergeHydratedMessages,
-  mergeIncomingReply,
-  mergeReplyDelta,
-  museHistory,
-  orcaHistory,
-  reconcileOrcaHistory,
-  sameChatMessage
+  antigravityHistory, cueHistory, dotHistory, dsBotHistory, geminiWebHistory, grokHistory, harkHistory, hermesHistory, mergeHydratedMessages, orcaHistory,
+  mergeIncomingReply, mergeReplyDelta, museHistory, reconcileOrcaHistory, sameChatMessage
 } from './historyNormalizers'
 import { historyRefreshCoordinator, historyScopeKey, type HistoryRefreshReason } from './historyRefresh'
 import { cancelPlatformTurn } from './platformCancel'
@@ -179,6 +167,7 @@ export interface BotHubState {
     | 'grok-accounts'
     | 'hark-accounts'
     | 'gemini-accounts'
+    | 'gemini-web-accounts'
     | 'hermes-accounts'
     | 'antigravity-accounts'
     | 'cue-accounts'
@@ -211,10 +200,10 @@ export interface BotHubState {
   /** Create a local sidebar section (Grok-like; not a host API). */
   addGroup: (name?: string) => string
   renameGroup: (groupId: string, name: string) => void
+  /** Local drag-reorder: place `groupId` before `beforeId` (or at the end when `null`). */
+  reorderGroup: (groupId: string, beforeId: string | null) => void
   /** Drop a section; its bots move to another section. Keeps at least one. */
   removeGroup: (groupId: string) => void
-  /** Move a section before `beforeGroupId` (or to the end when null). */
-  reorderGroup: (groupId: string, beforeGroupId: string | null) => void
   moveBotToGroup: (botId: string, groupId: string) => void
   togglePinBot: (botId: string) => void
   /** Local drag-reorder: place `botId` before `beforeId` (or at end) inside `groupId`. */
@@ -243,6 +232,7 @@ export interface BotHubState {
       | 'grok-accounts'
       | 'hark-accounts'
       | 'gemini-accounts'
+      | 'gemini-web-accounts'
       | 'hermes-accounts'
       | 'antigravity-accounts'
       | 'cue-accounts'
@@ -305,6 +295,9 @@ export interface BotHubState {
   loadConversation: (botId: string, conversationId: string) => Promise<ChatMessage[] | undefined>
   /** GOXF Issue #7: make a conversation the bot's active one, whatever the platform. */
   switchConversation: (botId: string, conversationId: string) => Promise<void>
+  switchGeminiWebSession: (botId: string, sessionId: string) => Promise<void>
+  startNewGeminiWebSession: (botId: string) => void
+  deleteGeminiWebSession: (botId: string, sessionId: string) => Promise<void>
 
   // Bot details
   updateNotes: (botId: string, notes: string) => void
@@ -339,6 +332,8 @@ export interface BotHubState {
   openDotLogin: (accountId: string) => Promise<void>
   /** Antigravity: open Google Antigravity login window (antigravity.google.com). */
   openAntigravityLogin: (accountId: string) => Promise<void>
+  /** Gemini Web: open Google sign-in window for gemini.google.com. */
+  openGeminiWebLogin: (accountId: string) => Promise<void>
   /** Cue: open Cue login window (or system browser when `openInBrowser` is true). */
   openCueLogin: (accountId: string, openInBrowser?: boolean) => Promise<void>
   /** Cue: import Cue/Manus credentials (Bearer JWT, API key, Cookie, or JSON) and sync bots. */
@@ -708,6 +703,7 @@ export const useBotStore = create<BotHubState>()(
               : platformId === 'gemini' ? bridge?.gemini
               : platformId === 'hermes' ? bridge?.hermes
               : platformId === 'antigravity' ? bridge?.antigravity
+              : platformId === 'gemini-web' ? bridge?.geminiWeb
               : platformId === 'cue' ? bridge?.cue
               : platformId === 'ds-bot' ? bridge?.dsBot
               : platformId === 'orca' ? bridge?.orca : undefined
@@ -979,6 +975,16 @@ export const useBotStore = create<BotHubState>()(
               conversationId: bot.activeSessionId
             })
             if (res?.ok) applyHydrated(antigravityHistory(res.data, bot.id, accountId))
+            return
+          }
+          case 'gemini-web': {
+            if (!bot.activeSessionId || !bridge.geminiWeb?.rpc) return
+            const res = await bridge.geminiWeb.rpc({
+              accountId,
+              action: 'getConversation',
+              conversationId: bot.activeSessionId
+            })
+            if (res?.ok) applyHydrated(geminiWebHistory(res.data, bot.id, accountId))
             return
           }
         }
@@ -1473,6 +1479,19 @@ export const useBotStore = create<BotHubState>()(
       }))
     },
 
+    reorderGroup: (groupId, beforeId) =>
+      set((state) => {
+        if (groupId === beforeId) return state
+        const from = state.groups.findIndex((g) => g.id === groupId)
+        if (from < 0) return state
+        const moved = state.groups[from]
+        const rest = state.groups.filter((g) => g.id !== groupId)
+        const at = beforeId ? rest.findIndex((g) => g.id === beforeId) : rest.length
+        rest.splice(at < 0 ? rest.length : at, 0, moved)
+        if (rest.every((g, i) => g.id === state.groups[i].id)) return state
+        return { groups: rest }
+      }),
+
     removeGroup: (groupId) =>
       set((state) => {
         if (state.groups.length <= 1) return state
@@ -1485,16 +1504,6 @@ export const useBotStore = create<BotHubState>()(
           bots: state.bots.map((b) => (b.groupId === groupId ? { ...b, groupId: fallback.id } : b)),
           collapsedGroups
         }
-      }),
-
-    reorderGroup: (groupId, beforeGroupId) =>
-      set((state) => {
-        const group = state.groups.find((g) => g.id === groupId)
-        if (!group || groupId === beforeGroupId) return state
-        const rest = state.groups.filter((g) => g.id !== groupId)
-        const at = beforeGroupId ? rest.findIndex((g) => g.id === beforeGroupId) : -1
-        rest.splice(at < 0 ? rest.length : at, 0, group)
-        return rest.every((g, i) => g === state.groups[i]) ? state : { groups: rest }
       }),
 
     moveBotToGroup: (botId, groupId) =>
@@ -2410,6 +2419,47 @@ export const useBotStore = create<BotHubState>()(
       if (bot.platformId === 'hermes') return get().switchHermesSession(botId, conversationId)
       if (bot.platformId === 'antigravity') return get().switchAntigravitySession(botId, conversationId)
       if (bot.platformId === 'hark') return get().switchHarkSession(botId, conversationId)
+      if (bot.platformId === 'gemini-web') return get().switchGeminiWebSession(botId, conversationId)
+    },
+
+    switchGeminiWebSession: async (botId, sessionId) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      if (!bot || bot.platformId !== 'gemini-web') return
+      const api = electronBridge()?.geminiWeb
+      const { selection, before, target } = beginHistorySelection(bot, sessionId)
+      if (!api?.rpc) return
+      const res = await api.rpc({
+        accountId: bot.activeAccountId,
+        action: 'getConversation',
+        conversationId: sessionId
+      }).catch((error) => reportHistoryError(target, selection, error))
+      if (!res || !isCurrentSession(target, selection)) return
+      if (!res.ok) {
+        reportHistoryError(target, selection, new Error(res.message))
+        return
+      }
+      const hydrated = geminiWebHistory(res.data, botId, bot.activeAccountId)
+      if (hydrated) commitHistory(target, selection, before, hydrated)
+    },
+
+    startNewGeminiWebSession: (botId) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      if (!bot || bot.platformId !== 'gemini-web') return
+      markSessionSelection(botId)
+      setFreshSession(bot, undefined)
+    },
+
+    deleteGeminiWebSession: async (botId, sessionId) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      const api = electronBridge()?.geminiWeb
+      if (!bot || bot.platformId !== 'gemini-web' || !api?.rpc) return
+      const res = await api.rpc({ accountId: bot.activeAccountId, action: 'deleteConversation', conversationId: sessionId })
+      if (!res.ok) throw new Error(res.message)
+      const current = get().bots.find((b) => b.id === botId)
+      if (current?.activeAccountId === bot.activeAccountId && current.activeSessionId === sessionId) {
+        markSessionSelection(botId)
+        setFreshSession(current, undefined)
+      }
     },
 
     updateNotes: (botId, notes) => patchBot(botId, () => ({ notes })),
@@ -2448,7 +2498,7 @@ export const useBotStore = create<BotHubState>()(
         const turn = changed ? clearedSession(state, bot) : undefined
         const accounts = turn?.accounts ?? state.accounts
         const account = accounts[accountId]
-        const resetSession = changed && (bot.platformId === 'gemini' || bot.platformId === 'hark' || bot.platformId === 'cue')
+        const resetSession = changed && (bot.platformId === 'gemini' || bot.platformId === 'gemini-web' || bot.platformId === 'hark' || bot.platformId === 'cue')
         return {
           ...turn,
           ...(resetSession ? { messages: { ...state.messages, [botId]: [] } } : {}),
@@ -2613,6 +2663,21 @@ export const useBotStore = create<BotHubState>()(
               }
             })
             .catch(() => undefined)
+        } else if (account.platformId === 'gemini-web' && isLive) {
+          const bridge = electronBridge()
+          void bridge?.geminiWeb
+            ?.authStatus?.(accountId)
+            .then((st) => {
+              if (isCurrent() && (st.handle || st.displayName)) {
+                patchAccount(accountId, {
+                  handle: st.handle || get().accounts[accountId]?.handle || account.handle,
+                  displayName: st.displayName || get().accounts[accountId]?.displayName || account.displayName
+                })
+              }
+            })
+            .catch(() => undefined)
+          const ownerBot = get().bots.find((b) => b.activeAccountId === accountId && b.activeSessionId)
+          if (ownerBot) void loadBotHistory(ownerBot)
         } else if (account.platformId === 'dot' && status === 'online') {
           const bridge = electronBridge()
           const ownerBot =
@@ -3334,6 +3399,34 @@ export const useBotStore = create<BotHubState>()(
       }
     },
 
+    openGeminiWebLogin: async (accountId) => {
+      const account = get().accounts[accountId]
+      const adapter = account && adapterRegistry.get(account.platformId)
+      if (!account || !adapter || account.pending) return
+      if (account.platformId !== 'gemini-web' || !adapter.openLogin) {
+        await get().connectAccount(accountId)
+        return
+      }
+      const bot = get().bots.find((b) => b.accountIds.includes(accountId))
+      patchAccount(accountId, { pending: true, statusDetail: '在弹出的窗口完成 Gemini 网页版 Google 登录…' })
+      try {
+        const status = await adapter.openLogin(accountId, bot?.id)
+        patchAccount(accountId, {
+          status,
+          statusDetail:
+            status === 'offline'
+              ? '在弹出的窗口完成 Gemini 网页版 Google 登录'
+              : status === 'error'
+                ? get().accounts[accountId]?.statusDetail
+                : undefined
+        })
+      } catch (error) {
+        patchAccount(accountId, { status: 'error', statusDetail: errorMessage(error) })
+      } finally {
+        patchAccount(accountId, { pending: false })
+      }
+    },
+
     openCueLogin: async (accountId, openInBrowser = false) => {
       const account = get().accounts[accountId]
       const adapter = account && adapterRegistry.get(account.platformId)
@@ -3754,6 +3847,7 @@ export const useBotStore = create<BotHubState>()(
         await bridge?.grok?.clearAuth?.('*').catch(() => undefined)
         await bridge?.cue?.clearAuth?.('*').catch(() => undefined)
         await bridge?.gemini?.clearAuth?.('*').catch(() => undefined)
+        await bridge?.geminiWeb?.clearAuth?.('*').catch(() => undefined)
         await bridge?.hermes?.clearAuth?.('*').catch(() => undefined)
         await bridge?.dsBot?.clearAuth?.('*').catch(() => undefined)
         await bridge?.orca?.clearAuth?.('*').catch(() => undefined)

@@ -84,6 +84,14 @@ import type {
   DsBotMainEvent,
   DsBotRpcRequest,
   DsBotRpcResponse,
+  GeminiWebAuthStatus,
+  GeminiWebImportCredentialsRequest,
+  GeminiWebMainEvent,
+  GeminiWebOpenLoginRequest,
+  GeminiWebRpcRequest,
+  GeminiWebRpcResponse,
+  GeminiWebSendRequest,
+  GeminiWebSendResponse,
   OrcaAuthStatus,
   OrcaConfigureRequest,
   OrcaLocalDetection,
@@ -96,6 +104,8 @@ import type {
 import type {
   MobileBridgeLiveEvent,
   MobileRelayCommand,
+  MobileRoomCreateCommand,
+  MobileRoomCreateResult,
   MobileRoomSendCommand,
   MobileSendCommand,
   MobileSendResult,
@@ -275,6 +285,19 @@ export interface AntigravityBridge {
   onEvent(listener: (event: AntigravityMainEvent) => void): () => void
 }
 
+export interface GeminiWebBridge {
+  openLogin(request: GeminiWebOpenLoginRequest): Promise<GeminiWebAuthStatus>
+  cancelLogin(accountId: string): Promise<void>
+  importCredentials(request: GeminiWebImportCredentialsRequest): Promise<GeminiWebAuthStatus>
+  clearAuth(accountId: string): Promise<{ signedIn: false }>
+  authStatus(accountId: string): Promise<GeminiWebAuthStatus>
+  listAccounts(): Promise<string[]>
+  sendMessage(request: GeminiWebSendRequest): Promise<GeminiWebSendResponse>
+  cancelRun(accountId: string): Promise<void>
+  rpc(request: GeminiWebRpcRequest): Promise<GeminiWebRpcResponse>
+  onEvent(listener: (event: GeminiWebMainEvent) => void): () => void
+}
+
 export interface CueBridge {
   openLogin(request: CueOpenLoginRequest): Promise<CueAuthStatus>
   cancelLogin(accountId: string): Promise<CueAuthStatus>
@@ -336,6 +359,7 @@ export interface MobileSyncBridge {
   mcpDisconnect?(clientId: string): Promise<MobileSyncStateView>
   mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
   onSendRoomCommand(listener: (command: MobileRoomSendCommand) => MobileSendResult): () => void
+  onCreateRoomCommand?(listener: (command: MobileRoomCreateCommand) => MobileRoomCreateResult): () => void
 }
 
 export interface VaultBridge {
@@ -368,6 +392,7 @@ export interface BotHubBridge {
   readonly dot: DotBridge
   readonly hermes: HermesBridge
   readonly antigravity: AntigravityBridge
+  readonly geminiWeb?: GeminiWebBridge
   readonly cue?: CueBridge
   readonly dsBot?: DsBotBridge
   readonly orca?: OrcaBridge

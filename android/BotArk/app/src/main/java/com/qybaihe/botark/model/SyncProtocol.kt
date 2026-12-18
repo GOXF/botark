@@ -10,6 +10,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import java.net.URI
 import java.net.URLDecoder
+import java.util.UUID
 
 /** Wire ids from newer desktops decode to UNKNOWN instead of failing the whole snapshot. */
 object PlatformIdSerializer : KSerializer<PlatformId> {
@@ -54,11 +55,17 @@ enum class PlatformId(
     @SerialName("external")
     EXTERNAL("external", "外部成员", "外部"),
 
+    @SerialName("orca")
+    ORCA("orca", "Orca", "Orca"),
+
     /** Any id this app does not know yet: shown with a generic icon instead of failing the whole snapshot. */
     UNKNOWN("unknown", "其他平台", "其他");
 
     val supportsQuickNewSession: Boolean
         get() = this == META_MUSE || this == GROK || this == HERMES || this == ANTIGRAVITY
+
+    val supportsCollabRooms: Boolean
+        get() = this != ORCA
 
     val defaultHomeUrl: String
         get() = when (this) {
@@ -69,6 +76,7 @@ enum class PlatformId(
             HARK -> "https://app.hark.com"
             CUE -> "https://cue.im"
             HERMES, DS_BOT, GEMINI, EXTERNAL, UNKNOWN -> ""
+            ORCA -> "https://orca.dev/docs/bots"
         }
 
     val standaloneSubtitle: String
@@ -84,14 +92,23 @@ enum class PlatformId(
             GEMINI -> "Google Gemini"
             EXTERNAL -> "外部 API / CLI 成员"
             UNKNOWN -> "电脑端新平台"
+            ORCA -> "本机 / 配对主机 Orca Bot"
         }
 
     val standaloneTag: String
-        get() = if (this == HERMES) "原生直连" else "独立登录"
+        get() = when (this) {
+            HERMES -> "原生直连"
+            // Orca is configured on the desktop and only synced to the phone.
+            ORCA -> "桌面同步"
+            else -> "独立登录"
+        }
 
     companion object {
         fun fromWire(id: String): PlatformId = entries.firstOrNull { it.wireId == id } ?: UNKNOWN
 
+        // Standalone add-bot picker only: ORCA is deliberately excluded because
+        // Orca accounts are configured on the desktop; the phone displays and
+        // chats with synced Orca bots through the desktop bridge.
         val pickerOrder: List<PlatformId> = listOf(
             ANTIGRAVITY, META_MUSE, GROK, DOT, HARK, CUE, HERMES
         )
@@ -104,7 +121,10 @@ enum class ConnectionStatus {
     @SerialName("busy") BUSY,
     @SerialName("attention") ATTENTION,
     @SerialName("offline") OFFLINE,
-    @SerialName("error") ERROR
+    @SerialName("error") ERROR;
+
+    val isLive: Boolean
+        get() = this == ONLINE || this == BUSY || this == ATTENTION
 }
 
 @Serializable
@@ -357,6 +377,78 @@ data class DirectHermesCredential(
     val displayName: String? = null
 )
 
+const val MOBILE_CAP_ROOM_CREATE = "room-create-v1"
+
+@Serializable
+data class CreateRoomRequest(
+    val memberIds: List<String>,
+    val clientRequestId: String,
+    val mode: String,
+    val turnLimit: Int,
+    val title: String? = null,
+    val goal: String? = null
+) {
+    companion object {
+        const val MODE_AUTO = "auto"
+        const val MODE_MANUAL = "manual"
+        const val MIN_MEMBERS = 2
+        const val MAX_MEMBERS = 6
+        const val MIN_TURN_LIMIT = 1
+        const val MAX_TURN_LIMIT = 24
+        const val DEFAULT_TURN_LIMIT = 8
+        const val TITLE_MAX_CHARS = 120
+        const val GOAL_MAX_CHARS = 8000
+    }
+}
+
+class RoomCreateRequestTracker {
+    private data class FormSignature(
+        val title: String,
+        val goal: String,
+        val memberIds: List<String>,
+        val mode: String,
+        val turnLimit: Int
+    )
+
+    private val idsBySignature = mutableMapOf<FormSignature, String>()
+
+    fun clientRequestId(
+        title: String,
+        goal: String,
+        memberIds: List<String>,
+        mode: String,
+        turnLimit: Int
+    ): String {
+        val signature = FormSignature(
+            title = title.trim(),
+            goal = goal.trim(),
+            memberIds = memberIds.toList(),
+            mode = mode,
+            turnLimit = turnLimit
+        )
+        return idsBySignature.getOrPut(signature) { newClientRequestId() }
+    }
+
+    companion object {
+        fun newClientRequestId(): String =
+            "and_roomcreate_${UUID.randomUUID().toString().replace("-", "")}"
+    }
+}
+
+@Serializable
+data class CreateRoomApiResponse(
+    val ok: Boolean = false,
+    val roomId: String? = null,
+    val room: SyncedRoom? = null,
+    val code: String? = null,
+    val message: String? = null
+)
+
+data class SnapshotFetchResult(
+    val snapshot: WorkspaceSnapshot,
+    val capabilities: List<String>
+)
+
 @Serializable
 data class PairedDesktopInfo(
     val deviceId: String,
@@ -366,7 +458,8 @@ data class PairedDesktopInfo(
     val candidateHosts: List<String>,
     val port: Int,
     val fingerprint: String,
-    val pairedAtMs: Double
+    val pairedAtMs: Double,
+    val serverCapabilities: List<String>? = null
 )
 
 data class PairingPayload(
@@ -418,7 +511,8 @@ data class PairApiResponse(
     val hostName: String? = null,
     val fp: String? = null,
     val snapshot: WorkspaceSnapshot? = null,
-    val directCredentialsEnc: String? = null
+    val directCredentialsEnc: String? = null,
+    val capabilities: List<String>? = null
 )
 
 @Serializable
@@ -461,7 +555,8 @@ data class MobileWsEnvelope(
     val key: String? = null,
     val record: InteractionRecord? = null,
     /** #96 `mcp` frame (cap mcp-control): MCP state incl. sends waiting for 允许. */
-    val mcp: McpState? = null
+    val mcp: McpState? = null,
+    val capabilities: List<String>? = null
 )
 
 data class PendingApprovalItem(

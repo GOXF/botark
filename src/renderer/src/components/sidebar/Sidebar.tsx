@@ -55,6 +55,7 @@ export function Sidebar({ onAddBot }: SidebarProps) {
         : selectedPlatformId === 'hark'
           ? 'hark-accounts'
           : selectedPlatformId === 'gemini' ? 'gemini-accounts'
+          : selectedPlatformId === 'gemini-web' ? 'gemini-web-accounts'
           : selectedPlatformId === 'hermes'
             ? 'hermes-accounts'
             : selectedPlatformId === 'antigravity'

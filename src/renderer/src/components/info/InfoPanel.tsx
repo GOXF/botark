@@ -1,6 +1,7 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { GeminiInfoSections } from '@/components/gemini/GeminiInfoSections'
 import { isGlobalAdmin } from '@/rooms/model'
+import { GeminiWebAccountSection, GeminiWebConversationsSection } from '@/components/gemini-web/GeminiWebInfoSections'
 import { setRoomAdministrator, useRooms } from '@/rooms/roomStore'
 import { useState } from 'react'
 import { Pencil, X } from 'lucide-react'
@@ -399,6 +400,16 @@ function OpenInfoPanel({
                 </>
               )}
               {bot.platformId === 'gemini' && <GeminiInfoSections key={bot.activeAccountId} bot={bot} />}
+              {bot.platformId === 'gemini-web' && bot.activeAccountId && (
+                <>
+                  <GeminiWebAccountSection accountId={bot.activeAccountId} />
+                  <GeminiWebConversationsSection
+                    botId={bot.id}
+                    accountId={bot.activeAccountId}
+                    activeSessionId={bot.activeSessionId}
+                  />
+                </>
+              )}
               {bot.platformId === 'hermes' && bot.activeAccountId && (
                 <>
                   <HermesServerSection accountId={bot.activeAccountId} />

@@ -2,7 +2,7 @@ import type { HermesApprovalView, MuseMediaPartView, MuseToolCallView } from './
 import type { InteractionRecord, MobileSyncedCard, MobileSyncedOption, PhoneViewing } from './mobileSyncSessions'
 import type { McpVia, McpView } from './mobileSyncMcp'
 
-export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external'
+export type MobilePlatformId = 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'orca'
 
 /** Clients that decode unknown platform ids send this capability (HTTP header / `caps` WS query). */
 export const MOBILE_CAPS_HEADER = 'x-botark-caps'
@@ -58,7 +58,9 @@ export const MOBILE_SYNC_CHANNELS = {
   mcpRotate: 'bothub:mobile-sync:mcp-rotate',
   mcpCopyToken: 'bothub:mobile-sync:mcp-copy-token',
   mcpDisconnect: 'bothub:mobile-sync:mcp-disconnect',
-  mcpDecide: 'bothub:mobile-sync:mcp-decide'
+  mcpDecide: 'bothub:mobile-sync:mcp-decide',
+  createRoomCommand: 'bothub:mobile-sync:create-room-command',
+  createRoomCommandResult: 'bothub:mobile-sync:create-room-command-result'
 } as const
 
 export interface MobileSyncedAccount {
@@ -117,7 +119,11 @@ export interface MobileSyncedMessage {
 export interface MobileSyncedRoomMember {
   botId: string
   name: string
-  /** Omitted for platforms that v1 companion clients do not decode (e.g. gemini). */
+  /**
+   * Omitted for platforms companion clients do not decode: gemini and gemini-web
+   * always, and orca for clients that have not advertised `orca-platform-v1`
+   * (the server strips it from their snapshots; see `stripOrcaFromMobileSnapshot`).
+   */
   platformId?: MobilePlatformId
   role: 'coordinator' | 'member'
   state: 'working' | 'waiting' | 'done' | 'failed' | 'idle'
@@ -201,6 +207,109 @@ export interface MobileWorkspaceSnapshotUpdate extends MobileWorkspaceSnapshot {
 }
 
 export const MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY = 'snapshot-patch-v1' as const
+
+/**
+ * Companion clients advertise this (WS `caps` query param or `hello`
+ * capabilities) once their platform enum decodes `'orca'`. Older builds
+ * decode platform IDs as a closed enum without it, so the desktop server
+ * must never send them Orca bots/accounts/messages — it serves them a
+ * snapshot with Orca stripped (`stripOrcaFromMobileSnapshot`) and withholds
+ * snapshot patches, which could reintroduce Orca entries.
+ */
+export const MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY = 'orca-platform-v1' as const
+
+/**
+ * Advertised by companion builds that can create collaboration rooms on the
+ * desktop (`POST /api/mobile/v1/rooms`). The desktop echoes its supported
+ * server capabilities (`capabilities: ['room-create-v1']`) only to clients
+ * that advertise this flag, so legacy clients keep byte-identical payloads and
+ * updated phones paired with older desktops never see the flag.
+ */
+export const MOBILE_SYNC_ROOM_CREATE_CAPABILITY = 'room-create-v1' as const
+
+export const MOBILE_ROOM_MIN_MEMBERS = 2
+export const MOBILE_ROOM_MAX_MEMBERS = 6
+export const MOBILE_ROOM_MIN_TURN_LIMIT = 1
+export const MOBILE_ROOM_MAX_TURN_LIMIT = 24
+export const MOBILE_ROOM_DEFAULT_TURN_LIMIT = 8
+export const MOBILE_ROOM_TITLE_MAX_CHARS = 120
+export const MOBILE_ROOM_GOAL_MAX_CHARS = 8_000
+
+/**
+ * Returns a snapshot with every Orca entry removed, for companion clients
+ * that have not advertised `MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY`: Orca bots
+ * and accounts are dropped, messages/approvals belonging to them are dropped,
+ * a selected Orca bot becomes `null`, and room members lose their
+ * `platformId: 'orca'` (the member itself stays). Pure; returns the input
+ * unchanged (same reference) when it contains no Orca entries, and otherwise
+ * reuses untouched sections/message tails/rooms by reference.
+ */
+export function stripOrcaFromMobileSnapshot(
+  snapshot: MobileWorkspaceSnapshot
+): MobileWorkspaceSnapshot {
+  const orcaBotIds = new Set<string>()
+  for (const bot of snapshot.bots) {
+    if (bot.platformId === 'orca') orcaBotIds.add(bot.id)
+  }
+  const orcaAccountIds = new Set<string>()
+  for (const account of Object.values(snapshot.accounts)) {
+    if (account.platformId === 'orca') orcaAccountIds.add(account.id)
+  }
+  const hasOrcaRoomMember = (snapshot.rooms ?? []).some((room) =>
+    room.members.some((member) => member.platformId === 'orca')
+  )
+  if (orcaBotIds.size === 0 && orcaAccountIds.size === 0 && !hasOrcaRoomMember) {
+    return snapshot
+  }
+
+  const accounts: Record<string, MobileSyncedAccount> = {}
+  for (const [id, account] of Object.entries(snapshot.accounts)) {
+    if (!orcaAccountIds.has(id)) accounts[id] = account
+  }
+
+  const messages: Record<string, MobileSyncedMessage[]> = {}
+  for (const [botId, list] of Object.entries(snapshot.messages)) {
+    if (!orcaBotIds.has(botId)) messages[botId] = list
+  }
+
+  let approvals = snapshot.approvals
+  if (Object.keys(approvals).some((accountId) => orcaAccountIds.has(accountId))) {
+    approvals = Object.fromEntries(
+      Object.entries(approvals).filter(([accountId]) => !orcaAccountIds.has(accountId))
+    )
+  }
+
+  let rooms = snapshot.rooms
+  if (rooms && hasOrcaRoomMember) {
+    rooms = rooms.map((room) => {
+      if (!room.members.some((member) => member.platformId === 'orca')) return room
+      return {
+        ...room,
+        members: room.members.map((member) => {
+          if (member.platformId !== 'orca') return member
+          const { platformId: _omitted, ...rest } = member
+          return rest
+        })
+      }
+    })
+  }
+
+  return {
+    version: 1,
+    updatedAtMs: snapshot.updatedAtMs,
+    hostName: snapshot.hostName,
+    selectedBotId:
+      snapshot.selectedBotId && orcaBotIds.has(snapshot.selectedBotId)
+        ? null
+        : snapshot.selectedBotId,
+    groups: snapshot.groups,
+    bots: snapshot.bots.filter((bot) => !orcaBotIds.has(bot.id)),
+    accounts,
+    messages,
+    approvals,
+    ...(rooms !== undefined ? { rooms } : {})
+  }
+}
 
 export type MobileSyncedRoomPatch =
   | MobileSyncedRoom
@@ -563,6 +672,146 @@ export interface MobileRoomSendCommand {
   roomId: string
   text: string
   clientMessageId: string
+}
+
+export type MobileRoomMode = 'auto' | 'manual'
+
+export interface MobileRoomCreateCommand {
+  deviceId?: string
+  title?: string
+  goal?: string
+  memberIds: string[]
+  mode?: MobileRoomMode
+  turnLimit?: number
+  clientRequestId?: string
+}
+
+export type MobileRoomCreateErrorCode =
+  | 'invalid_request'
+  | 'invalid_member_count'
+  | 'unknown_bot'
+  | 'ineligible_bot'
+  | 'bot_offline'
+  | 'duplicate_request'
+  | 'unavailable'
+
+export type MobileRoomCreateResult =
+  | { ok: true; roomId: string; room?: MobileSyncedRoom }
+  | { ok: false; status: 400 | 404 | 409 | 503; code: MobileRoomCreateErrorCode; message: string }
+
+export function validateMobileRoomCreateInput(
+  raw: unknown
+):
+  | { ok: true; command: MobileRoomCreateCommand }
+  | { ok: false; code: 'invalid_request' | 'invalid_member_count'; message: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, code: 'invalid_request', message: 'JSON object expected' }
+  }
+  const body = raw as Record<string, unknown>
+
+  let title: string | undefined
+  if (body['title'] !== undefined) {
+    if (typeof body['title'] !== 'string') {
+      return { ok: false, code: 'invalid_request', message: 'Title must be a string' }
+    }
+    title = body['title'].trim()
+    if ([...title].length > MOBILE_ROOM_TITLE_MAX_CHARS) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `Title must be at most ${MOBILE_ROOM_TITLE_MAX_CHARS} characters`
+      }
+    }
+  }
+
+  let goal: string | undefined
+  if (body['goal'] !== undefined) {
+    if (typeof body['goal'] !== 'string') {
+      return { ok: false, code: 'invalid_request', message: 'Goal must be a string' }
+    }
+    goal = body['goal'].trim()
+    if ([...goal].length > MOBILE_ROOM_GOAL_MAX_CHARS) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `Goal must be at most ${MOBILE_ROOM_GOAL_MAX_CHARS} characters`
+      }
+    }
+  }
+
+  const rawIds = body['memberIds']
+  if (!Array.isArray(rawIds)) {
+    return { ok: false, code: 'invalid_request', message: 'memberIds must be an array of bot IDs' }
+  }
+  if (rawIds.length < MOBILE_ROOM_MIN_MEMBERS || rawIds.length > MOBILE_ROOM_MAX_MEMBERS) {
+    return {
+      ok: false,
+      code: 'invalid_member_count',
+      message: `Choose ${MOBILE_ROOM_MIN_MEMBERS}–${MOBILE_ROOM_MAX_MEMBERS} members`
+    }
+  }
+  const seen = new Set<string>()
+  const memberIds: string[] = []
+  for (const item of rawIds) {
+    if (typeof item !== 'string') {
+      return { ok: false, code: 'invalid_request', message: 'Each member ID must be a string' }
+    }
+    const id = item.trim()
+    if (!id || id.length > 128 || id !== item) {
+      return { ok: false, code: 'invalid_request', message: 'Invalid member bot ID' }
+    }
+    if (seen.has(id)) {
+      return { ok: false, code: 'invalid_request', message: 'Duplicate member bot IDs are not allowed' }
+    }
+    seen.add(id)
+    memberIds.push(id)
+  }
+
+  let mode: MobileRoomMode | undefined
+  if (body['mode'] !== undefined) {
+    if (body['mode'] !== 'auto' && body['mode'] !== 'manual') {
+      return { ok: false, code: 'invalid_request', message: 'Mode must be "auto" or "manual"' }
+    }
+    mode = body['mode']
+  }
+
+  let turnLimit: number | undefined
+  if (body['turnLimit'] !== undefined) {
+    const value = body['turnLimit']
+    if (
+      typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < MOBILE_ROOM_MIN_TURN_LIMIT ||
+      value > MOBILE_ROOM_MAX_TURN_LIMIT
+    ) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `Turn limit must be an integer between ${MOBILE_ROOM_MIN_TURN_LIMIT} and ${MOBILE_ROOM_MAX_TURN_LIMIT}`
+      }
+    }
+    turnLimit = value
+  }
+
+  let clientRequestId: string | undefined
+  if (body['clientRequestId'] !== undefined) {
+    if (typeof body['clientRequestId'] !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(body['clientRequestId'])) {
+      return { ok: false, code: 'invalid_request', message: 'Invalid client request ID' }
+    }
+    clientRequestId = body['clientRequestId']
+  }
+
+  return {
+    ok: true,
+    command: {
+      ...(title !== undefined ? { title } : {}),
+      ...(goal !== undefined ? { goal } : {}),
+      memberIds,
+      ...(mode !== undefined ? { mode } : {}),
+      ...(turnLimit !== undefined ? { turnLimit } : {}),
+      ...(clientRequestId !== undefined ? { clientRequestId } : {})
+    }
+  }
 }
 
 export type MobileSendResult =
