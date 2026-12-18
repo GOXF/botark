@@ -528,3 +528,4 @@ git clone <GOXF/botark> && cd botark && git checkout fix/hark-login-sync && npm 
 - 2026-12-09 12:05 北京 · 网站上线 https://goxf.github.io/botark/ ：Pages 来源设为 GitHub Actions（网页设置，PAT 无 Pages 权限）；#114 触发分支 main→goxf/portable；#115 修主线：pages.yml 的仓库判断放行 GOXF/botark。下载链接仍指向上游 releases，待定。
 - 2026-12-14 17:43 北京 · #120 合并（1e2996e，merge）：同步上游 v0.21.0（5ec2422），解 40 个冲突文件保留自用功能；安卓补两处（b448bcd 群聊页导入/MobileSendCommand，5d14399 协议测试按自用版认识 Gemini）。本机 typecheck/vitest 2090 过/build/design:check 全绿，CI 全绿。用户说「合并」。取代 #117、#119（已关）。未真机：分片存储旧数据升级、安卓增量同步、Hark 群聊 12 分钟以上不超时。
 - 2026-12-14 18:14 北京 · #121 合并（squash）：sync-upstream.yml 加 GH_REPO=github.repository，修冲突时 createIssue「Resource not accessible by integration」（gh 默认用了名叫 upstream 的远端＝上游仓库）。不需要 SYNC_PAT。用户说「合并#121」。CI 全绿。
+- 2026-12-18 19:36 北京 · #125 合并（merge，1fc35d1）：同步上游 v0.22.0（d45490e，18 提交），冲突 32 个文件；本地 typecheck 0、vitest 2290 通过/4 跳过、electron-vite build 0、design:check OK；CI 7 项全绿。用户原话「合并 #125，发便携测试版」。关 Issue #124。未真机。
