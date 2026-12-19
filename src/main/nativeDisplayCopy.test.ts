@@ -29,7 +29,9 @@ describe('native display copy', () => {
     ['zh-CN', 'en', 'Cancel'],
     ['en-US', 'zh', '取消'],
     ['en-US', 'ja', 'キャンセル'],
-    ['ja-JP', 'en', 'Cancel']
+    ['ja-JP', 'en', 'Cancel'],
+    ['en-US', 'es', 'Cancelar'],
+    ['es-ES', 'en', 'Cancel']
   ])('uses the app preference (%s system, %s app)', (system, locale, expected) => {
     getLocale.mockReturnValue(system)
     expect(display.setNativeDisplayLocale(locale)).toBe(true)
@@ -44,5 +46,12 @@ describe('native display copy', () => {
     expect(display.getNativeDisplayLocale()).toBe('ja')
     expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('キャンセル')
     expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('ディレクトリ: /tmp/work')
+  })
+
+  it('localizes native copy into Spanish when the system locale is Spanish', () => {
+    getLocale.mockReturnValue('es-ES')
+    expect(display.getNativeDisplayLocale()).toBe('es')
+    expect(display.nativeDisplayCopy('取消', 'Cancel')).toBe('Cancelar')
+    expect(display.nativeDisplayCopy('目录：{0}', 'Directory: {0}', ['/tmp/work'])).toBe('Directorio: /tmp/work')
   })
 })

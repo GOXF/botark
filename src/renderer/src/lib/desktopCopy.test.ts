@@ -67,4 +67,28 @@ describe('desktop localization', () => {
     expect(desktopCopy('代码', 'Code')).toBe('コード')
     expect(desktopCopy('未收到回复', 'No reply')).toBe('返信なし')
   })
+
+  it('translates static and parameterized notices into Spanish while preserving brand names and values', () => {
+    usePrefsStore.getState().setLocale('es')
+    expect(desktopNotice('已送达，但没有收到回复')).toBe('Entregado, pero no se recibió respuesta')
+    expect(desktopNotice('已达 1 轮上限，待回复：@成员 A')).toBe('Límite de rondas alcanzado (1). Todavía esperando: @成员 A')
+    expect(desktopNotice('成员 A 本轮未送达。')).toBe('El mensaje no se ha entregado a 成员 A.')
+    expect(desktopNotice('MCP 服务「filesystem」正在启动中，请稍候')).toBe(
+      'El servidor MCP «filesystem» se está iniciando. Espera un momento.'
+    )
+    expect(desktopNotice("Error invoking remote method 'botark:workspace': Error: 无效的 MCP 服务 URL（Example）：url 必须为字符串")).toBe(
+      'URL no válida para el servidor MCP «Example»: la URL debe ser una cadena de texto.'
+    )
+    expect(desktopNotice('这个任意文本应保持不变')).toBe('这个任意文本应保持不变')
+  })
+
+  it('interpolates desktopCopy values after looking up the Spanish template', () => {
+    usePrefsStore.getState().setLocale('es')
+    expect(desktopCopy('已同步 {0} 个 Bot 到左侧列表', 'Synced {0} bots to the sidebar.', [5])).toBe(
+      'Se han sincronizado 5 bots en la barra lateral.'
+    )
+    expect(desktopCopy('第 {0}/{1} 轮', 'Turn {0}/{1}', [2, 4])).toBe('Turno 2/4')
+    expect(desktopCopy('代码', 'Code')).toBe('Código')
+    expect(desktopCopy('未收到回复', 'No reply')).toBe('Sin respuesta')
+  })
 })

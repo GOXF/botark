@@ -356,7 +356,8 @@ export function GeneralSettingsSection({
             options={[
               { value: 'zh', label: '简体中文' },
               { value: 'en', label: 'English' },
-              { value: 'ja', label: '日本語' }
+              { value: 'ja', label: '日本語' },
+              { value: 'es', label: 'Español' }
             ]}
           />
         </div>

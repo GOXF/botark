@@ -6,6 +6,7 @@ import { orcaHistoryHash } from '@shared/orcaHistory'
 import type { PlatformAdapter, PlatformId, SendReceipt } from '@adapters/types'
 import type { Bot, BotAccount, ChatMediaPart, ChatMessage } from '@/types'
 import { disambiguateGrokBotName, grokNamesForOtherAccounts, materializeAccounts, newCueBotName, syncedCueBotName, uniqueGroupName } from './botNaming'
+import { usePrefsStore } from './prefsStore'
 import { cancelPlatformTurn, flushWorkspacePersistence, poolAccountIds, PROXY_POOL_PLATFORMS, proxyPoolArgsForAccounts, uniqueBotName, useBotStore } from './botStore'
 import { SEND_HARD_TIMEOUT_MS, SEND_STILL_PENDING_TEXT, SEND_TIMEOUT_TEXT } from './delivery'
 import {
@@ -555,6 +556,7 @@ describe('section ordering', () => {
 
 describe('session navigation', () => {
   beforeEach(() => {
+    usePrefsStore.getState().setLocale('en')
     useBotStore.setState({
       bots: [bot], messages: {}, accounts: {}, replyingTo: {}, typing: {}, activity: {},
       chatActionErrors: {}, hermesSessionErrors: {}, selectedBotId: bot.id
