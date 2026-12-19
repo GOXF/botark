@@ -1,4 +1,4 @@
-import { act, createElement } from 'react'
+import { act, createElement, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushWorkspacePersistence, useBotStore } from '@/store/botStore'
@@ -391,6 +391,58 @@ describe('Composer interactions', () => {
     expect(textarea.value).toBe('Please analyze this screenshot')
   })
 
+  it('reads the latest bot.platformId on re-render instead of a stale mount closure', async () => {
+    const onSend = vi.fn()
+    const renderWith = (platformId: Bot['platformId']) => {
+      root.render(createElement(Composer, {
+        bot: { ...makeBot(platformId), id: 'bot_same', name: 'Agent' },
+        account: { ...makeAccount(platformId), id: 'acc_1' },
+        onSend,
+        onConnect: vi.fn()
+      }))
+    }
+    await act(async () => {
+      renderWith('meta-muse')
+    })
+    await act(async () => {
+      renderWith('gemini-web')
+    })
+    const textarea = findByLabel(container, 'Message Agent')!
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['png-bytes'], 'after-switch.png', { type: 'image/png' })] }
+    })
+    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+    expect(findByLabel(container, 'Send message')!.disabled).toBe(true)
+  })
+
+  it('re-localizes unsupported attachment chip errors when the app locale changes', async () => {
+    const bot = makeBot('gemini-web')
+    await act(async () => {
+      root.render(createElement(Composer, {
+        bot,
+        account: makeAccount('gemini-web'),
+        onSend: vi.fn(),
+        onConnect: vi.fn()
+      }))
+    })
+    const textarea = findByLabel(container, 'Message Gemini Web')!
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['png-bytes'], 'localized.png', { type: 'image/png' })] }
+    })
+    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+
+    await act(async () => {
+      usePrefsStore.getState().setLocale('zh')
+    })
+    expect(container.textContent).toContain('Gemini 网页版暂不支持直接发送附件；可在内置网页会话中上传，历史图片与文件会自动同步')
+    expect(container.textContent).not.toContain('Sending attachments directly is not supported in Gemini Web yet')
+
+    await act(async () => {
+      usePrefsStore.getState().setLocale('en')
+    })
+    expect(container.textContent).toContain('Sending attachments directly is not supported in Gemini Web yet')
+  })
+
   it('does not send on IME composition Enter but sends on regular Enter for supported platforms', async () => {
     const bot = makeBot('meta-muse')
     const onSend = vi.fn()
@@ -413,5 +465,42 @@ describe('Composer interactions', () => {
     await fire(textarea, 'keydown', { key: 'Enter', keyCode: 13 })
     expect(onSend).toHaveBeenCalledExactlyOnceWith('你好', [])
     expect(textarea.value).toBe('')
+  })
+
+  it('keeps attachment staging, removal, and sending working under React StrictMode effect remounts', async () => {
+    const bot = makeBot('meta-muse')
+    const onSend = vi.fn()
+    await act(async () => {
+      root.render(createElement(StrictMode, null, createElement(Composer, {
+        bot,
+        account: makeAccount('meta-muse'),
+        onSend,
+        onConnect: vi.fn()
+      })))
+    })
+    const textarea = findByLabel(container, 'Message Muse')!
+    await typeInto(textarea, 'StrictMode draft')
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['png-bytes'], 'strict.png', { type: 'image/png' })] }
+    })
+
+    expect(container.textContent).toContain('strict.png')
+    const send = findByLabel(container, 'Send message')!
+    expect(send.disabled).toBe(false)
+
+    await fire(textarea, 'paste', {
+      clipboardData: { files: [new File(['plain'], 'second.txt', { type: 'text/plain' })] }
+    })
+    expect(container.textContent).toContain('second.txt')
+    await fire(findByLabel(container, 'Remove second.txt')!, 'click')
+    expect(container.textContent).not.toContain('second.txt')
+    expect(container.textContent).toContain('strict.png')
+
+    await fire(send, 'click')
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(onSend.mock.calls[0]![0]).toBe('StrictMode draft')
+    expect(onSend.mock.calls[0]![1]).toMatchObject([{ name: 'strict.png', dataBase64: 'cG5nLWJ5dGVz' }])
+    expect(textarea.value).toBe('')
+    expect(container.textContent).not.toContain('strict.png')
   })
 })
