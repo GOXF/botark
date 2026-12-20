@@ -1,7 +1,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { DispatchMcpBridge, DispatchMcpStateView } from '@shared/dispatchMcp'
+import { DEFAULT_DISPATCH_CATEGORY_POLICIES, type DispatchMcpBridge, type DispatchMcpStateView } from '@shared/dispatchMcp'
 import { allNodes, clickNode, findButton, type TestNode } from '@/components/info/fakeDom'
 import { flushWorkspacePersistence, useBotStore } from '@/store/botStore'
 import { usePrefsStore } from '@/store/prefsStore'
@@ -304,12 +304,23 @@ describe('DispatchMcpSettingsPanel session token and persistent runtime state', 
       config: {
         allowedTargets: allowed ? [{ accountId: 'acc_grok_1', agentId: 'agent_1' }] : [],
         confirmEachTask: false,
-        hasToken: true
+        categoryPolicies: { ...DEFAULT_DISPATCH_CATEGORY_POLICIES, send: 'allow' },
+        hasToken: true,
+        tokens: [
+          {
+            id: 'default',
+            label: 'Default',
+            kind: 'default',
+            createdAtMs: 1,
+            allowedTargets: allowed ? [{ accountId: 'acc_grok_1', agentId: 'agent_1' }] : [],
+            sessionRevealable: true
+          }
+        ]
       },
       runtime: { running: false }
     })
     const request = vi.fn<DispatchMcpBridge['request']>(async (req) => {
-      if (req.op === 'rotateToken') return { ...baseView(), token: 'session-secret-token' }
+      if (req.op === 'rotateToken') return { ...baseView(), token: 'session-secret-token', tokenId: 'default' }
       if (req.op === 'setAllowlist') {
         allowed = req.targets.length > 0
         return baseView() // main's stateView() omits `token` unless includeToken was requested
@@ -337,7 +348,13 @@ describe('DispatchMcpSettingsPanel session token and persistent runtime state', 
 
   it('describes an already-running persistent loopback connector instead of telling the user to enable cloudflared', async () => {
     const request = vi.fn<DispatchMcpBridge['request']>(async () => ({
-      config: { allowedTargets: [{ accountId: 'acc_grok_1', agentId: 'agent_1' }], confirmEachTask: false, hasToken: true },
+      config: {
+        allowedTargets: [{ accountId: 'acc_grok_1', agentId: 'agent_1' }],
+        confirmEachTask: false,
+        categoryPolicies: { ...DEFAULT_DISPATCH_CATEGORY_POLICIES, send: 'allow' },
+        hasToken: true,
+        tokens: []
+      },
       runtime: { running: true, mcpUrl: 'http://127.0.0.1:18765/mcp' }
     }))
     Object.assign(window, { electron: { dispatchMcp: { request } } })
