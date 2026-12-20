@@ -3,7 +3,7 @@ import { getNativeDisplayLocale, setNativeDisplayLocale } from './nativeDisplayC
 import { registerSlackIpc, stopSlack } from './slack/slackIpc'
 import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
-import { registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
+import { maybeStartDispatchConnectorFromEnv, registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
 import { join } from 'node:path'
 import { app, autoUpdater, BrowserWindow, ipcMain, Menu, shell } from 'electron'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
@@ -281,7 +281,7 @@ app.on('before-quit', (event) => {
     stopSlack(),
     stopWorkspaces(),
     stopWorkspacePortals(),
-    stopDispatchConnector(),
+    stopDispatchConnector({ awaitPending: true }),
     stopMobileSyncServer(),
     closeAllLocalProxyBridges()
   ])
@@ -319,6 +319,7 @@ app.whenReady().then(async () => {
   registerWorkspaceIpc(() => mainWindow)
   registerWorkspacePortalIpc(() => mainWindow)
   registerDispatchMcpIpc(() => mainWindow)
+  void maybeStartDispatchConnectorFromEnv()
   registerSlackIpc(() => mainWindow)
   registerDisplayIpc()
   mainWindow = createMainWindow()
