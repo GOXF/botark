@@ -2586,5 +2586,8 @@ export const JA: Record<string, string> = {
   "Suggestion started": "提案を開始しました",
   "Muse rejected this suggestion.": "Muse がこの提案を拒否しました",
   "Couldn’t load advice.": "アドバイスを読み込めませんでした",
-  "Couldn’t run this suggestion.": "この提案を実行できませんでした"
+  "Couldn’t run this suggestion.": "この提案を実行できませんでした",
+  "Bot Connections": "Bot 接続",
+  "Connect accounts, import credentials, and manage every bot in one place.": "アカウントの接続、認証情報のインポート、すべての Bot の管理をここでまとめて行えます。",
+  "Platform group": "プラットフォームグループ"
 }

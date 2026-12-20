@@ -2587,5 +2587,8 @@ export const CA: Record<string, string> = {
   "Suggestion started": "Suggeriment iniciat",
   "Muse rejected this suggestion.": "Muse ha rebutjat aquest suggeriment.",
   "Couldn’t load advice.": "No s’han pogut carregar els consells.",
-  "Couldn’t run this suggestion.": "No s’ha pogut executar aquest suggeriment."
+  "Couldn’t run this suggestion.": "No s’ha pogut executar aquest suggeriment.",
+  "Bot Connections": "Connexions de bots",
+  "Connect accounts, import credentials, and manage every bot in one place.": "Connecta comptes, importa credencials i gestiona tots els bots en un sol lloc.",
+  "Platform group": "Grup de plataforma"
 }

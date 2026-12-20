@@ -2588,5 +2588,8 @@ export const KO: Record<string, string> = {
   "Suggestion started": "제안을 시작했어요",
   "Muse rejected this suggestion.": "Muse가 이 제안을 거부했어요",
   "Couldn’t load advice.": "조언을 불러오지 못했어요",
-  "Couldn’t run this suggestion.": "이 제안을 실행하지 못했어요"
+  "Couldn’t run this suggestion.": "이 제안을 실행하지 못했어요",
+  "Bot Connections": "봇 연결",
+  "Connect accounts, import credentials, and manage every bot in one place.": "계정 연결, 자격 증명 가져오기, 모든 봇 관리를 한곳에서 할 수 있어요.",
+  "Platform group": "플랫폼 그룹"
 }

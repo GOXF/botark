@@ -2459,5 +2459,8 @@ export const ES: Record<string, string> = {
   "Suggestion started": "Sugerencia iniciada",
   "Muse rejected this suggestion.": "Muse ha rechazado esta sugerencia.",
   "Couldn’t load advice.": "No se pudieron cargar los consejos.",
-  "Couldn’t run this suggestion.": "No se pudo ejecutar esta sugerencia."
+  "Couldn’t run this suggestion.": "No se pudo ejecutar esta sugerencia.",
+  "Bot Connections": "Conexiones de bots",
+  "Connect accounts, import credentials, and manage every bot in one place.": "Conecta cuentas, importa credenciales y gestiona todos los bots en un solo lugar.",
+  "Platform group": "Grupo de plataforma"
 }

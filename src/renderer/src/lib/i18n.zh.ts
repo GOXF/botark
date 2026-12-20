@@ -971,5 +971,8 @@ export const ZH: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "类别：{category} · 目标：{target}（{account}）",
   "Category: {category} · Target: {target}": "类别：{category} · 目标：{target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "外部 AI · MCP"
+  "External AI · MCP": "外部 AI · MCP",
+  "Bot Connections": "Bot 接入",
+  "Connect accounts, import credentials, and manage every bot in one place.": "集中连接账号、导入凭据并管理全部 Bot。",
+  "Platform group": "平台群聊"
 }
