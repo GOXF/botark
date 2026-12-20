@@ -38,6 +38,8 @@ export interface RoomMessage {
   final?: boolean
   handoffBotIds?: string[]
   localOnly?: boolean
+  /** Platform message ID of a forwarded spontaneous bot post, used for per-room dedupe. */
+  sourceMessageId?: string
   createdAt?: number
 }
 
@@ -201,16 +203,29 @@ export function mentions(text: string, members: ReadonlyArray<RoomMember>): Room
 
 function explicitHandoff(text: string): { botIds: string[]; text: string } | undefined {
   const reply = text.trimStart()
-  const header = /^\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*(?:\r?\n|$)/iu.exec(reply)
-  if (!header) return
-  try {
-    const botIds: unknown = JSON.parse(header[1]!)
-    if (Array.isArray(botIds) && botIds.every((id): id is string => typeof id === 'string' && Boolean(id))) {
-      return { botIds: [...new Set(botIds)], text: reply.slice(header[0].length).trimStart() }
+  const parse = (raw: string): string[] | undefined => {
+    try {
+      const botIds: unknown = JSON.parse(raw)
+      if (Array.isArray(botIds) && botIds.every((id): id is string => typeof id === 'string' && Boolean(id))) {
+        return [...new Set(botIds)]
+      }
+    } catch {
+      /* invalid header is ordinary text */
     }
-  } catch {
-    // An invalid header is ordinary message text.
+    return undefined
   }
+  const header = /^\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*(?:\r?\n|$)/iu.exec(reply)
+  if (header) {
+    const botIds = parse(header[1]!)
+    if (botIds) return { botIds, text: reply.slice(header[0].length).trimStart() }
+  }
+  // Some agents append the control line at the end instead of the first line.
+  const trailing = /(?:^|\r?\n)[\p{Zs}\t]*\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*$/iu.exec(reply)
+  if (trailing) {
+    const botIds = parse(trailing[1]!)
+    if (botIds) return { botIds, text: reply.slice(0, trailing.index).trimEnd() }
+  }
+  return undefined
 }
 
 const handoffRequest = /^(?:在吗|在不在|回一声|回一下|说话|回复|回答|测试|看看|请|帮忙|处理|核实|检查|确认|审阅|评估|麻烦|能否|可否|能不能|(?:你|您)(?:在吗|在不在|能否|能不能|可以|方便)|\b(?:please|reply|review|check|could you|can you|would you)\b)/iu
@@ -279,6 +294,16 @@ function messageWithReferences(message: RoomMessage, text = message.text): strin
 
 export function isHumanRoomMessage(message: RoomMessage): boolean {
   return !message.authorBotId && (message.author === 'User' || message.author.startsWith('Slack '))
+}
+
+/**
+ * Hide raw workspace `[TOOL]` request and result rows from the room transcript while
+ * keeping media-only bot replies (which are marked `localOnly` for text-only mirrors).
+ */
+export function visibleRoomMessages(messages: readonly RoomMessage[]): RoomMessage[] {
+  return messages.filter((message) =>
+    !isToolRequest(message.text) && (Boolean(message.authorBotId) || message.author !== 'Tool')
+  )
 }
 
 export function roomFailureNotice(name: string, delivered: boolean): string {
