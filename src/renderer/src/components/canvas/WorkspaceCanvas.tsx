@@ -13,6 +13,9 @@ import { ArtifactsGallery } from './ArtifactsGallery'
 import { NeedsYouCard } from './NeedsYouCard'
 import { WorkingNowCard } from './WorkingNowCard'
 import { useWorkspaceApprovals } from './useWorkspaceApprovals'
+import { LiveRunsPanel } from '@/components/workspace/LiveRunsPanel'
+import { QuotaOverviewStrip } from '@/components/workspace/QuotaOverviewStrip'
+import { useNormalizedQuotas, useQuotaSnapshots } from '@/components/workspace/quotaSnapshotStore'
 import { useBotStore } from '@/store/botStore'
 import { usePrefsStore } from '@/store/prefsStore'
 import { useRooms } from '@/rooms/roomStore'
@@ -244,6 +247,9 @@ export function WorkspaceCanvas() {
   const liveReplies = useRooms((s) => s.liveReplies)
 
   const { approvals, decide, busyKey, error: approvalError } = useWorkspaceApprovals(true)
+  const accountList = useMemo(() => Object.values(accounts), [accounts])
+  useQuotaSnapshots(accountList, lens === 'overview')
+  const { list: quotaList, byAccount: quotaByAccount } = useNormalizedQuotas()
 
   const needsYou = useMemo(
     () => selectNeedsYou({ bots, accounts, messages, rooms, roomErrors, approvals }),
@@ -379,6 +385,8 @@ export function WorkspaceCanvas() {
               </section>
 
               <div className="flex min-w-0 flex-col gap-5">
+                <LiveRunsPanel approvals={approvals} quotas={quotaByAccount} />
+
                 <section className="flex min-w-0 flex-col gap-2.5">
                   <div className="flex items-center gap-2 px-0.5">
                     <span className="size-2 animate-pulse rounded-full bg-status-busy" />
@@ -409,6 +417,8 @@ export function WorkspaceCanvas() {
                     </div>
                   )}
                 </section>
+
+                <QuotaOverviewStrip quotas={quotaList} />
 
                 <AccountsHealthCard accounts={accounts} workingCount={summary.workingCount} />
               </div>
