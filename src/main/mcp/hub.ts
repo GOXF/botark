@@ -15,6 +15,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { parseDocument } from 'yaml'
 import {
+  MCP_USER_CANCELED_MESSAGE,
   WORKSPACE_CHANNEL,
   type DetectedMcpConfig,
   type McpConfigScope,
@@ -49,7 +50,8 @@ import {
   removePersistedServer,
   savePersistedServer,
   savePersistedServersBatch,
-  saveScopeDirectory
+  saveScopeDirectory,
+  setPersistedServerAutoStart
 } from './mcpStore'
 import { fileTools, workspaceFile } from './workspaceFiles'
 
@@ -251,6 +253,7 @@ function toServerView(entry: EffectiveEntry): WorkspaceServerView {
     name,
     running: !!ext.client,
     enabled: ext.config.enabled,
+    autoStart: ext.config.autoStart === true,
     ...(ext.config.needsConfig ? { needsConfig: true } : {}),
     transport: ext.config.transport,
     ...(ext.resolvedTransport ? { resolvedTransport: ext.resolvedTransport } : {}),
@@ -312,7 +315,41 @@ async function approve(win: BrowserWindow, message: string, detail: string) {
     cancelId: 0,
     noLink: true
   })
-  if (choice.response !== 1) throw new Error('用户已取消本次操作')
+  if (choice.response !== 1) throw new Error(MCP_USER_CANCELED_MESSAGE)
+}
+
+function isUserCanceledError(err: unknown): boolean {
+  return (err instanceof Error ? err.message : String(err)).includes(MCP_USER_CANCELED_MESSAGE)
+}
+
+async function persistServerAutoStart(
+  ownerScope: McpConfigScope,
+  scopeId: string,
+  name: string,
+  ext: External,
+  autoStart: boolean
+): Promise<void> {
+  const current = ownerScope === 'global' ? globalServers.get(name) : scopes.get(scopeId)?.servers.get(name)
+  if (current !== ext) return
+  ext.config.autoStart = autoStart
+  persistedCount = await setPersistedServerAutoStart({
+    targetScope: ownerScope,
+    scopeId,
+    serverName: name,
+    autoStart
+  })
+}
+
+async function markStartedServersAutoStart(
+  scopeId: string,
+  candidates: Array<{ name: string; ext: External; ownerScope: McpConfigScope }>,
+  startedServers: string[]
+): Promise<void> {
+  const started = new Set(startedServers)
+  for (const candidate of candidates) {
+    if (!started.has(candidate.name)) continue
+    await persistServerAutoStart(candidate.ownerScope, scopeId, candidate.name, candidate.ext, true)
+  }
 }
 
 const rootChangeListeners = new Set<(scopeId: string) => void>()
@@ -1457,7 +1494,8 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
         if (request.autoStart) {
           assertCurrent()
           const startable = imported.filter(({ ext }) => ext.config.enabled && !ext.config.needsConfig)
-          await batchStartServers(scopeId, scopes.get(scopeId), win, startable)
+          const startRes = await batchStartServers(scopeId, scopes.get(scopeId), win, startable)
+          await markStartedServersAutoStart(scopeId, startable, startRes.startedServers)
         }
 
         return view(scopeId, scopes.get(scopeId), {
@@ -1485,7 +1523,8 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
         if (request.autoStart) {
           assertCurrent()
           const startable = imported.filter(({ ext }) => ext.config.enabled && !ext.config.needsConfig)
-          await batchStartServers(scopeId, scopes.get(scopeId), win, startable)
+          const startRes = await batchStartServers(scopeId, scopes.get(scopeId), win, startable)
+          await markStartedServersAutoStart(scopeId, startable, startRes.startedServers)
         }
 
         return view(scopeId, scopes.get(scopeId), {
@@ -1518,7 +1557,12 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
           const existing = ownerScope === 'global' ? globalServers : binding?.servers
           const prev = existing?.get(lookupName) ?? existing?.get(rawServerInput.name.trim())
           const normalized = normalizeServerInput(rawServerInput, ownerScope === 'scope' ? binding?.root : undefined)
-          const merged = mergeSecretsOnEdit(normalized, prev, keepSecrets)
+          const merged = {
+            ...mergeSecretsOnEdit(normalized, prev, keepSecrets),
+            // Saving config is not consent to start: only an actual successful
+            // explicit start (below) turns autoStart back on.
+            autoStart: false
+          }
           const source = prev?.source ?? 'manual'
           persistedCount = await savePersistedServer({
             targetScope: ownerScope,
@@ -1542,6 +1586,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
         if (request.autoStart && merged.enabled && !merged.needsConfig) {
           assertCurrent()
           await startExternal(ownerScope, scopeId, merged.name, ext, win)
+          await persistServerAutoStart(ownerScope, scopeId, merged.name, ext, true)
         }
 
         return view(scopeId, scopes.get(scopeId))
@@ -1568,7 +1613,19 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       case 'start': {
         const found = findServerEntry(scopeId, request.server, request.targetScope)
         if (!found) throw new Error(`未知服务：${request.server}`)
-        await startExternal(found.ownerScope, scopeId, request.server, found.ext, win)
+        try {
+          await startExternal(found.ownerScope, scopeId, request.server, found.ext, win)
+        } catch (err) {
+          if (isUserCanceledError(err)) {
+            // A declined consent dialog is an explicit "do not auto-start":
+            // remember it so a reload/relaunch cannot prompt again.
+            await persistServerAutoStart(found.ownerScope, scopeId, request.server, found.ext, false).catch(
+              () => undefined
+            )
+          }
+          throw err
+        }
+        await persistServerAutoStart(found.ownerScope, scopeId, request.server, found.ext, true)
         return view(scopeId, scopes.get(scopeId))
       }
 
@@ -1576,6 +1633,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
         const found = findServerEntry(scopeId, request.server, request.targetScope)
         if (!found) throw new Error(`未知服务：${request.server}`)
         await stopExternal(found.ext)
+        await persistServerAutoStart(found.ownerScope, scopeId, request.server, found.ext, false)
         return view(scopeId, scopes.get(scopeId))
       }
 
@@ -1583,8 +1641,10 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
         const found = findServerEntry(scopeId, request.server, request.targetScope)
         if (!found) throw new Error(`未知服务：${request.server}`)
         await stopExternal(found.ext)
+        await persistServerAutoStart(found.ownerScope, scopeId, request.server, found.ext, false)
         assertCurrent()
         await startExternal(found.ownerScope, scopeId, request.server, found.ext, win)
+        await persistServerAutoStart(found.ownerScope, scopeId, request.server, found.ext, true)
         return view(scopeId, scopes.get(scopeId))
       }
 
@@ -1696,6 +1756,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
           const startRes = await batchStartServers(scopeId, binding, win, startCandidates)
           startedServers = startRes.startedServers
           failedServers = startRes.failedServers
+          await markStartedServersAutoStart(scopeId, startCandidates, startedServers)
         }
 
         const hermes = await inspectHermesReadiness(binding)
