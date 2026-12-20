@@ -577,7 +577,7 @@ export function formatRunElapsed(
       ? `${prefix}${seconds} 秒`
       : locale === 'ja'
         ? `${prefix}${seconds}秒`
-        : locale === 'es'
+        : locale === 'es' || locale === 'ca'
           ? `${prefix}${seconds} s`
           : locale === 'ko'
             ? `${prefix}${seconds}초`
@@ -589,7 +589,7 @@ export function formatRunElapsed(
       ? `${prefix}${minutes} 分钟`
       : locale === 'ja'
         ? `${prefix}${minutes}分`
-        : locale === 'es'
+        : locale === 'es' || locale === 'ca'
           ? `${prefix}${minutes} min`
           : locale === 'ko'
             ? `${prefix}${minutes}분`
@@ -599,7 +599,7 @@ export function formatRunElapsed(
   const rest = minutes % 60
   if (locale === 'zh') return rest ? `${prefix}${hours} 小时 ${rest} 分` : `${prefix}${hours} 小时`
   if (locale === 'ja') return rest ? `${prefix}${hours}時間${rest}分` : `${prefix}${hours}時間`
-  if (locale === 'es') return rest ? `${prefix}${hours} h ${rest} min` : `${prefix}${hours} h`
+  if (locale === 'es' || locale === 'ca') return rest ? `${prefix}${hours} h ${rest} min` : `${prefix}${hours} h`
   if (locale === 'ko') return rest ? `${prefix}${hours}시간 ${rest}분` : `${prefix}${hours}시간`
   return rest ? `${prefix}${hours}h ${rest}m` : `${prefix}${hours}h`
 }

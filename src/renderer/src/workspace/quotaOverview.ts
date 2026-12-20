@@ -370,7 +370,7 @@ export function formatQuotaResetLabel(
   const date = new Date(resetAt)
   const sameDay = date.toDateString() === new Date(now).toDateString()
   const localeTag =
-    locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko-KR' : 'en-US'
+    locale === 'zh' ? 'zh-CN' : locale === 'ja' ? 'ja-JP' : locale === 'es' ? 'es-ES' : locale === 'ko' ? 'ko-KR' : locale === 'ca' ? 'ca' : 'en-US'
   const time = date.toLocaleString(
     localeTag,
     sameDay ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }

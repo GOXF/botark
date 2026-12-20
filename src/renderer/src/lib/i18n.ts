@@ -4,6 +4,7 @@ import { ZH } from './i18n.zh'
 import { JA } from '@shared/i18n.ja'
 import { ES } from '@shared/i18n.es'
 import { KO } from '@shared/i18n.ko'
+import { CA } from '@shared/i18n.ca'
 
 /** English fallbacks for namespaced Mission Control keys (`liveRuns.*`, `quotaOverview.*`). */
 export const SCOPED_EN: Record<string, string> = {
@@ -50,7 +51,7 @@ export const SCOPED_EN: Record<string, string> = {
   'quotaOverview.showLess': 'Show less'
 }
 
-/** Lightweight i18n: English source strings are keys; zh-CN/ja/es/ko dictionaries override. `{name}` placeholders. */
+/** Lightweight i18n: English source strings are keys; zh-CN/ja/es/ko/ca dictionaries override. `{name}` placeholders. */
 export function translate(locale: Locale, text: string, vars?: Record<string, string | number>): string {
   const source = Object.hasOwn(SCOPED_EN, text) ? SCOPED_EN[text]! : text
   const out =
@@ -62,7 +63,9 @@ export function translate(locale: Locale, text: string, vars?: Record<string, st
           ? (ES[text] ?? ES[source] ?? source)
           : locale === 'ko'
             ? (KO[text] ?? KO[source] ?? source)
-            : source
+            : locale === 'ca'
+              ? (CA[text] ?? CA[source] ?? source)
+              : source
   return vars
     ? out.replace(/\{([^{}]+)\}/g, (placeholder, key: string) =>
         Object.hasOwn(vars, key) ? String(vars[key]) : placeholder

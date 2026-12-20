@@ -358,7 +358,8 @@ export function GeneralSettingsSection({
               { value: 'en', label: 'English' },
               { value: 'ja', label: '日本語' },
               { value: 'es', label: 'Español' },
-              { value: 'ko', label: '한국어' }
+              { value: 'ko', label: '한국어' },
+              { value: 'ca', label: 'Català' }
             ]}
           />
         </div>

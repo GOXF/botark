@@ -4,6 +4,7 @@ import { translate } from './i18n'
 import { JA } from '@shared/i18n.ja'
 import { ES } from '@shared/i18n.es'
 import { KO } from '@shared/i18n.ko'
+import { CA } from '@shared/i18n.ca'
 
 function fillSlots(text: string, values?: readonly unknown[]): string {
   return values ? text.replace(/\{(\d+)\}/g, (part, i: string) => (
@@ -15,6 +16,7 @@ function englishDictionary(locale: Locale, en: string): string | undefined {
   if (locale === 'ja') return JA[en]
   if (locale === 'es') return ES[en]
   if (locale === 'ko') return KO[en]
+  if (locale === 'ca') return CA[en]
   return undefined
 }
 
@@ -26,7 +28,7 @@ export function desktopCopy(zh: string, en: string, values?: readonly unknown[])
 }
 
 /**
- * Pair of Chinese and English copy. Japanese, Spanish, and Korean use their
+ * Pair of Chinese and English copy. Japanese, Spanish, Korean, and Catalan use their
  * dictionaries when the English string is a known key and otherwise fall back
  * to English.
  */

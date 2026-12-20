@@ -407,13 +407,14 @@ describe('LiveRunsPanel & QuotaOverviewStrip rendering and interactions', () => 
     delete (window as unknown as { electron?: unknown }).electron
   })
 
-  it('renders localized empty states for Live runs and Quota across en/zh/ja/es/ko', async () => {
+  it('renders localized empty states for Live runs and Quota across en/zh/ja/es/ko/ca', async () => {
     const expected: Record<Locale, [string, string]> = {
       en: ['Nothing is running right now.', 'No Muse, Antigravity, or Dot accounts yet.'],
       zh: ['当前没有正在运行的任务。', '暂无 Muse、Antigravity 或 Dot 账号。'],
       ja: ['現在実行中のタスクはありません。', 'Muse・Antigravity・Dot のアカウントがありません。'],
       es: ['No hay nada en ejecución ahora mismo.', 'Aún no hay cuentas de Muse, Antigravity ni Dot.'],
-      ko: ['지금 실행 중인 작업이 없어요.', '아직 Muse, Antigravity 또는 Dot 계정이 없어요.']
+      ko: ['지금 실행 중인 작업이 없어요.', '아직 Muse, Antigravity 또는 Dot 계정이 없어요.'],
+      ca: ['Ara mateix no hi ha res en execució.', 'Encara no hi ha comptes de Muse, Antigravity ni Dot.']
     }
     for (const [locale, [emptyRuns, emptyQuota]] of Object.entries(expected) as Array<[Locale, [string, string]]>) {
       await act(async () => {
