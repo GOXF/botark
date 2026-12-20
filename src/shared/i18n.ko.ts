@@ -2581,5 +2581,12 @@ export const KO: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "카테고리: {category} · 대상: {target}({account})",
   "Category: {category} · Target: {target}": "카테고리: {category} · 대상: {target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "외부 AI · MCP"
+  "External AI · MCP": "외부 AI · MCP",
+  "No advice yet": "아직 제안이 없어요",
+  "Loading advice…": "조언을 불러오는 중…",
+  "Advice isn’t available here.": "여기서는 조언을 사용할 수 없어요.",
+  "Suggestion started": "제안을 시작했어요",
+  "Muse rejected this suggestion.": "Muse가 이 제안을 거부했어요",
+  "Couldn’t load advice.": "조언을 불러오지 못했어요",
+  "Couldn’t run this suggestion.": "이 제안을 실행하지 못했어요"
 }

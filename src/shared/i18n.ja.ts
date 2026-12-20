@@ -2579,5 +2579,12 @@ export const JA: Record<string, string> = {
   "Category: {category} · Target: {target} ({account})": "カテゴリ：{category} · 対象：{target}（{account}）",
   "Category: {category} · Target: {target}": "カテゴリ：{category} · 対象：{target}",
   "MCP · {token}": "MCP · {token}",
-  "External AI · MCP": "外部 AI · MCP"
+  "External AI · MCP": "外部 AI · MCP",
+  "No advice yet": "まだ提案はありません",
+  "Loading advice…": "アドバイスを読み込み中…",
+  "Advice isn’t available here.": "アドバイスはここでは利用できません。",
+  "Suggestion started": "提案を開始しました",
+  "Muse rejected this suggestion.": "Muse がこの提案を拒否しました",
+  "Couldn’t load advice.": "アドバイスを読み込めませんでした",
+  "Couldn’t run this suggestion.": "この提案を実行できませんでした"
 }
