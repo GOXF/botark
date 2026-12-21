@@ -359,6 +359,11 @@ interface RoomRun {
 
 const pendingTurns = new Map<string, Promise<unknown>>()
 const runs = new Map<string, RoomRun>()
+
+/** True while a room loop is active (used by scheduled prompts to avoid interrupting a turn). */
+export function isRoomRunning(id: string): boolean {
+  return runs.has(id) || Boolean(useRooms.getState().speakers[id])
+}
 const activeAccounts = new Set<string>()
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
@@ -1453,12 +1458,14 @@ export async function continueRoom(id: string, extraRounds?: number): Promise<vo
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], slackDestination, timeouts }: {
+  { author = 'User', messageId = createId('post'), references = [], slackDestination, timeouts, scheduleId, onAccepted }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
     slackDestination?: SlackDestination
     timeouts?: RoomRunTimeouts
+    scheduleId?: string
+    onAccepted?: () => void
   } = {}
 ) {
   reconcileRooms(id)
@@ -1472,7 +1479,8 @@ export async function submitBrief(
   const signal = run.controller.signal
   const message: RoomMessage = {
     id: messageId, author, text, createdAt: Date.now(),
-    ...(references.length ? { references } : {})
+    ...(references.length ? { references } : {}),
+    ...(scheduleId ? { scheduleId } : {})
   }
   try {
     update(id, (r) => advanceRoomMemory({ ...r, brief: text, finalId: undefined, messages: [...r.messages, message] }))
@@ -1499,6 +1507,7 @@ export async function submitBrief(
       )
       return
     }
+    onAccepted?.()
     await runRoomLoop(id, run, queue, { timeouts })
   } catch (e) {
     if (!signal.aborted) setError(id, e instanceof Error ? e.message : String(e))

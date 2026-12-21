@@ -162,6 +162,7 @@ export interface BotHubState {
     | 'mobile-sync'
     | 'peer-sync'
     | 'proxy-pool'
+    | 'schedules'
   /** Active document/article opened in the right-side Split-Pane Document Canvas. */
   activeDocument: import('@/components/chat/NativeDocumentDialog').NativeDocumentTarget | null
   /** Per-bot pending quote-reply target shown in Composer. */
@@ -225,6 +226,7 @@ export interface BotHubState {
       | 'mobile-sync'
       | 'peer-sync'
       | 'proxy-pool'
+      | 'schedules'
   ) => void
   openPalette: (query?: string) => void
   closePalette: () => void
@@ -243,6 +245,13 @@ export interface BotHubState {
 
   // Conversation
   sendMessage: (botId: string, text: string, attachments?: AttachmentMeta[]) => Promise<void>
+  /** Idempotent scheduled-prompt send through the standard deliver() pipeline. */
+  sendScheduledMessage: (
+    botId: string,
+    text: string,
+    clientMessageId: string,
+    scheduleId?: string
+  ) => Promise<{ ok: boolean; messageId?: string; error?: string }>
   queueMobileMessage: (command: MobileSendCommand) => MobileSendResult
   retryMessage: (botId: string, messageId: string) => Promise<void>
   receiveMessage: (message: IncomingMessage) => void
@@ -1105,7 +1114,13 @@ export const useBotStore = create<BotHubState>()(
     }
   }
 
-  const enqueueUserMessage = (bot: Bot, text: string, attachments?: AttachmentMeta[], clientMessageId?: string) => {
+  const enqueueUserMessage = (
+    bot: Bot,
+    text: string,
+    attachments?: AttachmentMeta[],
+    clientMessageId?: string,
+    scheduleId?: string
+  ) => {
     const botId = bot.id
     const replyTarget = clientMessageId ? undefined : get().replyingTo[botId]
     const message: ChatMessage = {
@@ -1118,7 +1133,8 @@ export const useBotStore = create<BotHubState>()(
       createdAt: Date.now(),
       delivery: 'sending',
       ...(replyTarget ? { replyToId: replyTarget.entryId, replyQuote: replyTarget.quote } : {}),
-      attachments: attachments?.length ? attachments : undefined
+      attachments: attachments?.length ? attachments : undefined,
+      ...(scheduleId ? { scheduleId } : {})
     }
     set((state) => {
       const { [botId]: _clearedReply, ...restReplies } = state.replyingTo
@@ -1603,6 +1619,31 @@ export const useBotStore = create<BotHubState>()(
       const trimmed = text.trim()
       if (!bot || (!trimmed && !attachments?.length)) return
       await deliver(botId, enqueueUserMessage(bot, trimmed, attachments))
+    },
+
+    sendScheduledMessage: async (botId, text, clientMessageId, scheduleId) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      if (!bot) return { ok: false, error: 'Bot no longer exists' }
+      const trimmed = text.trim()
+      if (!trimmed) return { ok: false, error: 'Message text is required' }
+      const existing = get().messages[botId]?.find((m) => m.id === clientMessageId)
+      if (existing) {
+        if (existing.role !== 'user' || existing.text !== trimmed) {
+          return { ok: false, error: 'Message ID is already in use' }
+        }
+        if (existing.delivery === 'sent' || existing.delivery === 'accepted' || existing.delivery === 'sending') {
+          return { ok: true, messageId: existing.id }
+        }
+      }
+      const messageId = existing
+        ? existing.id
+        : enqueueUserMessage(bot, trimmed, undefined, clientMessageId, scheduleId)
+      await deliver(botId, messageId, Boolean(existing))
+      const after = get().messages[botId]?.find((m) => m.id === messageId)
+      if (after?.delivery === 'failed' || after?.delivery === 'no-reply' || after?.delivery === 'superseded') {
+        return { ok: false, messageId, error: after.error || 'Scheduled message failed to send' }
+      }
+      return { ok: true, messageId }
     },
 
     queueMobileMessage: ({ botId, text, clientMessageId, attachments }) => {
