@@ -1410,6 +1410,18 @@ export function mergeMonotonic(prev: string, next: string): string {
   return next
 }
 
+/** Apply a Muse `delta.text_replace` (ranged `start`/`end` when valid, otherwise full replacement). */
+export function applyMuseTextReplace(previous: string, payload: Record<string, unknown>): string {
+  const chunk = typeof payload['text'] === 'string' ? payload['text'] : ''
+  const start = typeof payload['start'] === 'number' ? payload['start'] : undefined
+  const end = typeof payload['end'] === 'number' ? payload['end'] : undefined
+  if (start !== undefined && end !== undefined && Number.isInteger(start) && Number.isInteger(end) &&
+      start >= 0 && end >= start && end <= previous.length) {
+    return previous.slice(0, start) + chunk + previous.slice(end)
+  }
+  return chunk
+}
+
 export function parseMuseTimestampMs(
   e: Record<string, unknown>,
   p?: Record<string, unknown>
@@ -1492,8 +1504,10 @@ function extractRawHistoryEvents(raw: unknown): Array<Record<string, unknown>> {
 }
 
 function isAssistantHistoryEvent(name: string, payload: Record<string, unknown>): boolean {
-  return !TOOL_EVENT.test(name) && (/assistant|message_done|presentation/i.test(name) ||
-    payload['role'] === 'assistant' || asObj(payload['message'])?.['role'] === 'assistant')
+  if (TOOL_EVENT.test(name)) return false
+  if (/^delta\.(?:message_start|text_append|text_replace|placeholder)$/i.test(name)) return false
+  return /assistant|message_done|presentation/i.test(name) ||
+    payload['role'] === 'assistant' || asObj(payload['message'])?.['role'] === 'assistant'
 }
 
 /** Attach scoped browser events to their assistant message before either history pass reads it. */
@@ -1587,6 +1601,11 @@ export function historyAssistants(raw: unknown): HistoryRow[] {
     }
     const text = assistantTextFromPayload(mergedPayload)
     const status = (museString(p['status']) || museString(e['status'])).toLowerCase()
+    const metadata = asObj(p['metadata'] ?? e['metadata']) ?? {}
+    const streaming =
+      p['streaming'] === true || e['streaming'] === true || metadata['streaming'] === true ||
+      status === 'streaming' || status === 'in_progress' || status === 'pending' ||
+      status === 'generating' || status === 'running'
     const w = parseOptionWidgets(mergedPayload)
     const id = assistantMessageId(mergedPayload) || museString(e['id'])
     const rw = richByMessage.get(id)
@@ -1599,11 +1618,12 @@ export function historyAssistants(raw: unknown): HistoryRow[] {
       id,
       text,
       completed:
-        status === 'completed' ||
-        status === 'complete' ||
-        status === 'done' ||
-        status === 'finished' ||
-        (!status && Boolean(text || w.length || rw?.length || dedupMedia.length)),
+        !streaming &&
+        (status === 'completed' ||
+          status === 'complete' ||
+          status === 'done' ||
+          status === 'finished' ||
+          (!status && Boolean(text || w.length || rw?.length || dedupMedia.length))),
       widgets: w.length ? w : undefined,
       richWidgets: rw,
       media: dedupMedia.length ? dedupMedia : undefined,
