@@ -1,4 +1,5 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { roomDisplayTitle } from './roomTitle'
 import { NewTopicButton, RoomContextFlash } from './RoomContextUi'
 import { RoomTurnLive } from './RoomParallelLive'
 import { RoomMemberStreams } from './RoomMemberStreams'
@@ -27,7 +28,7 @@ import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/Menu'
 import { cn } from '@/lib/cn'
-import { useT } from '@/lib/i18n'
+import { useLocale, useT } from '@/lib/i18n'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
@@ -37,6 +38,7 @@ import { RoomGoalStrip } from './RoomGoalStrip'
 import { RoomDispatchLine } from './RoomDispatchLine'
 import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
+  continueRoom,
   roomSlackDestination,
   stopRoom,
   togglePinRoom,
@@ -57,6 +59,45 @@ export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
 
 const NO_MESSAGES: RoomMessage[] = []
 
+const ROOM_SCENARIOS_JA: Record<string, { label: string; prompt: string }> = {
+  review: {
+    label: '案の相互レビュー',
+    prompt: '案を相互にレビューし、境界の潜在的な問題点と意見の相違を指摘し、メンバー1人を選んで最終版を統合出力してください。'
+  },
+  research: {
+    label: '共同リサーチ',
+    prompt: '重要な観点を自主的に分担して調査し、各自の結論と根拠を相互検証したうえで、構造化された調査レポートにまとめてください。'
+  },
+  'code-audit': {
+    label: 'コードレビュー',
+    prompt: 'まず明確な技術案を出し、仲間がセキュリティ・境界条件・保守性の観点で突っ込み修正し、最終版を出力してください。'
+  },
+  coauthor: {
+    label: '共同執筆',
+    prompt: '分担を相談し、互いの下書きをレビュー修正し、合意後に執筆担当が最終納品版を出力してください。'
+  }
+}
+
+/**
+ * Upstream #249: resume a round paused at its limit without changing the brief. GOXF shows the round's own
+ * limit card (RoomRoundCap: 「继续 / 调高并继续」) in the transcript instead; this stays exported for callers
+ * that want the one-button form, and resumes the same card.
+ */
+export function RoomRoundLimitBanner({ roomId, rounds }: { roomId: string; rounds: number }) {
+  const t = useT()
+  return (
+    <button
+      type="button"
+      data-testid="room-continue-rounds"
+      onClick={() => void continueRoom(roomId)}
+      title={t('Resume from where the room paused without changing the brief')}
+      className="press rounded-full border border-accent-600/30 bg-accent-50 px-2.5 py-0.5 text-[11.5px] font-medium text-accent-600 hover:bg-accent-100"
+    >
+      {t('Continue for {count} more rounds', { count: rounds })}
+    </button>
+  )
+}
+
 /** GOXF 阅读体验: the room with its right-side reading canvas. */
 export function RoomView({ id }: { id: string }) {
   return <RoomReadingLayout roomId={id}><RoomConversation id={id} /></RoomReadingLayout>
@@ -65,6 +106,7 @@ export function RoomView({ id }: { id: string }) {
 function RoomConversation({ id }: { id: string }) {
   useDesktopLocale()
   const t = useT()
+  const locale = useLocale()
   const room = useRooms((s) => s.rooms.find((r) => r.id === id))
   const speaker = useRooms((s) => s.speakers[id])
   const liveTools = useRooms((s) => s.liveTools[id])
@@ -125,7 +167,7 @@ function RoomConversation({ id }: { id: string }) {
             data-capsule
             onClick={toggleInfoPanel}
             aria-expanded={infoOpen}
-            title={`${room.title} · ${room.members.map((m) => m.name).join(' · ')}`}
+            title={`${roomDisplayTitle(room)} · ${room.members.map((m) => m.name).join(' · ')}`}
             className={cn(
               'no-drag group press flex h-10 max-w-[420px] min-w-0 items-center gap-2 rounded-full pr-3.5 pl-2',
               'border-[0.5px] border-line-strong bg-main shadow-float hover:bg-surface'
@@ -138,7 +180,7 @@ function RoomConversation({ id }: { id: string }) {
               ringClassName="ring-main"
             />
             <h1 className="min-w-0 truncate text-[14px] leading-[18px] font-medium text-ink">
-              {room.title}
+              {roomDisplayTitle(room)}
             </h1>
             <ChevronRight
               aria-hidden
@@ -222,24 +264,30 @@ function RoomConversation({ id }: { id: string }) {
           <div className="flex flex-col items-center gap-3">
             <RoomAvatarCluster members={room.members} size="lg" ringClassName="ring-main" />
             <h2 className="text-[17px] leading-6 font-medium tracking-tight text-ink">
-              {room.title}
+              {roomDisplayTitle(room)}
             </h2>
           </div>
 
           <div className="flex max-w-xl flex-wrap justify-center gap-2">
-            {ROOM_SCENARIOS.map((sc) => (
-              <Button
-                key={sc.id}
-                size="sm"
-                onClick={() => {
-                  const lead = room.members[0]?.name
-                  setRoomDraft(id, lead ? `@${lead} ${sc.prompt}` : sc.prompt)
-                }}
-                className="h-8 text-[13px] font-normal"
-              >
-                {sc.label}
-              </Button>
-            ))}
+            {ROOM_SCENARIOS.map((sc) => {
+              // Upstream #181: Japanese labels and prompts for the starter scenarios.
+              const localized = locale === 'ja' ? ROOM_SCENARIOS_JA[sc.id] : undefined
+              const label = localized?.label ?? sc.label
+              const prompt = localized?.prompt ?? sc.prompt
+              return (
+                <Button
+                  key={sc.id}
+                  size="sm"
+                  onClick={() => {
+                    const lead = room.members[0]?.name
+                    setRoomDraft(id, lead ? `@${lead} ${prompt}` : prompt)
+                  }}
+                  className="h-8 text-[13px] font-normal"
+                >
+                  {label}
+                </Button>
+              )
+            })}
           </div>
         </div>
       ) : (

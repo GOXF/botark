@@ -85,6 +85,145 @@ describe('parseMediaParts', () => {
     expect(parts.every((p) => p.kind === 'image')).toBe(true)
   })
 
+  describe('video widgets listing data.videos[]', () => {
+    const video = {
+      byte_len: 4389473,
+      duration_ms: 5000,
+      label: '橘猫在窗台上晒太阳',
+      mime: 'video/mp4',
+      missing: false,
+      path: 'sandbox://workspace/video-projects/proj-test-0001/media-generation-orange-cat-0.mp4'
+    }
+
+    const expectSingleRealVideo = (parts: ReturnType<typeof parseMediaParts>) => {
+      expect(parts).toHaveLength(1)
+      expect(parts[0]).toMatchObject({ kind: 'file', name: '橘猫在窗台上晒太阳', mimeType: 'video/mp4' })
+      expect(parts[0]!.path).toContain('workspace/video-projects/proj-test-0001/media-generation-orange-cat-0.mp4')
+      expect(parts.some((p) => p.path.startsWith('muse-artifact://'))).toBe(false)
+    }
+
+    it('uses the real workspace path instead of a title-only placeholder', () => {
+      expectSingleRealVideo(parseMediaParts({
+        type: 'video',
+        id: 'widget-test-0001',
+        display_text: '橘猫在窗台上晒太阳',
+        data: { fallback_text: '![橘猫在窗台上晒太阳](sandbox://workspace/video-projects/proj-test-0001/media-generation-orange-cat-0.mp4)', videos: [video] }
+      }))
+    })
+
+    it('also reads videos nested under payload.data on the raw event envelope', () => {
+      expectSingleRealVideo(parseMediaParts({
+        type: 'video',
+        id: 'widget-test-0001',
+        display_text: '橘猫在窗台上晒太阳',
+        payload: { data: { videos: [video] } }
+      }))
+    })
+
+    it('keeps the placeholder when the widget lists no file paths', () => {
+      expect(parseMediaParts({ type: 'video', id: 'widget-test-0001', display_text: '橘猫在窗台上晒太阳' }))
+        .toMatchObject([{ path: 'muse-artifact://widget-test-0001' }])
+    })
+
+    it('extracts videos from widgets[] at depth 2 without emitting a placeholder', () => {
+      expectSingleRealVideo(parseMediaParts({
+        widgets: [{ kind: 'video', widget_id: 'widget-test-0001', data: { videos: [video] } }]
+      }))
+    })
+
+    it('keeps the placeholder when a transcript content widget sits at the depth cutoff', () => {
+      const parts = parseMediaParts({
+        transcript: {
+          messages: [
+            {
+              role: 'assistant',
+              content: [
+                {
+                  type: 'video',
+                  id: 'widget-deep-0001',
+                  display_text: '橘猫在窗台上晒太阳',
+                  data: { videos: [video] }
+                }
+              ]
+            }
+          ]
+        }
+      })
+      expect(parts).toMatchObject([{ kind: 'file', path: 'muse-artifact://widget-deep-0001' }])
+    })
+
+    it('keeps the placeholder when nested payload.data.videos[] sits beyond the depth budget', () => {
+      const parts = parseMediaParts({
+        data: {
+          widgets: [
+            {
+              kind: 'video',
+              id: 'widget-deep-0002',
+              payload: { data: { videos: [video] } }
+            }
+          ]
+        }
+      })
+      expect(parts).toMatchObject([{ kind: 'file', path: 'muse-artifact://widget-deep-0002' }])
+    })
+
+    it('preserves video and audio kind when inline markdown repeats the workspace path without sandbox://', () => {
+      const mp4Path = 'workspace/video-projects/proj-test-0001/media-generation-orange-cat-0.mp4'
+      for (const mdUrl of [mp4Path, `/fs/raw/${mp4Path}`, `/home/muse/${mp4Path}`]) {
+        const parts = parseMediaParts({
+          type: 'video',
+          id: 'widget-test-0001',
+          display_text: `橘猫在窗台上晒太阳\n![橘猫在窗台上晒太阳](${mdUrl})`,
+          data: { videos: [video] }
+        })
+        expectSingleRealVideo(parts)
+      }
+
+      const audioParts = parseMediaParts({
+        type: 'audio',
+        id: 'widget-audio-0001',
+        display_text: '![录音](workspace/audio-projects/proj-1/clip.mp3)',
+        data: {
+          audios: [{ path: 'sandbox://workspace/audio-projects/proj-1/clip.mp3', mime: 'audio/mpeg', label: '录音' }]
+        }
+      })
+      expect(audioParts).toHaveLength(1)
+      expect(audioParts[0]).toMatchObject({
+        kind: 'file',
+        path: 'workspace/audio-projects/proj-1/clip.mp3',
+        name: '录音',
+        mimeType: 'audio/mpeg'
+      })
+    })
+
+    it('preserves mime-typed video kind when inline markdown uses an extensionless workspace path', () => {
+      const parts = parseMediaParts({
+        type: 'video',
+        id: 'widget-test-0002',
+        display_text: '![橘猫](workspace/video-projects/proj-test-0001/final)',
+        data: {
+          videos: [{ path: 'sandbox://workspace/video-projects/proj-test-0001/final', mime: 'video/mp4', label: '橘猫' }]
+        }
+      })
+      expect(parts).toHaveLength(1)
+      expect(parts[0]).toMatchObject({
+        kind: 'file',
+        path: 'workspace/video-projects/proj-test-0001/final',
+        mimeType: 'video/mp4'
+      })
+    })
+
+    it('keeps markdown-only workspace video and audio references as file parts for AV preview', () => {
+      const parts = parseMediaParts({
+        display_text: '![视频](workspace/generated/clip.mp4)\n![音频](/fs/raw/workspace/generated/voice.mp3)'
+      })
+      expect(parts).toMatchObject([
+        { kind: 'file', path: 'workspace/generated/clip.mp4', name: '视频' },
+        { kind: 'file', path: 'workspace/generated/voice.mp3', name: '音频' }
+      ])
+    })
+  })
+
   it('does not duplicate images from shopping or image_options rich widgets', () => {
     const parts = parseMediaParts({
       widgets: [
@@ -105,6 +244,89 @@ describe('parseMediaParts', () => {
       ]
     })
     expect(parts).toEqual([])
+  })
+
+  it('deduplicates the same generated image across tool paths, fs/raw URLs, signed URLs, and inline markdown (#169)', () => {
+    const parts = parseMediaParts({
+      display_text: '公园的照片\n![公园的照片](/fs/raw/workspace/generated/park.png)',
+      attachments: [
+        { type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/park.png?sig=abc&expires=999', image_id: 'img_park' }
+      ],
+      images: [
+        { path: '/home/muse/workspace/generated/park.png', image_id: 'img_park' },
+        { path: '/home/muse/workspace/generated/park_night.png', image_id: 'img_park_night' }
+      ],
+      result: { output_path: 'workspace/generated/park.png' }
+    })
+    expect(parts.map((p) => [p.path, p.imageId])).toEqual([
+      ['workspace/generated/park.png', 'img_park'],
+      ['workspace/generated/park_night.png', 'img_park_night']
+    ])
+  })
+
+  it('does not copy earlier assistant messages media out of a shared transcript snapshot (#169)', () => {
+    const parts = parseMediaParts({
+      message_id: 'msg_2',
+      transcript: {
+        messages: [
+          {
+            role: 'assistant',
+            message_id: 'msg_1',
+            content: [{ type: 'image', path: 'workspace/generated/first.png' }]
+          },
+          {
+            role: 'assistant',
+            message_id: 'msg_2',
+            content: [{ type: 'image', path: 'workspace/generated/second.png' }]
+          }
+        ]
+      }
+    })
+    expect(parts.map((p) => p.path)).toEqual(['workspace/generated/second.png'])
+  })
+
+  it('does not emit both a muse-artifact URI and a workspace path when an outer artifact ID wraps a nested file_ref/source (#173)', () => {
+    const parts = parseMediaParts({
+      presentations: [
+        {
+          kind: 'artifact',
+          artifact_id: 'art_puppy',
+          data: {
+            title: '小狗在草坪上',
+            mime_type: 'image/png',
+            file_ref: { path: '/home/muse/workspace/generated/puppy.png' }
+          }
+        }
+      ],
+      attachments: [
+        { type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=hist&se=1' }
+      ]
+    })
+    expect(parts.map((p) => p.path)).toEqual(['workspace/generated/puppy.png'])
+  })
+
+  it('falls back to nested data objects when outer source, file_ref, or artifact fields are primitives (#173)', () => {
+    for (const key of ['source', 'file_ref', 'artifact'] as const) {
+      const nested =
+        key === 'source'
+          ? { source: { media_type: 'image/png', path: 'workspace/generated/puppy.png' } }
+          : key === 'file_ref'
+            ? { file_ref: { path: 'workspace/generated/puppy.png' } }
+            : { artifact: { path: 'workspace/generated/puppy.png' } }
+      const parts = parseMediaParts({
+        presentations: [
+          {
+            kind: 'artifact',
+            artifact_id: 'art_puppy',
+            source: 'web',
+            file_ref: 'none',
+            artifact: 'none',
+            data: { title: '小狗在草坪上', mime_type: 'image/png', ...nested }
+          }
+        ]
+      })
+      expect(parts.map((p) => p.path), key).toEqual(['workspace/generated/puppy.png'])
+    }
   })
 })
 
@@ -173,6 +395,88 @@ describe('history media stitching', () => {
     expect(transcript[1]!.media?.map((m) => m.path)).toEqual([
       'workspace/generated/sichuan_tea.png',
       'workspace/generated/sichuan_tea_v2.png'
+    ])
+  })
+
+  it('retains textless attachment-only user turns as turn boundaries in parseHistoryTranscript (#173)', () => {
+    const rawHistory = {
+      ok: true,
+      result: {
+        chat_events: [
+          { event_name: 'message.user', message_id: 'u1', occurred_at_ms: 1000, payload: { display_text: '生成一只小狗在草坪上的图片' } },
+          {
+            event_name: 'message.assistant', message_id: 'b1', occurred_at_ms: 1500,
+            payload: { display_text: '生成好了，Magic。', attachments: [{ type: 'image', path: 'workspace/generated/puppy.png', image_id: 'puppy_1' }] }
+          },
+          {
+            event_name: 'message.user', message_id: 'u2', occurred_at_ms: 2000,
+            payload: { display_text: '', items: [{ type: 'image', filename: 'puppy.png', mime_type: 'image/png' }] }
+          },
+          {
+            event_name: 'message.assistant', message_id: 'b2', occurred_at_ms: 2500,
+            payload: { display_text: '小狗在草坪上', attachments: [{ type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=2&se=2', image_id: 'puppy_1' }] }
+          }
+        ]
+      }
+    }
+    const transcript = parseHistoryTranscript(rawHistory)
+    expect(transcript.map((m) => [m.id, m.role, m.text, m.media?.map((p) => p.path) ?? []])).toEqual([
+      ['muse_user_u1', 'user', '生成一只小狗在草坪上的图片', []],
+      ['muse_native_b1', 'bot', '生成好了，Magic。', ['workspace/generated/puppy.png']],
+      ['muse_user_u2', 'user', '[puppy.png]', []],
+      ['muse_native_b2', 'bot', '小狗在草坪上', ['https://muse.ai/fs/raw/workspace/generated/puppy.png?sig=2&se=2']]
+    ])
+  })
+
+  it('deduplicates repeated presentation images across bubbles in one turn while allowing later turns (#169)', () => {
+    const rawHistory = {
+      ok: true,
+      result: {
+        chat_events: [
+          { event_name: 'message.user', message_id: 'u1', occurred_at_ms: 1000, payload: { display_text: '生成1张公园的照片' } },
+          {
+            event_name: 'delta.message_done',
+            message_id: 'a1',
+            occurred_at_ms: 1500,
+            payload: {
+              status: 'completed',
+              display_text: 'Magic，生成好了。',
+              attachments: [{ type: 'image', path: '/home/muse/workspace/generated/park.png', image_id: 'park-1' }]
+            }
+          },
+          {
+            event_name: 'message.assistant',
+            message_id: 'a2',
+            occurred_at_ms: 1800,
+            payload: {
+              display_text: '公园的照片',
+              attachments: [{ type: 'image', path: 'https://muse.ai/fs/raw/workspace/generated/park.png?sig=xyz&se=1', image_id: 'park-1' }]
+            }
+          },
+          { event_name: 'message.user', message_id: 'u2', occurred_at_ms: 2000, payload: { display_text: '再发一次这张图' } },
+          {
+            event_name: 'message.assistant',
+            message_id: 'a3',
+            occurred_at_ms: 2500,
+            payload: {
+              display_text: '好的',
+              attachments: [{ type: 'image', path: 'workspace/generated/park.png', image_id: 'park-1' }]
+            }
+          }
+        ]
+      }
+    }
+    const transcript = parseHistoryTranscript(rawHistory).filter((m) => m.role === 'bot')
+    expect(transcript.map((m) => m.media?.map((p) => p.path) ?? [])).toEqual([
+      ['workspace/generated/park.png'],
+      [],
+      ['workspace/generated/park.png']
+    ])
+    const assistants = historyAssistants(rawHistory)
+    expect(assistants.map((m) => [m.text, m.media?.map((p) => p.path) ?? []])).toEqual([
+      ['Magic，生成好了。', ['workspace/generated/park.png']],
+      ['公园的照片', []],
+      ['好的', ['workspace/generated/park.png']]
     ])
   })
 

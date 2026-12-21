@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn'
 import { useShallow } from 'zustand/react/shallow'
 import { previewTextSnippet } from '@/lib/format'
 import { useOverlayLock } from '@/lib/overlay'
+import { isGroupChatBot } from '@/lib/sidebarSections'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { leafBot, leaves } from '@/lib/paneTree'
@@ -429,9 +430,11 @@ export const BotListItem = memo(function BotListItem({
             <MoreHorizontal className="size-3.5" />
           </MenuTrigger>
           <MenuContent align="start" side="bottom" className="min-w-48">
-            <MenuItem onSelect={() => togglePinBot(bot.id)}>
-              {bot.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} {bot.pinned ? t('Unpin') : t('Pin')}
-            </MenuItem>
+            {(!isGroupChatBot(bot) || bot.pinned) && (
+              <MenuItem onSelect={() => togglePinBot(bot.id)}>
+                {bot.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} {bot.pinned ? t('Unpin') : t('Pin')}
+              </MenuItem>
+            )}
             <MenuItem
               onSelect={() => {
                 setMenuOpen(false)
@@ -443,7 +446,7 @@ export const BotListItem = memo(function BotListItem({
             <MenuItem onSelect={() => setAvatarEditorOpen(true)}>
               <Palette aria-hidden /> {t('Bot appearance')}
             </MenuItem>
-            {groups.length > 1 && (
+            {groups.length > 1 && !isGroupChatBot(bot) && (
               <>
                 <MenuSeparator />
                 <MenuLabel>{t('Move to section')}</MenuLabel>

@@ -102,6 +102,14 @@ export const PLATFORMS: readonly PlatformDescriptor[] = [
     monogram: 'Ex'
   },
   {
+    id: 'today',
+    name: 'Today',
+    description: 'Today 个人智能体 · 主动式个人助理（today.ai）',
+    availability: 'available',
+    monogram: 'Td',
+    homeUrl: 'https://today.ai'
+  },
+  {
     id: 'orca',
     name: 'Orca',
     description: 'Orca bots via the local orca CLI · chat with bots on this or a paired host',

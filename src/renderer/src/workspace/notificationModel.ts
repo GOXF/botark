@@ -1,0 +1,139 @@
+import { redactNotificationText, type DesktopNotificationPayload } from '@shared/notifications'
+import type { TFn } from '@/lib/i18n'
+import { stripMarkdownForPreview } from './canvasModel'
+
+export const NOTIFICATION_PREVIEW_MAX = 160
+
+/** One-line, Markdown-free, lock-screen-safe preview for native OS notification bodies. */
+export function notificationPreview(text: string, max = NOTIFICATION_PREVIEW_MAX): string {
+  const stripped = stripMarkdownForPreview(text).trim()
+  if (!stripped) return ''
+  const safe = redactNotificationText(stripped)
+  if (!safe) return ''
+  const chars = Array.from(safe)
+  if (chars.length <= max) return safe
+  return `${chars.slice(0, Math.max(0, max - 1)).join('').trimEnd()}…`
+}
+
+export interface NotificationSuppressionContext {
+  visibilityState: string
+  hasFocusedWindow: boolean
+  selectedBotId: string | null
+  settingsOpen: boolean
+  canvasOpen: boolean
+  /** ChatArea unmounts the transcript/approvals when the embedded web session is open. */
+  webSessionOpen?: boolean
+  /** WorkspaceCanvas only mounts the Decision Inbox on the overview lens. */
+  canvasLens?: 'overview' | 'artifacts'
+}
+
+export type NotificationSuppressionTarget =
+  | { kind: 'approval' }
+  | { kind: 'reply' | 'room-final' | 'room-error'; botId?: string; roomId?: string }
+
+/**
+ * Mirrors codex-host's foreground-target suppression: a focused BotArk window
+ * already showing the exact chat/room (or the Decision Inbox for approvals)
+ * does not need an OS banner. Everything else — another chat, settings, or a
+ * blurred/hidden window — is a legitimate interruption.
+ */
+export function shouldSuppressNotification(
+  context: NotificationSuppressionContext,
+  target: NotificationSuppressionTarget
+): boolean {
+  if (context.visibilityState !== 'visible' || !context.hasFocusedWindow) return false
+  if (target.kind === 'approval') {
+    return !context.settingsOpen && context.canvasOpen && (context.canvasLens ?? 'overview') === 'overview'
+  }
+  if (context.settingsOpen || context.canvasOpen) return false
+  if (target.roomId) return context.selectedBotId === target.roomId
+  if (target.botId) {
+    return context.selectedBotId === target.botId && !context.webSessionOpen
+  }
+  return false
+}
+
+export function buildReplyNotificationPayload(input: {
+  botId: string
+  messageId: string
+  botName: string
+  text: string
+  hasMedia?: boolean
+  tr: TFn
+}): DesktopNotificationPayload | null {
+  const body = notificationPreview(input.text) || (input.hasMedia ? input.tr('Sent an attachment') : '')
+  if (!body) return null
+  return {
+    key: `reply:${input.botId}:${input.messageId}`,
+    category: 'replies',
+    kind: 'reply',
+    title: input.botName.trim() || input.botId,
+    body,
+    botId: input.botId
+  }
+}
+
+export function buildRoomFinalNotificationPayload(input: {
+  roomId: string
+  roomTitle: string
+  messageId: string
+  text: string
+  hasMedia?: boolean
+  tr: TFn
+}): DesktopNotificationPayload {
+  const body =
+    notificationPreview(input.text) ||
+    (input.hasMedia ? input.tr('Sent an attachment') : input.tr('Final answer ready'))
+  return {
+    key: `room-final:${input.roomId}:${input.messageId}`,
+    category: 'rooms',
+    kind: 'room-final',
+    title: input.roomTitle.trim() || input.roomId,
+    body,
+    roomId: input.roomId
+  }
+}
+
+export function buildRoomErrorNotificationPayload(input: {
+  roomId: string
+  roomTitle: string
+  error: string
+  tr: TFn
+}): DesktopNotificationPayload {
+  const title = input.roomTitle.trim() || input.roomId
+  const body = notificationPreview(input.error) || input.tr('Review in Decision Inbox')
+  return {
+    key: `room-error:${input.roomId}:${body}`,
+    category: 'rooms',
+    kind: 'room-error',
+    title: input.tr('{room} needs attention', { room: title }),
+    body,
+    roomId: input.roomId
+  }
+}
+
+export function buildApprovalNotificationPayload(input: {
+  key: string
+  decisionId?: string
+  title: string
+  detail?: string
+  sourceLabel?: string
+  botId?: string
+  roomId?: string
+  tr: TFn
+}): DesktopNotificationPayload {
+  const title = input.title.trim() || input.tr('Approval needed')
+  const detail = notificationPreview(input.detail ?? '') || input.tr('Review in Decision Inbox')
+  const source = input.sourceLabel?.trim()
+  const body = source ? `${source} · ${detail}` : detail
+  return {
+    key: input.key,
+    category: 'approvals',
+    kind: 'approval',
+    title,
+    body,
+    ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+    ...(input.botId ? { botId: input.botId } : {}),
+    ...(input.roomId ? { roomId: input.roomId } : {})
+  }
+}

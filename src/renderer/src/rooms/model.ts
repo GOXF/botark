@@ -6,7 +6,6 @@ import { mediaTags, type CarriedFile } from './roomFiles'
 import type { RouteStep } from './roomCoordinator'
 import { topicStartIndex, type SharedSkill } from './roomContext'
 import type { RoomWorkflow, WorkflowStage } from './roomWorkflow'
-import { budgetStart, memoryIndexBlock, omittedCount, visibleTo, type RoomMemory } from './roomMemory'
 import type { FailureKind } from './failureKind'
 import { isTransientReply } from './transientReply'
 import { allowPromptLine, splitByAllow } from './handoffAllow'
@@ -14,6 +13,28 @@ import { splitByHourly, type CappedHandoff } from './hourlyCap'
 import type { RoomUsageDay } from './usage'
 import { TASK_RULE, assignerCheckSection, receiverTaskSection } from './taskContract'
 import { QUIET_LINE } from './quietReply'
+import {
+  DEFAULT_MEMORY_MAX_CHARS,
+  PROMPT_HISTORY_BUDGET,
+  PROMPT_HISTORY_MAX,
+  budgetStart,
+  effectiveMemoryPromptChars,
+  memoryIndexBlock,
+  normalizeTurnPromptOptions,
+  omittedCount,
+  resolveTurnMemory,
+  roomMemoryBlock,
+  sliceSafe,
+  stripRoomProtocolLines,
+  truncateRoomMessage,
+  visibleTo,
+  type RoomMemory,
+  type RoomPromptBudget,
+  type TurnPromptOptions
+} from './roomMemory'
+
+export { advanceRoomMemory } from './roomMemory'
+export type { RoomMemory, RoomPromptBudget, RoomPromptBudgetPreset, TurnPromptOptions } from './roomMemory'
 
 export interface RoomMember {
   botId: string
@@ -28,11 +49,13 @@ export interface RoomMember {
   contextFingerprint?: string
   /** GOXF #84 换人接手：这个座位原来是谁；pack = 下一次发言还要带交接包，tag = 下一条回复标「接手」。 */
   takeover?: { fromBotId: string; fromName: string; pack?: boolean; tag?: boolean }
+  /** Revision key of the last human brief already delivered to this member's upstream session. */
+  briefKey?: string
 }
 
 export function freshRoomSession(platform: PlatformId) {
   return {
-    cursor: 0, sessionId: undefined,
+    cursor: 0, sessionId: undefined, briefKey: undefined,
     hermesSessionKey: platform === 'hermes' ? createId('hermes') : undefined
   }
 }
@@ -65,6 +88,8 @@ export interface RoomMessage {
   localOnly?: boolean
   /** GOXF 群记忆（roomMemory.ts）：只给这位成员看的查询结果，不进其他成员的提示词。 */
   privateTo?: string
+  /** Platform message ID of a forwarded spontaneous bot post, used for per-room dedupe. */
+  sourceMessageId?: string
   createdAt?: number
   /** Requirement handed over from another group's [FINAL]; points back to it. */
   handoff?: { roomId: string; messageId: string }
@@ -160,8 +185,13 @@ export interface CollabRoom {
   workflow?: RoomWorkflow
   /** GOXF 接力模式最多几跳（1–3），缺省 2。 */
   relayHops?: number
-  /** GOXF 群记忆（roomMemory.ts）：状态卡、决定记录；成员按需用 room_memory.* 查。 */
+  /**
+   * 群记忆（roomMemory.ts）：上游的有限本地记忆（自动折叠的早期轮次、决定、引用、固定备注）+
+   * GOXF 的状态卡与「记为决定」（成员按需用 room_memory.* 查）。
+   */
   memory?: RoomMemory
+  /** Upstream #249: optional per-room per-turn prompt budget (defaults to GOXF's window when unset). */
+  promptBudget?: RoomPromptBudget
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
@@ -311,16 +341,29 @@ export function mentions(text: string, members: ReadonlyArray<RoomMember>): Room
 
 function explicitHandoff(text: string): { botIds: string[]; text: string } | undefined {
   const reply = text.trimStart()
-  const header = /^\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*(?:\r?\n|$)/iu.exec(reply)
-  if (!header) return
-  try {
-    const botIds: unknown = JSON.parse(header[1]!)
-    if (Array.isArray(botIds) && botIds.every((id): id is string => typeof id === 'string' && Boolean(id))) {
-      return { botIds: [...new Set(botIds)], text: reply.slice(header[0].length).trimStart() }
+  const parse = (raw: string): string[] | undefined => {
+    try {
+      const botIds: unknown = JSON.parse(raw)
+      if (Array.isArray(botIds) && botIds.every((id): id is string => typeof id === 'string' && Boolean(id))) {
+        return [...new Set(botIds)]
+      }
+    } catch {
+      /* invalid header is ordinary text */
     }
-  } catch {
-    // An invalid header is ordinary message text.
+    return undefined
   }
+  const header = /^\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*(?:\r?\n|$)/iu.exec(reply)
+  if (header) {
+    const botIds = parse(header[1]!)
+    if (botIds) return { botIds, text: reply.slice(header[0].length).trimStart() }
+  }
+  // Some agents append the control line at the end instead of the first line.
+  const trailing = /(?:^|\r?\n)[\p{Zs}\t]*\[HANDOFF\][\p{Zs}\t]*(\[[^\r\n]*\])[\p{Zs}\t]*$/iu.exec(reply)
+  if (trailing) {
+    const botIds = parse(trailing[1]!)
+    if (botIds) return { botIds, text: reply.slice(0, trailing.index).trimEnd() }
+  }
+  return undefined
 }
 
 const handoffRequest = /^(?:在吗|在不在|回一声|回一下|说话|回复|回答|测试|看看|请|帮忙|处理|核实|检查|确认|审阅|评估|麻烦|能否|可否|能不能|(?:你|您)(?:在吗|在不在|能否|能不能|可以|方便)|\b(?:please|reply|review|check|could you|can you|would you)\b)/iu
@@ -401,6 +444,16 @@ function messageWithReferences(message: RoomMessage, text = message.text): strin
 
 export function isHumanRoomMessage(message: RoomMessage): boolean {
   return !message.authorBotId && (message.author === 'User' || message.author.startsWith('Slack ') || Boolean(message.handoff))
+}
+
+/**
+ * Hide raw workspace `[TOOL]` request and result rows from the room transcript while
+ * keeping media-only bot replies (which are marked `localOnly` for text-only mirrors).
+ */
+export function visibleRoomMessages(messages: readonly RoomMessage[]): RoomMessage[] {
+  return messages.filter((message) =>
+    !isToolRequest(message.text) && (Boolean(message.authorBotId) || message.author !== 'Tool')
+  )
 }
 
 // GOXF #61: the notice also has an uncertain form; one wording lives in roomDeliveryKind.ts.
@@ -512,73 +565,187 @@ function handoffRoster(room: CollabRoom, member: RoomMember, isCoordinator: bool
  * conversation, so Orca stays 1-1 only in this slice.
  */
 export function supportsCollabRooms(platform: PlatformId): boolean {
-  return platform !== 'orca'
+  return platform !== 'orca' && platform !== 'today'
 }
 
-export function turnPrompt(room: CollabRoom, member: RoomMember, trigger?: RoomMessage, seat?: SeatTurn): string {
+/** Deterministic revision key for the room's current human brief. */
+export function roomBriefKey(room: CollabRoom): string {
+  const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
+  const briefId = briefIndex >= 0 ? room.messages[briefIndex]!.id : ''
+  const text = room.brief ?? ''
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${briefId}:${text.length}:${(hash >>> 0).toString(36)}`
+}
+
+function isSeatTurn(value: SeatTurn | TurnPromptOptions | undefined): value is SeatTurn {
+  return Boolean(value && typeof value === 'object' && 'seat' in value && typeof (value as SeatTurn).seat === 'string')
+}
+
+/**
+ * One member's turn prompt.
+ *
+ * GOXF frame and behaviour (task contract first, short-reply / credit / courtesy rules, 可交给 roster,
+ * 新话题 boundary, private memory results hidden, a one-line room_memory index when the member lacks
+ * context) are kept as they were. Upstream #238 / #249 are wired in alongside:
+ * - a room's `promptBudget` (or explicit `options`) sets the recent window size, per-message truncation,
+ *   a hard total cap and the auto-memory size; without one the GOXF character-budget window and GOXF's
+ *   memory behaviour (index line only, no body) are used unchanged;
+ * - under a budget, the bounded auto memory (earlier turns, decisions, references, pinned notes) is injected,
+ *   capped by the budget's memory size, only for what the member missed between its cursor / topic start and
+ *   the window;
+ * - `compactFrame` (upstream delta framing) only when explicitly requested.
+ *
+ * The 4th argument is GOXF's seat (总控 / 备用总控) or upstream's options, so both call styles keep working.
+ */
+export function turnPrompt(
+  room: CollabRoom,
+  member: RoomMember,
+  trigger?: RoomMessage,
+  seatOrOptions?: SeatTurn | TurnPromptOptions,
+  promptOptions?: TurnPromptOptions
+): string {
+  const seat = isSeatTurn(seatOrOptions) ? seatOrOptions : undefined
   if (seat) return seatPrompt(room, member, trigger, seat)
+  const options = (seatOrOptions as TurnPromptOptions | undefined) ?? promptOptions
+  const custom = Boolean(room.promptBudget || options)
+  const opts = normalizeTurnPromptOptions(options, room.promptBudget)
   const isCoordinator = member.botId === room.coordinatorId
   const plainAssistant = refusesRoomFrame(member.platform) && !isCoordinator
-  const formatPost = (message: RoomMessage) => {
-    const text = plainAssistant && (message.authorBotId || message.final) && isFinal(message.text)
-      ? stripFinalPrefix(message.text) : message.text
-    return `[${message.author}] ${messageWithReferences(message, text)}`
+  const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
+
+  // Upstream: repair un-rebased cursors (e.g. after legacy front-trimming) by replaying as a fresh member.
+  const rawCursor = Number.isFinite(member.cursor) ? Math.max(0, Math.floor(member.cursor)) : 0
+  const cursorOutOfRange = rawCursor > room.messages.length
+  const cursor = cursorOutOfRange ? 0 : rawCursor
+  const compactFrame = options?.compactFrame === true && cursor > 0
+
+  const rawPostText = (message: RoomMessage): string => {
+    const text = plainAssistant && (message.authorBotId || message.final)
+      ? stripRoomProtocolLines(message.text)
+      : message.text
+    return messageWithReferences(message, text)
+  }
+  // GOXF: whole posts; with a prompt budget, long posts are cut keeping routing lines (upstream).
+  const formatPost = (message: RoomMessage, cap = custom ? opts.maxMessageChars : Infinity): string => {
+    const raw = rawPostText(message)
+    if (raw.length + message.author.length + 3 <= cap) return `[${message.author}] ${raw}`
+    const body = truncateRoomMessage(raw, Math.max(80, cap - message.author.length - 3), room.members)
+    return `[${message.author}] ${body}`
   }
   const topicStart = topicStartIndex(room)
-  const from = Math.max(member.cursor, topicStart)
-  const start = budgetStart(room.messages, from, member.botId)
+  const from = Math.max(cursor, topicStart)
+  const historyBudget = custom ? Math.max(600, Math.floor(opts.maxChars * 0.5)) : PROMPT_HISTORY_BUDGET
+  const historyMax = custom ? opts.recentWindow : PROMPT_HISTORY_MAX
+  let start = budgetStart(room.messages, from, member.botId, historyBudget, historyMax)
   const briefIndex = room.messages.findLastIndex(isHumanRoomMessage)
-  const missedBrief = briefIndex >= Math.max(member.cursor, topicStart) && briefIndex < start ? room.messages[briefIndex] : undefined
-  const brief = missedBrief ? messageWithReferences(missedBrief) : room.brief
-  const recent = room.messages.slice(start).filter((m) => visibleTo(m, member.botId))
-  const context = recent
-    .filter((m) => !m.authorBotId || (!m.courtesy && !isToolRequest(m.text) && !isTransientReply(m.text)))
-    .map(formatPost)
-    .join('\n')
-  const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
+  const isContext = (m: RoomMessage) =>
+    visibleTo(m, member.botId) && (!m.authorBotId || (!m.courtesy && !isToolRequest(m.text) && !isTransientReply(m.text)))
   // GOXF #101: 派给这一棒的任务块单独放最前面，不受上下文窗口裁剪；交回派活的人时附验收。
   const task = receiverTaskSection(trigger, member)
-  if (plainAssistant) {
+  const briefLabel = plainAssistant ? 'User request:\n' : 'Human brief: '
+  const briefCap = custom ? Math.min(3_600, Math.max(480, Math.floor(opts.maxChars * 0.35))) : Infinity
+  // Upstream #238 auto memory goes into the prompt only under a configured budget; by default GOXF's index line
+  // (state card / recorded decisions, queried on demand) is all a member gets about older turns.
+  const memoryCap = custom ? effectiveMemoryPromptChars(opts) : 0
+
+  const build = (windowStart: number, memoryChars: number, briefOverride?: string): string => {
+    const missedBrief = briefIndex >= from && briefIndex < windowStart ? room.messages[briefIndex] : undefined
+    const recent = room.messages.slice(windowStart).filter((m) => visibleTo(m, member.botId))
+    const context = recent.filter(isContext).map((m) => formatPost(m)).join('\n')
+    const missedTrigger = trigger && trigger.id !== missedBrief?.id && !recent.some((m) => m.id === trigger.id) ? trigger : undefined
+    let brief: string
+    if (briefOverride !== undefined) brief = briefOverride
+    else if (missedBrief) {
+      const raw = messageWithReferences(missedBrief)
+      brief = raw.length <= briefCap ? raw : truncateRoomMessage(raw, briefCap, room.members)
+    } else if (compactFrame && room.brief.length > 240 && (member.briefKey !== undefined
+      ? member.briefKey === roomBriefKey(room)
+      : briefIndex >= 0 && cursor > briefIndex && (!room.brief || room.messages[briefIndex]?.text === room.brief))) {
+      // Upstream #249 delta framing (only when asked for): the session already holds the full brief.
+      const head = room.brief.replace(/\s+/gu, ' ').trim()
+      brief = `${head.length > 200 ? `${sliceSafe(head, 0, 197).trimEnd()}…` : head} (full brief earlier in session)`
+    } else {
+      brief = room.brief.length <= briefCap ? room.brief : truncateRoomMessage(room.brief, briefCap, room.members)
+    }
+    // Upstream #238: bounded auto memory for what the member missed between its cursor / topic start and the window.
+    const autoMemory = (() => {
+      if (memoryChars <= 0 || (windowStart <= from && !room.memory?.notes)) return ''
+      const source = resolveTurnMemory(room, windowStart, DEFAULT_MEMORY_MAX_CHARS)
+      if (!source) return ''
+      const included = new Set(recent.map((m) => m.id))
+      if (missedBrief) included.add(missedBrief.id)
+      if (missedTrigger) included.add(missedTrigger.id)
+      return roomMemoryBlock(source, {
+        maxChars: memoryChars,
+        excludeMessageIds: included,
+        onlyMessageIds: new Set(room.messages.slice(from, windowStart).map((m) => m.id)),
+        plainAssistant
+      })
+    })()
+    if (plainAssistant) {
+      return [
+        task,
+        'Please help with the user’s request using the discussion and references below.',
+        `${briefLabel}${brief}`,
+        missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
+        autoMemory,
+        context && `Recent discussion:\n${context}`
+      ].filter(Boolean).join('\n\n')
+    }
+    // GOXF #71: a one-line index of the room's state card / recorded decisions when the member lacks context.
+    const memoryIndex = memoryIndexBlock(room, {
+      freshSession: cursor === 0, omitted: omittedCount(room.messages, from, windowStart, member.botId), total: room.messages.length
+    })
+    const roster = handoffRoster(room, member, isCoordinator).map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')
     return [
       task,
-      'Please help with the user’s request using the discussion and references below.',
-      `User request:\n${brief}`,
-      missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
-      context && `Recent discussion:\n${context}`
+      `Collaboration room: ${room.title}. You are @${member.name}.`,
+      `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
+      room.coordinatorId
+        ? isCoordinator
+          ? 'Coordinate the human brief and assign work as needed. Teammates’ replies come back to you.'
+          : 'Answer the administrator’s request. Your reply returns to the administrator for review.'
+        : canDelegate ? 'Review, revise and choose a writer as needed.' : 'Reply to the human brief.',
+      SHORT_REPLY_RULE + CREDIT_RULE + COURTESY_RULE,
+      canDelegate && (compactFrame
+        ? `Room protocol: hand off with @ExactName or [HANDOFF] ["<botId>"] on line 1 (never with [FINAL]). Bot IDs: ${roster}.`
+        : 'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
+          'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
+          `Bot IDs: ${roster}.`),
+      canDelegate && !isCoordinator && allowPromptLine(room, member.botId),
+      canDelegate && TASK_RULE,
+      (!room.coordinatorId || isCoordinator) &&
+        'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
+      `${briefLabel}${brief}`,
+      sharedAsk(room, member, trigger),
+      quietAllowed(room, member, trigger) && QUIET_LINE,
+      missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
+      canDelegate && assignerCheckSection(room, member, trigger),
+      memoryIndex,
+      autoMemory,
+      context
     ].filter(Boolean).join('\n\n')
   }
 
-  const canDelegate = isCoordinator || (!room.coordinatorId && room.mode === 'auto')
-  const memory = refusesRoomFrame(member.platform) ? '' : memoryIndexBlock(room, {
-    freshSession: member.cursor === 0, omitted: omittedCount(room.messages, from, start, member.botId), total: room.messages.length
-  })
-  return [
-    task,
-    `Collaboration room: ${room.title}. You are @${member.name}.`,
-    `Members: ${room.members.map((m) => '@' + m.name).join(', ')}.`,
-    room.coordinatorId
-      ? isCoordinator
-        ? 'Coordinate the human brief and assign work as needed. Teammates’ replies come back to you.'
-        : 'Answer the administrator’s request. Your reply returns to the administrator for review.'
-      : canDelegate ? 'Review, revise and choose a writer as needed.' : 'Reply to the human brief.',
-    SHORT_REPLY_RULE + CREDIT_RULE + COURTESY_RULE,
-    canDelegate && (
-      'To ask a teammate to speak next, use @ExactName in your request or put [HANDOFF] ["<botId>"] on the first line. ' +
-      'Do not start with [FINAL] when handing off. [FINAL] immediately ends the round and prevents @mentions from being delivered. ' +
-      `Bot IDs: ${handoffRoster(room, member, isCoordinator).map((m) => `@${m.name} = ${JSON.stringify(m.botId)}`).join(', ')}.`
-    ),
-    canDelegate && !isCoordinator && allowPromptLine(room, member.botId),
-    canDelegate && TASK_RULE,
-    (!room.coordinatorId || isCoordinator) &&
-      'Use [FINAL] on its own first line only when no teammate needs to speak anymore and you are giving the final answer to the user.',
-    `Human brief: ${brief}`,
-    sharedAsk(room, member, trigger),
-    quietAllowed(room, member, trigger) && QUIET_LINE,
-    missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
-    canDelegate && assignerCheckSection(room, member, trigger),
-    memory,
-    context
-  ].filter(Boolean).join('\n\n')
+  let result = build(start, memoryCap)
+  if (!custom) return result
+  // Upstream #249 hard cap: shrink the raw window first, then the memory block, then the brief, then cut.
+  while (result.length > opts.maxChars && start < room.messages.length - 1) {
+    start++
+    result = build(start, memoryCap)
+  }
+  if (result.length > opts.maxChars && memoryCap > 0) {
+    result = build(start, Math.max(0, memoryCap - (result.length - opts.maxChars) - 8))
+  }
+  if (result.length > opts.maxChars && room.brief.length > 120) {
+    result = build(start, 0, `${sliceSafe(room.brief.replace(/\s+/gu, ' ').trim(), 0, 80).trimEnd()}…`)
+  }
+  if (result.length > opts.maxChars) result = sliceSafe(result, 0, opts.maxChars)
+  return result
 }
 
 /**

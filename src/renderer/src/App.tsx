@@ -10,16 +10,22 @@ import { startPopoutHost } from '@/services/popoutSync'
 import { usePanes } from '@/store/paneStore'
 import { AppShell } from '@/components/layout/AppShell'
 import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
+import { PeerDmView } from '@/components/peers/PeerDmView'
+import { PeerRoomView } from '@/components/peers/PeerRoomView'
+import { PeerPairingDialog } from '@/components/peers/PeerPairingDialog'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
 import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
 import { getBridge } from '@/lib/bridge'
+import { usePeerSelection } from '@/services/peerSelection'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { addRoom, stopRoom, submitBrief, updateRoomConfig, useRooms } from '@/rooms/roomStore'
 import { retryRoomMember } from '@/rooms/roomRetry'
+import { startMcpAutoStart } from '@/services/mcpAutoStart'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
+import { startDesktopNotifications } from '@/services/desktopNotifications'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
 import { useBotStore } from '@/store/botStore'
 import { startPrefsSync, usePrefsStore } from '@/store/prefsStore'
@@ -63,6 +69,11 @@ export default function App() {
   const libraryOpen = usePromptStore((s) => s.libraryOpen)
   const paletteOpen = useBotStore((s) => s.paletteOpen)
   const selectedBotId = useBotStore((s) => s.selectedBotId)
+  const selectedPeerId = usePeerSelection((s) => s.selectedPeerId)
+  const selectedPeerRoomId = usePeerSelection((s) => s.selectedRoomId)
+  const creatingPeerRoom = usePeerSelection((s) => s.creatingRoom)
+  const pairingOpen = usePeerSelection((s) => s.pairingOpen)
+  const peerOpen = creatingPeerRoom || Boolean(selectedPeerRoomId || selectedPeerId)
   const selectedRoom = useRooms((s) => s.rooms.find((r) => r.id === selectedBotId))
   const view = usePanes((s) => s.view)
   const firstRoomId = useRooms((s) => s.rooms[0]?.id)
@@ -81,6 +92,7 @@ export default function App() {
       !s.settingsOpen &&
       !s.canvasOpen &&
       s.infoPanelOpen &&
+      !peerOpen &&
       view !== 'board' &&
       (view === 'collab' && !collabMemberId ? Boolean(activeRoom) : s.bots.some((b) => b.id === s.selectedBotId))
   )
@@ -88,10 +100,11 @@ export default function App() {
   // 任务 page: the picked project's detail lives in the same right slot as the chat's, top to bottom.
   const boardPicked = useBoardDetail((s) => s.picked)
   const setBoardPicked = useBoardDetail((s) => s.setPicked)
-  const boardAside = view === 'board' && !settingsOpen && Boolean(boardPicked)
+  const boardAside = view === 'board' && !settingsOpen && !peerOpen && Boolean(boardPicked)
 
   useEffect(() => {
     const stop = startAdapterBridge()
+    const stopNotifications = startDesktopNotifications()
     const stopMobileSync = startMobileSyncBridge()
     // After reload the zustand status may still say online, but adapters have
     // no live session — reconnect Muse/Grok/Hark so send does not fail.
@@ -108,7 +121,8 @@ export default function App() {
         account.platformId === 'antigravity' ||
         account.platformId === 'cue' ||
         account.platformId === 'ds-bot' ||
-        account.platformId === 'orca'
+        account.platformId === 'orca' ||
+        account.platformId === 'today'
       ) {
         void connectAccount(account.id)
       }
@@ -196,6 +210,7 @@ export default function App() {
     }
     return () => {
       stopMobileSync()
+      stopNotifications()
       stop()
     }
   }, [])
@@ -235,7 +250,24 @@ export default function App() {
   useEffect(() => startPrefsSync(), [])
   useEffect(() => startWorkspaceSync(), [])
   useEffect(() => startPopoutHost(), [])
+  useEffect(() => {
+    const workspace = getBridge()?.workspace
+    if (!workspace?.manage) return
+    return startMcpAutoStart((scope, request) => workspace.manage(scope, request))
+  }, [])
+  // An upstream PeerSync DM/room replaces the main area; switching 会话/协作/任务 goes back to that view.
+  useEffect(() => usePeerSelection.getState().clear(), [view])
   useEffect(() => window.electron?.onOpenSettings?.(openSettingsFromMenu), [])
+  useEffect(
+    () =>
+      getBridge()?.credentialVault?.onOpenWebSession?.(({ botId, url }) => {
+        const state = useBotStore.getState()
+        if (!state.bots.some((bot) => bot.id === botId)) return
+        state.selectBot(botId)
+        useBotStore.getState().openWebSessionAt(url)
+      }),
+    []
+  )
   useEffect(() => {
     // Only resume an explicitly connected bridge after a renderer reload.
     if (sessionStorage.getItem('botark.slack.connected') !== '1') return
@@ -281,7 +313,7 @@ export default function App() {
           main={
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {!settingsOpen && <WorkspaceTopBar />}
-              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : canvasOpen ? 'canvas' : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
+              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : canvasOpen ? 'canvas' : peerOpen ? `peer:${selectedPeerRoomId ?? selectedPeerId ?? 'new-room'}` : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
                 <Suspense fallback={null}>
                   {settingsOpen ? (
                     <SettingsView />
@@ -289,6 +321,12 @@ export default function App() {
                     <ErrorBoundary surface={desktopCopy("工作台", "Workspace")} resetKey="canvas">
                       <WorkspaceCanvas />
                     </ErrorBoundary>
+                  ) : creatingPeerRoom ? (
+                    <PeerRoomView />
+                  ) : selectedPeerRoomId ? (
+                    <PeerRoomView key={selectedPeerRoomId} roomId={selectedPeerRoomId} />
+                  ) : selectedPeerId ? (
+                    <PeerDmView key={selectedPeerId} peerId={selectedPeerId} />
                   ) : view === 'board' ? (
                     <BoardView />
                   ) : view === 'collab' && collabMemberId ? (
@@ -326,6 +364,9 @@ export default function App() {
       </OnDemandMount>
       <OnDemandMount open={paletteOpen}>
         <CommandPalette />
+      </OnDemandMount>
+      <OnDemandMount open={pairingOpen}>
+        <PeerPairingDialog />
       </OnDemandMount>
     </>
   )

@@ -10,7 +10,8 @@ import { cn } from '@/lib/cn'
 import { useBotStore } from '@/store/botStore'
 import type { Bot, BotAccount } from '@/types'
 import { t } from '@/lib/i18n'
-import type { DraftAttachment } from './attachmentDraft'
+import { createAttachmentDraft, type DraftAttachment, type UnsupportedAttachmentReason } from './attachmentDraft'
+import type { ComposerDraftStore } from './composerDraftStore'
 import { composerDraft } from './goxfComposerDrafts'
 import { clearIgnoreNote, useRecall, withIgnoreNote } from './goxfRecall'
 import { ImageLightbox } from './ImageLightbox'
@@ -31,6 +32,8 @@ interface ComposerProps {
   onCueLogin?: (accountId: string) => void
   /** The empty conversation already shows its own sign-in action. */
   hideNotice?: boolean
+  draftKey?: string
+  draftStore?: ComposerDraftStore
 }
 
 const MAX_HEIGHT_PX = 200
@@ -177,15 +180,64 @@ function ConnectionNotice({
   )
 }
 
-export function Composer({ bot, account, typing = false, onSend, onCancel, onConnect, onMuseLogin, onGrokLogin, onHarkLogin, onDotLogin, onAntigravityLogin, onCueLogin, hideNotice = false }: ComposerProps) {
-  // GOXF: unsent text/attachments survive switching bots or pages.
-  const [saved] = useState(() => composerDraft(bot.id))
-  const [text, setTextState] = useState(saved.text)
-  const setText = (next: string | ((prev: string) => string)) =>
-    setTextState((prev) => (saved.text = typeof next === 'function' ? next(prev) : next))
-  const [attachments, setAttachments] = useState<DraftAttachment[]>(saved.entries)
-  const draft = saved.attachments
-  useEffect(() => saved.bind(setAttachments), [saved])
+export function Composer({ bot, account, typing = false, onSend, onCancel, onConnect, onMuseLogin, onGrokLogin, onHarkLogin, onDotLogin, onAntigravityLogin, onCueLogin, hideNotice = false, draftKey, draftStore }: ComposerProps) {
+  useDesktopLocale()
+  // Upstream #190/#196: drafts are kept per conversation in ChatArea's draft store (GOXF keeps that store
+  // module-wide so drafts also survive leaving the chat page). GOXF 撤回: text recalled while this composer
+  // was unmounted waits in the bot's GOXF draft; take it once.
+  const [initial] = useState(() => {
+    const stored = draftKey ? draftStore?.get(draftKey) : undefined
+    const recalled = composerDraft(bot.id).text
+    return {
+      recalled: Boolean(recalled),
+      text: recalled || stored?.text || '',
+      attachments: stored?.attachments?.filter((entry) => entry.status !== 'reading') ?? []
+    }
+  })
+  const [text, setText] = useState(initial.text)
+  const [attachments, setAttachments] = useState<DraftAttachment[]>(initial.attachments)
+  const textRef = useRef(text)
+  const attachmentsRef = useRef(attachments)
+  const draftKeyRef = useRef(draftKey)
+  draftKeyRef.current = draftKey
+  const mountedRef = useRef(true)
+  const persistDraft = (nextText: string, nextAttachments: DraftAttachment[]) => {
+    const key = draftKeyRef.current
+    if (!mountedRef.current || !key || !draftStore) return
+    draftStore.set(key, { botId: bot.id, accountId: bot.activeAccountId }, { text: nextText, attachments: nextAttachments })
+  }
+  const updateText = (next: string) => {
+    if (!mountedRef.current) return
+    textRef.current = next
+    setText(next)
+    persistDraft(next, attachmentsRef.current)
+  }
+  const platformIdRef = useRef(bot.platformId)
+  platformIdRef.current = bot.platformId
+  const [draft] = useState(() => createAttachmentDraft((next) => {
+    if (!mountedRef.current) return
+    attachmentsRef.current = next
+    setAttachments(next)
+    persistDraft(textRef.current, next)
+  }, (): UnsupportedAttachmentReason | undefined => {
+    const platformId = platformIdRef.current
+    return platformId === 'orca' ? platformId : undefined
+  }, attachmentsRef.current, () => platformIdRef.current))
+  useEffect(() => {
+    mountedRef.current = true
+    // A recalled text taken from the GOXF inbox belongs to this conversation now.
+    if (initial.recalled) {
+      composerDraft(bot.id).text = ''
+      persistDraft(initial.text, attachmentsRef.current)
+    }
+    return () => {
+      mountedRef.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    void draft.revalidate()
+  }, [bot.platformId, draft])
   const [dragging, setDragging] = useState(false)
   // GOXF: click a pending image chip to view it full size before sending.
   const [preview, setPreview] = useState<{ src: string; name: string } | null>(null)
@@ -206,7 +258,9 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
     const refill = (e: Event) => {
       const { botId, text: next } = (e as CustomEvent<{ botId: string; text: string }>).detail
       if (botId !== bot.id) return
-      setText(next)
+      // Mounted: take it here, so the GOXF inbox does not hand it out again on the next mount.
+      composerDraft(bot.id).text = ''
+      updateText(next)
       requestAnimationFrame(() => {
         resize()
         textareaRef.current?.focus()
@@ -234,14 +288,14 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
 
   // Size the box for a restored draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (saved.text) requestAnimationFrame(resize) }, [])
-  const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, bot.name)
+  useEffect(() => { if (initial.text) requestAnimationFrame(resize) }, [])
+  const prompts = usePromptSlashMenu(textareaRef, text, updateText, resize, bot.name)
 
   const submit = () => {
     const sendable = draft.forSend()
     if (!connected || !sendable || (!text.trim() && sendable.length === 0)) return
     onSend(withIgnoreNote(bot.id, text), sendable)
-    setText('')
+    updateText('')
     draft.clear()
     requestAnimationFrame(resize)
   }
@@ -350,7 +404,12 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
               </button>
             </div>
           )}
-          <AttachmentChips attachments={attachments} onRemove={(id) => draft.remove(id)} onPreview={setPreview} />
+          <AttachmentChips
+            attachments={attachments}
+            platformId={bot.platformId}
+            onRemove={(id) => draft.remove(id)}
+            onPreview={setPreview}
+          />
 
           <div className="flex items-end gap-1">
             <input
@@ -374,7 +433,7 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
               variant="popover"
               hermesAccount={bot.platformId === 'hermes' ? bot.activeAccountId : undefined}
               append={({ label, text: result }) => {
-                setText((prev) => [prev, `[${label}]\n${result}`].filter(Boolean).join('\n\n'))
+                updateText([textRef.current, `[${label}]\n${result}`].filter(Boolean).join('\n\n'))
                 requestAnimationFrame(() => {
                   resize()
                   textareaRef.current?.focus()
@@ -391,7 +450,7 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
                 prompts.sync(el)
                 // Growing text that still fits can't change the height; skip the forced full-page re-measure.
                 const fits = el.value.length > text.length && el.scrollHeight <= el.clientHeight
-                setText(el.value)
+                updateText(el.value)
                 if (!fits) resize()
               }}
               onKeyDown={onKeyDown}
@@ -405,17 +464,7 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
               aria-label={`Message ${bot.name}`}
               className="block max-h-[200px] min-h-8 flex-1 resize-none bg-transparent px-1 py-[5px] text-[14px] leading-[22px] text-ink outline-none placeholder:text-ink-muted"
             />
-            {typing && onCancel && !hasContent ? (
-              <button
-                type="button"
-                onClick={onCancel}
-                aria-label={t('Stop generating')}
-                title={t('Stop generating')}
-                className="press-icon grid size-8 shrink-0 place-items-center rounded-full bg-ink text-canvas hover:bg-ink/85"
-              >
-                <Square className="size-3.5 fill-current" />
-              </button>
-            ) : (
+            {(!typing || !onCancel || hasContent) && (
               <button
                 type="button"
                 onClick={submit}
@@ -428,6 +477,17 @@ export function Composer({ bot, account, typing = false, onSend, onCancel, onCon
                 )}
               >
                 <ArrowUp className="size-4" strokeWidth={2.25} />
+              </button>
+            )}
+            {typing && onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                aria-label={t('Stop generating')}
+                title={t('Stop generating')}
+                className="press-icon grid size-8 shrink-0 place-items-center rounded-full bg-ink text-canvas hover:bg-ink/85"
+              >
+                <Square className="size-3.5 fill-current" />
               </button>
             )}
           </div>

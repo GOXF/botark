@@ -4,9 +4,11 @@ import {
   buildDeleteConversationPayload,
   buildGeminiWebBatchexecuteUrl,
   buildGeminiWebSapisidHeader,
+  buildGeminiWebStreamGenerateUrl,
   buildGetConversationPayload,
   buildListConversationsPayload,
   buildRenameConversationPayload,
+  buildStreamGenerateBody,
   buildStreamGeneratePayload,
   extractGeminiWebBootstrap,
   extractGeminiWebInitData,
@@ -19,9 +21,10 @@ import {
   isAllowedGeminiWebMediaUrl,
   isAllowedGeminiWebUrl,
   isGeminiWebAppUrl,
+  mergeGeminiWebCookies,
   parseGeminiWebConversation,
   parseGeminiWebConversations,
-  parseJsLiteral
+  parseJsLiteral,
 } from './geminiWebProtocol'
 
 function encodeBatchexecuteChunk(rows: unknown[]): string {
@@ -52,7 +55,7 @@ describe('geminiWebProtocol URL & auth helpers', () => {
     expect(geminiWebAuthUserFromUrl('https://gemini.google.com/app?authuser=3')).toBe('3')
     expect(geminiWebAuthUserFromUrl('https://gemini.google.com/u/2/app')).toBe('2')
     expect(geminiWebAuthUserFromUrl('https://evil.com/app?authuser=1')).toBeUndefined()
-    expect(geminiWebAppUrl('c_abc', '2')).toBe('https://gemini.google.com/u/2/app/c_abc?authuser=2')
+    expect(geminiWebAppUrl('c_abc', '2')).toBe('https://gemini.google.com/u/2/app/abc?authuser=2')
     expect(geminiWebAppUrl(undefined, undefined, 'gem-helper')).toBe('https://gemini.google.com/gem/gem-helper')
   })
 
@@ -71,6 +74,24 @@ describe('geminiWebProtocol URL & auth helpers', () => {
     expect(parts[0]).toBe('SAPISIDHASH')
     expect(parts[1]).toMatch(/^1700000000_[0-9a-f]{40}$/)
     expect(buildGeminiWebSapisidHeader([{ name: 'NID', value: 'x' }])).toBeNull()
+  })
+
+  it('prefers .google.com session cookies over stale host-only cookies while keeping host-only OSID', () => {
+    const geminiOriginJar = [
+      // Chromium returns same-path cookies oldest-first; the stale host-only cookie must not win.
+      { name: 'SAPISID', value: 'stale-host-sapisid', domain: 'gemini.google.com', hostOnly: true },
+      { name: 'SAPISID', value: 'fresh-domain-sapisid', domain: '.google.com', hostOnly: false },
+      { name: '__Secure-1PSID', value: 'stale-host-psid', domain: 'gemini.google.com', hostOnly: true },
+      { name: '__Secure-1PSID', value: 'fresh-domain-psid', domain: '.google.com', hostOnly: false },
+      { name: 'OSID', value: 'domain-osid', domain: '.google.com', hostOnly: false },
+      { name: 'OSID', value: 'gemini-host-osid', domain: 'gemini.google.com', hostOnly: true }
+    ]
+    const merged = mergeGeminiWebCookies([[], geminiOriginJar])
+    expect(merged).toEqual(expect.arrayContaining([
+      { name: 'SAPISID', value: 'fresh-domain-sapisid' },
+      { name: '__Secure-1PSID', value: 'fresh-domain-psid' },
+      { name: 'OSID', value: 'gemini-host-osid' }
+    ]))
   })
 })
 
@@ -98,8 +119,8 @@ describe('parseJsLiteral & bootstrap extraction', () => {
     const bootstrap = extractGeminiWebBootstrap(html, 'https://gemini.google.com/u/1/app?authuser=1')
     expect(bootstrap.signedIn).toBe(true)
     expect(bootstrap.atToken).toBe('fixture-at-token:1700000000')
-    expect(bootstrap.buildLabel).toBe('-8675658056195183585')
-    expect(bootstrap.sessionId).toBe('-9123456789012345678')
+    expect(bootstrap.buildLabel).toBe('boq_bard-chat-ui_20261201.01_p0')
+    expect(bootstrap.sessionId).toBe('-8675658056195183585')
     expect(bootstrap.authUser).toBe('1')
     expect(bootstrap.profile).toMatchObject({
       email: 'user@example.com',
@@ -119,20 +140,61 @@ describe('parseJsLiteral & bootstrap extraction', () => {
     expect(extractGeminiWebBootstrap('<script>WIZ_global_data = {"FdrFJe":"123"};</script>').signedIn).toBe(false)
     expect(extractGeminiWebInitData('<script>AF_initDataCallback({broken: [});</script>')).toEqual([])
   })
+
+  it('accepts signed-in Gemini HTML that embeds accounts.google.com/ServiceLogin links in the Google OneBar (#157)', () => {
+    const html = `<!doctype html><html><head><title>Google Gemini</title></head><body>
+      <script>window.WIZ_global_data = {"SNlM0e":"signed-in-at-token:1790000000","cfb2h":"boq_gemini-web-uiserver_20261218.05_p0","FdrFJe":"-8033435192406510916","eptZe":"/_/BardChatUi/","oPEP7c":"alice@example.com","TuX5cc":"zh-CN"};</script>
+      <a class="gb_bb" aria-label="Google Account: alice@example.com" href="https://accounts.google.com/SignOutOptions">Account</a>
+      <a class="gb_cd" href="https://accounts.google.com/ServiceLogin?passive=1209600&amp;osid=1&amp;continue=https://gemini.google.com/app&amp;authuser=2">Add another account</a>
+      <div>Google AI Pro</div>
+    </body></html>`
+    const bootstrap = extractGeminiWebBootstrap(html, 'https://gemini.google.com/app')
+    expect(bootstrap.signedIn).toBe(true)
+    expect(bootstrap.atToken).toBe('signed-in-at-token:1790000000')
+    expect(bootstrap.buildLabel).toBe('boq_gemini-web-uiserver_20261218.05_p0')
+    expect(bootstrap.sessionId).toBe('-8033435192406510916')
+    expect(bootstrap.language).toBe('zh-CN')
+    expect(bootstrap.profile).toMatchObject({ email: 'alice@example.com', displayName: 'alice', planDisplayName: 'Google AI Pro' })
+  })
+
+  it('rejects Google sign-in pages that carry their own WIZ_global_data SNlM0e token', () => {
+    const glifHtml = `<!doctype html><html><head><title>Sign in - Google Accounts</title></head><body>
+      <script>window.WIZ_global_data = {"SNlM0e":"glif-csrf-token:1790000000","FdrFJe":"1234567890123456789","eptZe":"/_/GlifWebSignIn/"};</script>
+      <input id="identifierId" name="identifier" type="email" />
+      <script>var flowName = "GlifWebSignIn";</script>
+    </body></html>`
+    expect(extractGeminiWebBootstrap(glifHtml, 'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn').signedIn).toBe(false)
+    expect(extractGeminiWebBootstrap(glifHtml, '').signedIn).toBe(false)
+  })
+
+  it('extracts SNlM0e past 64 KiB when WIZ_global_data contains an unparseable JS expression', () => {
+    const padding = `"PaddingField":"${'x'.repeat(140_000)}",`
+    const wiz = `<script>window.WIZ_global_data = {${padding}"Unparseable":new Date(0),"SNlM0e":"late-at-token","cfb2h":"boq_gemini-web-uiserver_late","FdrFJe":"-999"};</script>`
+    const bootstrap = extractGeminiWebBootstrap(`<html><body>${wiz}</body></html>`)
+    expect(bootstrap.signedIn).toBe(true)
+    expect(bootstrap.atToken).toBe('late-at-token')
+    expect(bootstrap.buildLabel).toBe('boq_gemini-web-uiserver_late')
+    expect(bootstrap.sessionId).toBe('-999')
+  })
+
+  it('parses Closure boolean shorthands, hex numbers, and numeric object keys in WIZ literals', () => {
+    const { value } = parseJsLiteral('{"a":!0,"b":!1,"c":0x10,37:["thought"],"SNlM0e":"tok"}')
+    expect(value).toEqual({ a: true, b: false, c: 16, 37: ['thought'], SNlM0e: 'tok' })
+  })
 })
 
 describe('batchexecute request encoding', () => {
   it('builds BardChatUi batchexecute URLs and form-encoded f.req / at bodies', () => {
     const url = new URL(buildGeminiWebBatchexecuteUrl({
-      rpcId: GEMINI_WEB_RPC_IDS.STREAM_GENERATE,
+      rpcId: GEMINI_WEB_RPC_IDS.GET_CONVERSATION,
       bootstrap: { sessionId: '-42', buildLabel: 'bl-1', authUser: '2' },
       sourcePath: '/gem/helper',
       requestId: 123000
     }))
-    expect(url.origin + url.pathname).toBe(`${GEMINI_WEB_ORIGIN}/_/BardChatUi/data/batchexecute`)
+    expect(url.origin + url.pathname).toBe(`${GEMINI_WEB_ORIGIN}/u/2/_/BardChatUi/data/batchexecute`)
     expect(Object.fromEntries(url.searchParams)).toMatchObject({
       rpcids: 'hNvQHb',
-      'source-path': '/gem/helper',
+      'source-path': '/u/2/gem/helper',
       'f.sid': '-42',
       bl: 'bl-1',
       hl: 'en',
@@ -141,35 +203,44 @@ describe('batchexecute request encoding', () => {
       authuser: '2'
     })
 
-    const body = buildBatchexecuteBody(
-      [{ rpcId: 'hNvQHb', payload: buildStreamGeneratePayload({ text: 'Hello "Gemini"' }) }],
+    const streamUrl = new URL(buildGeminiWebStreamGenerateUrl({
+      bootstrap: { sessionId: '-42', buildLabel: 'bl-1', authUser: '2' },
+      requestId: 123000
+    }))
+    expect(streamUrl.origin + streamUrl.pathname).toBe(`${GEMINI_WEB_ORIGIN}/u/2/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate`)
+
+    const batchParams = new URLSearchParams(buildBatchexecuteBody(
+      [{ rpcId: 'MaZiqc', payload: buildListConversationsPayload(30) }],
       'token+abc=='
-    )
+    ))
+    expect(batchParams.get('at')).toBe('token+abc==')
+    const batchFreq = JSON.parse(batchParams.get('f.req')!)
+    expect(batchFreq[0][0]).toEqual(['MaZiqc', '[30,null,null]', null, 'generic'])
+
+    const body = buildStreamGenerateBody(buildStreamGeneratePayload({ text: 'Hello "Gemini"' }), 'token+abc==')
     const params = new URLSearchParams(body)
     expect(params.get('at')).toBe('token+abc==')
     const freq = JSON.parse(params.get('f.req')!)
-    expect(freq).toHaveLength(1)
-    expect(freq[0][0][0]).toBe('hNvQHb')
-    expect(freq[0][0][3]).toBe('generic')
-    const payload = JSON.parse(freq[0][0][1])
-    expect(JSON.parse(payload[1])).toEqual([['Hello "Gemini"'], null, [null, null, null]])
+    expect(freq[0]).toBeNull()
+    const inner = JSON.parse(freq[1])
+    expect(inner[0][0]).toBe('Hello "Gemini"')
+    expect(inner[2].slice(0, 3)).toEqual(['', '', ''])
   })
 
   it('threads follow-up turns onto the last (conversationId, responseId, candidateId) cursor', () => {
-    const [_, inner] = buildStreamGeneratePayload({
+    const inner = buildStreamGeneratePayload({
       text: 'Follow up',
       conversationId: 'c_abc',
       responseId: 'r_def',
       candidateId: 'rc_ghi',
       gemId: 'helper'
-    }) as [null, string]
-    const parsed = JSON.parse(inner)
-    expect(parsed[0]).toEqual(['Follow up'])
-    expect(parsed[2]).toEqual(['c_abc', 'r_def', 'rc_ghi'])
-    expect(parsed[8][0]).toBe('helper')
+    })
+    expect(inner[0]).toEqual(['Follow up', 0, null, null, null, null, 0])
+    expect((inner[2] as unknown[]).slice(0, 3)).toEqual(['c_abc', 'r_def', 'rc_ghi'])
+    expect(inner[19]).toBe('helper')
     expect(buildListConversationsPayload(500)).toEqual([100, null, null])
-    expect(buildGetConversationPayload('c_1')).toEqual(['c_1'])
-    expect(buildRenameConversationPayload('c_1', ' New title ')).toEqual(['c_1', 'New title'])
+    expect(buildGetConversationPayload('c_1')).toEqual(['c_1', 50, null, 1, [1], [4], null, 1])
+    expect(buildRenameConversationPayload('c_1', ' New title ')).toEqual([null, [['title']], ['c_1', 'New title']])
     expect(buildDeleteConversationPayload('c_1')).toEqual(['c_1'])
   })
 })
@@ -213,6 +284,9 @@ describe('GeminiWebBatchexecuteParser', () => {
     expect(nullParser.push(`)]}'\n${encodeBatchexecuteChunk([['wrb.fr', 'hNvQHb', null, null, null, 403]])}`)).toEqual([
       { kind: 'error', code: 403, rpcId: 'hNvQHb', message: expect.stringContaining('hNvQHb') }
     ])
+
+    const keepaliveParser = new GeminiWebBatchexecuteParser()
+    expect([...keepaliveParser.push(`)]}'\n${encodeBatchexecuteChunk([['wrb.fr', null, null]])}`), ...keepaliveParser.finish()]).toEqual([])
 
     const truncated = new GeminiWebBatchexecuteParser()
     truncated.push(")]}'\n120\n[[\"wrb.fr\"")
@@ -270,6 +344,49 @@ describe('GeminiWebStreamAccumulator', () => {
       })
     ])
   })
+
+  it('upgrades anonymous early StreamGenerate frames when the candidate ID arrives later', () => {
+    const acc = new GeminiWebStreamAccumulator()
+    acc.push([[[['c_late', 'r_late', null], ['Hello']]]])
+    acc.push([[[['c_late', 'r_late', ''], ['Hello **world**']]]])
+    acc.push([[[['c_late', 'r_late', 'rc_assigned'], ['Hello **world**!']]]])
+    acc.push([[[['c_late', 'r_late', 'rc_alt'], ['Alternate draft']]]])
+
+    expect(acc.snapshot(true)).toMatchObject({
+      conversationId: 'c_late',
+      responseId: 'r_late',
+      candidateId: 'rc_assigned',
+      text: 'Hello **world**!'
+    })
+  })
+
+  it('accumulates anonymous delta frames into one candidate instead of orphaning later chunks', () => {
+    const acc = new GeminiWebStreamAccumulator()
+    acc.push([[[['c_anon', 'r_anon', null], ['Part 1 ']]]])
+    acc.push([[[['c_anon', 'r_anon', null], ['Part 2']]]])
+
+    expect(acc.snapshot(true)?.text).toBe('Part 1 Part 2')
+  })
+
+  it('keeps only the first anonymous candidate per frame when multiple drafts omit candidate IDs', () => {
+    const acc = new GeminiWebStreamAccumulator()
+    acc.push([
+      [[['c_drafts', 'r_drafts', null], ['Draft A']]],
+      [[['c_drafts', 'r_drafts', null], ['Draft B']]]
+    ])
+    expect(acc.snapshot(false)?.text).toBe('Draft A')
+
+    acc.push([
+      [[['c_drafts', 'r_drafts', 'rc_a'], ['Draft A final']]],
+      [[['c_drafts', 'r_drafts', 'rc_b'], ['Draft B final']]]
+    ])
+    expect(acc.snapshot(true)).toMatchObject({
+      conversationId: 'c_drafts',
+      responseId: 'r_drafts',
+      candidateId: 'rc_a',
+      text: 'Draft A final'
+    })
+  })
 })
 
 describe('Gemini Web conversation list & history normalization', () => {
@@ -298,6 +415,19 @@ describe('Gemini Web conversation list & history normalization', () => {
         createdAtMs: undefined,
         gemId: undefined
       }
+    ])
+  })
+
+  it('normalizes bare conversation IDs in MaZiqc lists to the c_-prefixed session ID format', () => {
+    const parsed = parseGeminiWebConversations([
+      [
+        ['0123456789abcdef', 'Bare chat', [1700000500, 0]],
+        ['c_prefixed1234567', 'Prefixed chat', [1700000400, 0]]
+      ]
+    ])
+    expect(parsed.conversations.map((c) => c.conversationId)).toEqual([
+      'c_0123456789abcdef',
+      'c_prefixed1234567'
     ])
   })
 
@@ -354,6 +484,23 @@ describe('Gemini Web conversation list & history normalization', () => {
     expect(transcript.messages).toHaveLength(1)
     expect(transcript.messages[0]).toMatchObject({ id: 'r_pending', role: 'user', text: 'Unanswered prompt' })
     expect(transcript.lastTurn).toEqual({ conversationId: 'c_pending', responseId: 'r_pending', candidateId: '' })
+  })
+
+  it('normalizes newest-first ListConversationTurns (hNvQHb) history into chronological messages and cursor', () => {
+    const raw = [
+      [
+        [['c_rpc1', 'r_2', null, null, [1700000200, 0]], [1700000200, 0], [['Second question']], [[['rc_2', ['Second answer'], null, [1700000201, 0]]]]],
+        [['c_rpc1', 'r_1', null, null, [1700000100, 0]], [1700000100, 0], [['First question']], [[['rc_1', ['First answer'], null, [1700000101, 0]]]]]
+      ]
+    ]
+    const transcript = parseGeminiWebConversation(raw, 'c_rpc1')
+    expect(transcript.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'First question'],
+      ['assistant', 'First answer'],
+      ['user', 'Second question'],
+      ['assistant', 'Second answer']
+    ])
+    expect(transcript.lastTurn).toEqual({ conversationId: 'c_rpc1', responseId: 'r_2', candidateId: 'rc_2' })
   })
 })
 
@@ -439,3 +586,92 @@ describe('PR #146 review regressions (protocol)', () => {
     }
   })
 })
+
+describe('candidate timestamp plausibility', () => {
+  it('ignores small stray numbers before the real [seconds, micros] timestamp', () => {
+    const raw = [
+      [
+        [
+          ['r_user_ts', ['hello'], null, [1700000000, 0]],
+          [
+            [['rc_ans_ts', ['answer'], 2, [1700000002, 0]]]
+          ]
+        ]
+      ]
+    ]
+    const transcript = parseGeminiWebConversation(raw, 'c_ts1')
+    const assistant = transcript.messages.find((m) => m.role === 'assistant')
+    expect(assistant?.createdAt).toBe(1700000002000)
+  })
+})
+
+describe('image-only user turns in Gemini Web history', () => {
+  it('retains AF_initDataCallback user turns with image attachments and empty text', () => {
+    const initData = [
+      {
+        key: 'ds:1',
+        data: [
+          null,
+          [
+            [
+              ['r_img_only', ['', [['https://lh3.googleusercontent.com/uploaded-shot=png', 640, 480]]], null, [1700000010, 0]],
+              [['rc_img_ans', ['A red square.'], null, [1700000012, 0]]]
+            ],
+            [
+              ['r_followup', ['What color was it?'], null, [1700000020, 0]],
+              [['rc_followup_ans', ['Red.'], null, [1700000022, 0]]]
+            ]
+          ]
+        ]
+      }
+    ]
+    const transcript = parseGeminiWebConversation(initData, 'c_img_history')
+    expect(transcript.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', ''],
+      ['assistant', 'A red square.'],
+      ['user', 'What color was it?'],
+      ['assistant', 'Red.']
+    ])
+    expect(transcript.messages[0]?.media).toEqual([
+      expect.objectContaining({ kind: 'image', path: 'https://lh3.googleusercontent.com/uploaded-shot=png' })
+    ])
+    expect(transcript.title).toBe('What color was it?')
+  })
+
+  it('retains hNvQHb RPC user turns with file/image attachments and empty text while dropping truly empty user turns', () => {
+    const rpcPayload = [
+      [
+        [
+          ['c_img_rpc', 'r_rpc_1'],
+          [1700000020, 0],
+          [['What is this?']],
+          [[['rc_rpc_1', ['A diagram.'], null, [1700000021, 0]]]]
+        ],
+        [
+          ['c_img_rpc', 'r_img_0'],
+          [1700000010, 0],
+          [['', null, [['att_img', 'diagram.png', 'image/png']]]],
+          [[['rc_img_0', ['Uploaded diagram.'], null, [1700000011, 0]]]]
+        ],
+        [
+          ['c_img_rpc', 'r_empty'],
+          [1700000000, 0],
+          [['']],
+          [[['rc_empty', ['stray'], null, [1700000001, 0]]]]
+        ]
+      ]
+    ]
+    const transcript = parseGeminiWebConversation(rpcPayload, 'c_img_rpc')
+    expect(transcript.messages.map((m) => [m.id, m.role, m.text])).toEqual([
+      ['rc_empty', 'assistant', 'stray'],
+      ['r_img_0', 'user', ''],
+      ['rc_img_0', 'assistant', 'Uploaded diagram.'],
+      ['r_rpc_1', 'user', 'What is this?'],
+      ['rc_rpc_1', 'assistant', 'A diagram.']
+    ])
+    expect(transcript.messages.find((m) => m.id === 'r_img_0')?.media).toEqual([
+      expect.objectContaining({ kind: 'image', name: 'diagram.png', mimeType: 'image/png' })
+    ])
+  })
+})
+

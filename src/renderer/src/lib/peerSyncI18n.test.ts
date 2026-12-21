@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest'
+import { CA } from '@shared/i18n.ca'
+import { ES } from '@shared/i18n.es'
+import { JA } from '@shared/i18n.ja'
+import { KO } from '@shared/i18n.ko'
+import { ZH } from './i18n.zh'
+
+const PEER_STRINGS = [
+  'Peers',
+  'Pair',
+  'No paired desktops yet',
+  'Pair a desktop',
+  'Peer invite QR',
+  'Listen',
+  'New invite',
+  'Invite from the other desktop',
+  'This peer is no longer available',
+  'Peer',
+  'SAS',
+  'Waiting for the safety number',
+  'Connected',
+  'DMs stay blocked until both owners Accept',
+  'Accept',
+  'Decline',
+  'Revoke',
+  'Peer Sync',
+  'Peer sync',
+  'Pair another BotArk desktop on your LAN or Tailscale network. Human messages stay on that direct socket. Platform logins never leave this machine.',
+  'PeerSync stays disabled until the OS keychain can store the identity. There is no plaintext key file.',
+  'No private LAN or Tailscale address is available. PeerSync will not listen on all interfaces.',
+  'Pending',
+  'Paired',
+  'Revoked',
+  'Message',
+  'Send',
+  'Start',
+  'Stop',
+  'Close',
+  'Group rooms',
+  'New room',
+  'No group rooms yet',
+  'Create room',
+  'Room title',
+  'Room members',
+  'Add member',
+  'Select a paired desktop',
+  'Rename room',
+  'Leave room',
+  'Mute room',
+  'Unmute room',
+  'Archive room',
+  'Unarchive room',
+  'Roster conflict',
+  'Two different rosters were signed for this epoch. The first roster is kept.',
+  'Human messages only',
+  'Archived',
+  'Muted',
+  'You left this room',
+  'Admin',
+  'Room member',
+  'The room admin was revoked',
+  'This room is no longer available',
+  'Bots',
+  'Some members are not directly connected. They may stop receiving this room after you leave.',
+  'This desktop does not support group rooms'
+]
+
+describe('PeerSync copy', () => {
+  it('has a translation in every non-English locale', () => {
+    for (const dictionary of [ZH, JA, ES, KO, CA]) {
+      for (const key of PEER_STRINGS) {
+        expect(dictionary[key], key).toEqual(expect.any(String))
+        expect(dictionary[key]?.length).toBeGreaterThan(0)
+      }
+    }
+  })
+})

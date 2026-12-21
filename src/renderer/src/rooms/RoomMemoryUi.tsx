@@ -47,7 +47,7 @@ export function RoomMemorySection({ room }: { room: CollabRoom }) {
   const memory = room.memory
   const sections = parseStateSections(memory?.state?.text)
   const decisions = recentDecisions(memory)
-  const total = memory?.decisions?.length ?? 0
+  const total = memory?.recordedDecisions?.length ?? 0
   const filled = STATE_FIELDS.filter((f) => sections[f.key])
   const empty = !filled.length && !sections.other && !decisions.length
   return (
@@ -95,7 +95,7 @@ export function RoomMemoryEditDialog({ room, open, onOpenChange }: { room: Colla
   const text = formatStateSections(draft)
   const length = [...text].length
   const over = length > MEMORY_STATE_LIMIT
-  const decisions = [...(room.memory?.decisions ?? [])].reverse()
+  const decisions = [...(room.memory?.recordedDecisions ?? [])].reverse()
   const fields: Array<{ key: keyof StateSections; label: string }> = [
     ...STATE_FIELDS.map((f) => ({ key: f.key, label: f.label })),
     ...(draft.other ? [{ key: 'other' as const, label: '其他' }] : [])

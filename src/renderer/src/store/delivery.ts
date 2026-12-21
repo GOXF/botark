@@ -1,4 +1,5 @@
 import type { PersistStorage, StorageValue } from "zustand/middleware"
+import { isSupersededTurnError as isSupersededTransportError } from "@adapters/sendFailure"
 import type { BotAccount, ChatMessage } from "@/types"
 
 /**
@@ -18,6 +19,23 @@ export const SUPERSEDED_SEND_TEXT = "已被后续新消息替代"
 
 const ELECTRON_IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+':\s*(?:[A-Za-z0-9_]*Error:\s*)*/i
 const SUPERSEDED_ERROR_RE = /\bmuse turn superseded\b/i
+const LEGACY_SUPERSEDED_TEXTS = new Set([
+  SUPERSEDED_SEND_TEXT,
+  SUPERSEDED_REPLY_TEXT,
+  `${ACCEPTED_THEN_FAILED_TEXT}（${SUPERSEDED_SEND_TEXT}）`,
+  "Replaced by a newer message.",
+  "Delivered. A newer message is now being tracked.",
+  "Delivered, but waiting for the reply failed. Check for a reply before sending again. (Replaced by a newer message.)"
+])
+
+/** True when a turn ended only because a newer user message replaced its wait state. */
+export function isSupersededTurnError(error: unknown): boolean {
+  if (isSupersededTransportError(error)) return true
+  const raw = error instanceof Error ? error.message : typeof error === "string" ? error : ""
+  if (!raw) return false
+  const stripped = raw.replace(ELECTRON_IPC_ERROR_PREFIX, "").replace(/\s+/g, " ").trim()
+  return LEGACY_SUPERSEDED_TEXTS.has(stripped)
+}
 
 /** Strip Electron IPC remote-method wrappers and normalize verbose whitespace for inline UI errors. */
 export function formatDeliveryError(error: unknown, fallback = ""): string {
@@ -31,20 +49,20 @@ export function formatDeliveryError(error: unknown, fallback = ""): string {
 /**
  * Delivery state after `sendMessage` failed. Once the platform accepted the
  * message it is never "failed" (Retry would double-send), only "no-reply".
+ * A turn replaced by a newer message is neutral ("superseded"), not an error.
  */
 export function deliveryAfterError(
   accepted: boolean,
   kind: "no-reply" | "timeout" | "other",
   detail: string
-): { delivery: "failed" | "no-reply" | "sent"; error: string | undefined } {
-  if (kind === "no-reply") return { delivery: "no-reply", error: formatDeliveryError(detail, detail) }
-  // GOXF 2026-11-30: callers may pass the already-formatted copy; a newer message took over the wait, so a
-  // delivered one is simply sent (its reply arrives with the newer turn) and shows no warning.
-  if (SUPERSEDED_ERROR_RE.test(detail) || detail.trim() === SUPERSEDED_SEND_TEXT) {
-    return accepted
-      ? { delivery: "sent", error: undefined }
-      : { delivery: "failed", error: SUPERSEDED_SEND_TEXT }
+): { delivery: "failed" | "no-reply" | "sent" | "superseded"; error: string | undefined } {
+  // GOXF 2026-11-30 + upstream v0.24: a newer message took over the wait. A delivered one is simply
+  // sent (its reply arrives with the newer turn, shows a check and no warning); one the platform
+  // never accepted is neutral "superseded" (upstream), not a failure.
+  if (isSupersededTurnError(detail)) {
+    return accepted ? { delivery: "sent", error: undefined } : { delivery: "superseded", error: undefined }
   }
+  if (kind === "no-reply") return { delivery: "no-reply", error: formatDeliveryError(detail, detail) }
   const cleanDetail = formatDeliveryError(detail, detail)
   if (accepted) return { delivery: "no-reply", error: kind === "timeout" ? ACCEPTED_THEN_FAILED_TEXT : `${ACCEPTED_THEN_FAILED_TEXT}（${cleanDetail}）` }
   return { delivery: "failed", error: cleanDetail }
@@ -142,6 +160,10 @@ export function sanitizePersisted<
     for (const [botId, list] of Object.entries(messages)) {
       if (!Array.isArray(list)) continue
       const fixed = list.map((m) => {
+        if ((m.delivery === "failed" || m.delivery === "no-reply") && m.error && isSupersededTurnError(m.error)) {
+          changed = true
+          return { ...m, delivery: "superseded" as const, error: undefined }
+        }
         if (m.delivery === "accepted") {
           changed = true
           return { ...m, delivery: "no-reply" as const, error: INTERRUPTED_REPLY_TEXT }

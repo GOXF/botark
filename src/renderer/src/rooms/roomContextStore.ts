@@ -100,7 +100,7 @@ export function recordDecisionFromMessage(roomId: string, messageId: string, now
   const room = roomOf(roomId)
   const message = room?.messages.find((m) => m.id === messageId)
   if (!room || !message || message.notice) return 'empty'
-  if (room.memory?.decisions?.some((d) => d.sourceId === messageId)) return 'exists'
+  if (room.memory?.recordedDecisions?.some((d) => d.sourceId === messageId)) return 'exists'
   const text = decisionSummary(message.text)
   if (!text) return 'empty'
   return addRoomDecision(roomId, text, messageId, now, decisionAuthor(message)) ? 'added' : 'empty'

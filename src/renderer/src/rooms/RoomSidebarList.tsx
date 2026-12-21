@@ -1,5 +1,6 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { memo, useRef, useState } from 'react'
+import { roomDisplayTitle } from './roomTitle'
+import { memo, useMemo, useRef, useState } from 'react'
 import { ChevronRight, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { ArkExportDocSvg, ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
@@ -17,9 +18,14 @@ import {
   MenuSeparator,
   MenuTrigger
 } from '@/components/ui/Menu'
+import { BotListItem } from '@/components/sidebar/BotListItem'
 import { cn } from '@/lib/cn'
 import { useT } from '@/lib/i18n'
+import { moveBetweenBotRows } from '@/lib/rowNavigation'
+import { getBotStatus, lastMessage } from '@/lib/selectors'
+import { groupChatSidebarBots } from '@/lib/sidebarSections'
 import { useBotStore } from '@/store/botStore'
+import type { Bot } from '@/types'
 import { isGlobalAdmin, stripFinalPrefix, type CollabRoom } from './model'
 import { exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import { applyDropOnRoom, isRoomDropDrag, showRoomDndNotice, useRoomDndNotice } from './roomDnd'
@@ -154,9 +160,9 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
           type="button"
           data-bot-row
           aria-current={selected}
-          aria-label={compact ? room.title : undefined}
+          aria-label={compact ? roomDisplayTitle(room) : undefined}
           onClick={() => openSidebarRoom(room.id)}
-          title={compact ? desktopCopy("{0}（可拖入 Bot）", "{0} (drop a bot here)", [(room.title)]) : room.title}
+          title={compact ? desktopCopy("{0}（可拖入 Bot）", "{0} (drop a bot here)", [(roomDisplayTitle(room))]) : roomDisplayTitle(room)}
           className={cn(
             'no-drag text-ink transition-colors focus-visible:outline-offset-[-2px]',
             compact
@@ -182,7 +188,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
               <span className="flex items-center gap-1">
                 {room.pinned && <Pin aria-hidden className="size-3 shrink-0 text-ink-muted" />}
                 <span className="truncate text-[13px] leading-[18px] font-medium tracking-tight">
-                  {room.title}
+                  {roomDisplayTitle(room)}
                 </span>
                 {room.handoffUnread && (
                   <span className="shrink-0 rounded-full bg-accent-50 px-1.5 text-[10.5px] leading-4 font-medium text-accent-600">新需求</span>
@@ -206,7 +212,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
         {!renaming && (
           <Menu open={menuOpen} onOpenChange={setMenuOpen}>
             <MenuTrigger
-              aria-label={t('Actions for {name}', { name: room.title })}
+              aria-label={t('Actions for {name}', { name: roomDisplayTitle(room) })}
               className={cn(
                 'press-icon absolute grid place-items-center rounded-full text-ink-muted',
                 compact ? 'right-0 bottom-0 size-5 bg-canvas' : 'top-1/2 right-1.5 size-6 -translate-y-1/2',
@@ -273,7 +279,7 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
               event.preventDefault()
               const title = new FormData(event.currentTarget).get('title')
               if (typeof title !== 'string' || !title.trim()) return
-              renameRoom(room.id, title)
+              if (title.trim() !== room.title) renameRoom(room.id, title)
               setRenaming(false)
             }}
           >
@@ -301,6 +307,44 @@ function RoomMemberRow({ botId }: { botId: string }) {
   return <BotRow bot={bot} layout="expanded" />
 }
 
+/** Platform-side group chats (Grok rooms, DS Bot rooms) share the Group chats section. */
+const GroupBotSidebarItem = memo(function GroupBotSidebarItem({
+  bot,
+  compact = false
+}: {
+  bot: Bot
+  compact?: boolean
+}) {
+  const status = useBotStore((s) => getBotStatus(bot, s.accounts))
+  const typing = useBotStore((s) => s.typing[bot.id] === true)
+  const activity = useBotStore((s) => s.activity[bot.activeAccountId])
+  const last = useBotStore((s) =>
+    !compact && !typing && !activity?.busy ? lastMessage(s.messages[bot.id]) : undefined
+  )
+  const selected = useBotStore((s) => s.selectedBotId === bot.id && !s.settingsOpen && !s.canvasOpen)
+  const selectBot = useBotStore((s) => s.selectBot)
+  const handleSelect = (botId: string) => {
+    const state = useBotStore.getState()
+    if (state.settingsOpen) state.setSettingsOpen(false)
+    selectBot(botId)
+  }
+
+  return (
+    <div data-group-chat-bot={bot.id} className={compact ? 'shrink-0' : undefined}>
+      <BotListItem
+        bot={bot}
+        layout={compact ? 'collapsed' : 'expanded'}
+        status={status}
+        last={last}
+        typing={typing}
+        activity={activity}
+        selected={selected}
+        onSelect={handleSelect}
+      />
+    </div>
+  )
+})
+
 export function PinnedRoomsList({ compact = false }: { compact?: boolean }) {
   const t = useT()
   const rooms = useRooms(useShallow((s) => s.rooms.filter((room) => room.pinned === true)))
@@ -322,14 +366,22 @@ export function PinnedRoomsList({ compact = false }: { compact?: boolean }) {
 export function RoomList({ compact = false, fill = false }: { compact?: boolean; fill?: boolean }) {
   const tr = useT()
   const rooms = useRooms(useShallow((s) => s.rooms.filter((room) => room.pinned !== true)))
+  const bots = useBotStore((s) => s.bots)
+  const groupBots = useMemo(() => groupChatSidebarBots(bots), [bots])
   const creating = useBotStore((s) => s.selectedBotId === NEW_ROOM_ID && !s.settingsOpen)
   const [collapsed, setCollapsed] = useState(false)
   const items = rooms.map((room) => <RoomSidebarItem key={room.id} room={room} compact={compact} />)
+  const groupItems = groupBots.map((bot) => (
+    <GroupBotSidebarItem key={bot.id} bot={bot} compact={compact} />
+  ))
+  const hasGroups = rooms.length > 0 || groupBots.length > 0
+  const totalGroups = rooms.length + groupBots.length
 
   if (compact) {
     return (
       <section
         aria-label={tr("Group chats")}
+        onKeyDown={moveBetweenBotRows}
         className={cn(
           'no-drag mt-1 flex w-full flex-col items-center gap-1.5 border-t border-ink/[0.06] pt-2',
           fill ? 'min-h-0 flex-1' : 'max-h-[45%] shrink-0'
@@ -350,9 +402,10 @@ export function RoomList({ compact = false, fill = false }: { compact?: boolean;
         >
           <ArkRelayOrbSvg active={creating} className="size-4.5" />
         </button>
-        {rooms.length > 0 && (
+        {hasGroups && (
           <div className="flex min-h-0 w-full flex-col items-center gap-1.5 overflow-y-auto py-0.5">
             {items}
+            {groupItems}
           </div>
         )}
         <RoomDndNotice />
@@ -363,6 +416,7 @@ export function RoomList({ compact = false, fill = false }: { compact?: boolean;
   return (
     <section
       aria-label={tr("Group chats")}
+      onKeyDown={moveBetweenBotRows}
       className={cn(
         'no-drag mt-1 border-t border-ink/[0.06] pt-1.5',
         fill ? 'flex min-h-0 flex-1 flex-col' : 'shrink-0'
@@ -377,8 +431,8 @@ export function RoomList({ compact = false, fill = false }: { compact?: boolean;
         >
           <ArkRelayOrbSvg className="size-3.5 text-ink-secondary" />
           <span className="truncate text-[12px] font-medium tracking-tight">{tr("Group chats")}</span>
-          {collapsed && rooms.length > 0 && (
-            <span className="ml-auto text-[11px] tabular-nums opacity-70">{rooms.length}</span>
+          {collapsed && totalGroups > 0 && (
+            <span className="ml-auto text-[11px] tabular-nums opacity-70">{totalGroups}</span>
           )}
           <ChevronRight
             aria-hidden
@@ -404,9 +458,10 @@ export function RoomList({ compact = false, fill = false }: { compact?: boolean;
         </button>
       </div>
 
-      {!collapsed && rooms.length > 0 && (
+      {!collapsed && hasGroups && (
         <div className={cn('mt-0.5 flex flex-col gap-0.5 overflow-y-auto', fill ? 'min-h-0 flex-1' : 'max-h-48')}>
           {items}
+          {groupItems}
         </div>
       )}
       <RoomDndNotice />

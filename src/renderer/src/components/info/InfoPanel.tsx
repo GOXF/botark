@@ -7,10 +7,12 @@ import { useState } from 'react'
 import { Pencil, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { PaneHeader } from '@/components/layout/PaneHeader'
+import { TodayQuotaSection, TodayIdeasSection, TodayConnectorsSection, TodayTasksSection, TodayAutomationsSection, TodayMemoriesSection } from '@/components/today/TodayInfoSections'
 import { ApprovalsSection } from '@/components/muse/ApprovalsSection'
 import { AgentDiagnosticSection } from '@/components/muse/AgentDiagnosticSection'
 import { ComputerSection } from '@/components/muse/ComputerSection'
 import { GoalsSection } from '@/components/muse/GoalsSection'
+import { IdeaCardsSection } from '@/components/muse/IdeaCardsSection'
 import {
   GrokAccountAuthSection,
   GrokAgentsAndRoomsSection,
@@ -354,6 +356,16 @@ function OpenInfoPanel({
               </Section>
               {/* GOXF #78: 单聊「资料」——绑本机目录或 SSH 服务器，浏览、按内容搜、点开预览。 */}
               <ChatSourcesSection botId={bot.id} botName={bot.name} />
+              {bot.platformId === 'today' && bot.activeAccountId && (
+                <>
+                  <TodayQuotaSection accountId={bot.activeAccountId} />
+                  <TodayIdeasSection accountId={bot.activeAccountId} />
+                  <TodayConnectorsSection accountId={bot.activeAccountId} />
+                  <TodayTasksSection accountId={bot.activeAccountId} />
+                  <TodayAutomationsSection accountId={bot.activeAccountId} />
+                  <TodayMemoriesSection accountId={bot.activeAccountId} />
+                </>
+              )}
               {bot.platformId === 'meta-muse' && bot.activeAccountId && (
                 <>
                   <QuotaSection accountId={bot.activeAccountId} />
@@ -465,6 +477,7 @@ function OpenInfoPanel({
                   bot.platformId === 'meta-muse' && bot.activeAccountId ? (
                     <>
                       <GoalsSection accountId={bot.activeAccountId} />
+                      <IdeaCardsSection accountId={bot.activeAccountId} />
                       <MemorySection accountId={bot.activeAccountId} />
                       <SkillsSection accountId={bot.activeAccountId} />
                     </>

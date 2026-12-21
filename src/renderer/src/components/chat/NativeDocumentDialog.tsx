@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { MarkdownText } from './MarkdownText'
 import { DocumentFullscreen } from './DocumentFullscreen'
 import { CsvTable } from './CsvTable'
+import { fetchPlatformMediaBytes, isGeminiWebMediaHost } from './MediaPreview'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { t } from '@/lib/i18n'
@@ -19,6 +20,8 @@ export interface NativeDocumentTarget {
   html?: string
   /** Optional VM workspace path (`workspace/...`) or remote URL/fileId to load. */
   path?: string
+  /** Optional Muse artifact ID when the presentation has no direct path. */
+  artifactId?: string
   mimeType?: string
   platformId?: string
   agentId?: string
@@ -29,7 +32,7 @@ export interface NativeDocumentTarget {
 
 function documentTargetKey(target: NativeDocumentTarget): string {
   return JSON.stringify([
-    target.platformId, target.accountId, target.agentId, target.sessionId, target.path, target.title,
+    target.platformId, target.accountId, target.agentId, target.sessionId, target.path, target.artifactId, target.title,
     target.mimeType, target.markdown, target.html
   ])
 }
@@ -85,7 +88,8 @@ function downloadedContent(
 async function loadDocument(target: NativeDocumentTarget): Promise<DocumentContent> {
   if (target.markdown) return { content: target.markdown, mime: 'text/markdown' }
   if (target.html) return { content: target.html, mime: 'text/html' }
-  const rawPath = target.path?.trim()
+  const rawPath = target.path?.trim() ||
+    (target.artifactId?.trim() ? `muse-artifact://${encodeURIComponent(target.artifactId.trim())}` : '')
   if (!rawPath) {
     if (target.markdown !== undefined) return { content: target.markdown, mime: 'text/markdown' }
     if (target.html !== undefined) return { content: target.html, mime: 'text/html' }
@@ -153,6 +157,23 @@ async function loadDocument(target: NativeDocumentTarget): Promise<DocumentConte
 
   const isMuseUrl = target.platformId === 'meta-muse' || /^https?:\/\/(?:[^/]*\.)?muse\.ai\//i.test(rawPath)
 
+  const isGeminiWebDoc =
+    target.platformId === 'gemini-web' || (!target.platformId && isGeminiWebMediaHost(rawPath))
+  const isCueDoc =
+    target.platformId === 'cue' ||
+    (!target.platformId && /^https?:\/\/(?:[^/]*\.)?(?:cue\.im|manus\.im|manus\.ai|manuscdn\.com)\//i.test(rawPath))
+  if (/^data:/i.test(rawPath) || isGeminiWebDoc || isCueDoc) {
+    const fetched = await fetchPlatformMediaBytes(target.accountId, {
+      kind: 'file',
+      path: rawPath,
+      name: target.title,
+      imageId: target.artifactId,
+      mimeType: target.mimeType
+    }, { agentId: target.agentId, sessionId: target.sessionId })
+    if (!fetched) throw new Error(t('Document preview is unavailable'))
+    return downloadedContent(fetched, target, 'text/plain')
+  }
+
   if ((isHttpUrl || isDotFileId) && bridge?.dot?.rpc && target.platformId !== 'hark' && !isMuseUrl) {
     const dotRes = await bridge.dot.rpc({
       accountId: target.accountId,
@@ -182,16 +203,25 @@ async function loadDocument(target: NativeDocumentTarget): Promise<DocumentConte
   }
 
   const muse = bridge?.muse
-  if (muse && (!target.platformId || target.platformId === 'meta-muse' || isMuseUrl)) {
+  if (muse && (!target.platformId || target.platformId === 'meta-muse' || isMuseUrl || /^muse-artifact:\/\//i.test(rawPath))) {
     const cleanPath = rawPath.replace(/^\/+/, '')
+    const isArtifactRef = /^muse-artifact:\/\//i.test(cleanPath)
     let previewError: unknown
     if (muse.previewWorkspaceFile) {
       try {
-        const res = await muse.previewWorkspaceFile(target.accountId, cleanPath)
+        const res = await muse.previewWorkspaceFile(target.accountId, cleanPath, {
+          artifactId: target.artifactId,
+          name: target.title,
+          sessionId: target.sessionId
+        })
         return downloadedContent(res, target, 'text/markdown')
       } catch (error) {
         previewError = error
       }
+    }
+    if (isArtifactRef) {
+      if (previewError) throw previewError
+      throw new Error(t('Document preview is unavailable'))
     }
     if (muse.rpc) {
       const raw = await muse.rpc({
@@ -580,7 +610,9 @@ export function DocumentCanvasPane({
                   accountId: target.accountId,
                   title: label || path.split('/').pop() || 'Document',
                   path,
-                  platformId: target.platformId
+                  platformId: target.platformId,
+                  agentId: target.agentId,
+                  sessionId: target.sessionId
                 })
               }
             />

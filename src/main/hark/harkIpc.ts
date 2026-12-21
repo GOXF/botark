@@ -57,20 +57,16 @@ import { harkSessionExpiresAt, logHarkSessionDebug, probeHarkSession } from './h
 import { harkWebViewUrlAfterSignIn } from './harkWebView'
 import { reloadAccountWebViews } from '../webViewIpc'
 import { harkCreateProjectBody, harkProjectId } from '@shared/harkProjects'
+import { mapHarkToolCalls } from '@shared/harkTools'
 
 function mapHarkTools(msg: HarkChatMessage): MuseToolCallView[] | undefined {
-  if (!msg.toolCalls || msg.toolCalls.length === 0) return undefined
-  return msg.toolCalls.map((tc) => ({
-    id: tc.dispatchId,
-    name: tc.name,
-    status:
-      /^(running|pending|active|started|waiting_for_input|awaiting_input)$/i.test(tc.status)
-        ? 'running'
-        : /^(failed|errored|error)$/i.test(tc.status)
-          ? 'errored'
-          : 'completed',
-    summary: tc.detail || tc.url || tc.command || tc.result
-  }))
+  // GOXF: prefer the tool's human-readable detail line as the summary.
+  return mapHarkToolCalls(
+    msg.toolCalls?.map((tc) => ({
+      ...tc,
+      summary: tc.detail || tc.url || tc.command || tc.result || undefined
+    }))
+  )
 }
 
 function mapHarkMedia(msg: HarkChatMessage): MuseMediaPartView[] | undefined {

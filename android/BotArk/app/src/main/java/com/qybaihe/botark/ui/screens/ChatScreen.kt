@@ -1,5 +1,8 @@
 package com.qybaihe.botark.ui.screens
 
+import android.content.Intent
+import android.speech.RecognizerIntent
+import com.qybaihe.botark.tr
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,10 +69,13 @@ import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.viewmodel.BotArkUiState
 import com.qybaihe.botark.viewmodel.SessionsController
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+// Upstream's MAX_IMAGE_RAW_BYTES / capped reads live in ChatAttachments.kt (GOXF split, #92).
 
 @Composable
 fun ChatScreen(
@@ -95,7 +101,7 @@ fun ChatScreen(
     val bot = state.snapshot.bots.firstOrNull { it.id == botId }
     if (bot == null) {
         Box(Modifier.fillMaxSize().background(palette.canvas), contentAlignment = Alignment.Center) {
-            Text("智能体已移除", fontSize = 14.sp, color = palette.textSecondary)
+            Text(tr("智能体已移除"), fontSize = 14.sp, color = palette.textSecondary)
         }
         return
     }
@@ -132,7 +138,7 @@ fun ChatScreen(
     }
     val copy: (String) -> Unit = { text ->
         clipboard.setText(AnnotatedString(text))
-        toast = "已复制"
+        toast = tr("已复制")
     }
     val whoFor: (SyncedMessage) -> String = { m -> quoteAuthor(messages, m.replyToId, bot.name) }
 
@@ -142,7 +148,17 @@ fun ChatScreen(
         scope.launch {
             val res = withContext(Dispatchers.IO) { encodeFileUri(context, uri) }
             res.onSuccess { pendingAttachments = (pendingAttachments + it).take(4) }
-            res.onFailure { attachError = it.message ?: "无法读取文件" }
+            res.onFailure { attachError = it.message ?: tr("无法读取文件") }
+        }
+    }
+
+    // Upstream #202: voice input through the system speech recognizer, appended to the draft.
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!spoken.isNullOrEmpty()) {
+            draft = if (draft.isBlank()) spoken else draft.trimEnd() + " " + spoken
         }
     }
 
@@ -158,7 +174,7 @@ fun ChatScreen(
                 for (uri in uris) {
                     val res = encodeVisualUri(context, uri)
                     res.onSuccess { loaded.add(it) }
-                    res.onFailure { errorMsg = it.message ?: "无法读取附件" }
+                    res.onFailure { errorMsg = it.message ?: tr("无法读取附件") }
                 }
             }
             if (loaded.isNotEmpty()) {
@@ -259,7 +275,7 @@ fun ChatScreen(
                                 if (file != null) {
                                     previewVideoFile = file
                                 } else {
-                                    attachError = "视频正在同步，请稍候重试"
+                                    attachError = tr("视频正在同步，请稍候重试")
                                 }
                             }
                         },
@@ -285,7 +301,7 @@ fun ChatScreen(
             if (isTyping) {
                 item(key = "typing") {
                     Text(
-                        text = "正在生成...",
+                        text = tr("正在生成..."),
                         fontSize = 12.sp,
                         color = palette.textSecondary,
                         modifier = Modifier
@@ -353,6 +369,14 @@ fun ChatScreen(
                 reply = null
                 attachError = null
                 onSend(bot, t, atts, quote)
+            },
+            onVoice = {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, tr("语音输入"))
+                }
+                runCatching { voiceLauncher.launch(intent) }.onFailure { attachError = it.message }
             }
         )
     }

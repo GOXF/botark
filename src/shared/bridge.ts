@@ -11,6 +11,18 @@ import type { GoxfProxySubsBridge } from './goxfProxySubs'
 import type { RoomsBridge } from './ipc'
 import type { DispatchMcpBridge } from './dispatchMcp'
 import type { PublicGatewayBridge } from './publicGateway'
+import type { CredentialVaultBridge } from './credentialVault'
+import type { NotificationsBridge } from './notifications'
+import type {
+  TodayAuthStatus,
+  TodayImportRequest,
+  TodayMessagesRequest,
+  TodayMessagesResult,
+  TodayRpcRequest,
+  TodayRpcResult,
+  TodaySendRequest,
+  TodaySendResult
+} from './today'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -190,8 +202,13 @@ export interface MuseBridge {
   }): Promise<unknown>
   previewWorkspaceFile(
     accountId: string,
-    path: string
-  ): Promise<{ path: string; mimeType: string; dataBase64: string; byteLength: number }>
+    path: string,
+    options?: import('./ipc').MuseWorkspaceFileRequestOptions
+  ): Promise<{ path: string; mimeType: string; dataBase64: string; byteLength: number; truncated?: boolean }>
+  downloadWorkspaceFile?(
+    accountId: string,
+    request: import('./ipc').MuseWorkspaceDownloadRequest
+  ): Promise<import('./ipc').MuseWorkspaceDownloadResult>
   uploadWorkspaceFile(
     accountId: string,
     args: { filename: string; mimeType: string; dataBase64: string }
@@ -251,6 +268,18 @@ export interface HarkBridge {
   clearAuth(accountId: string): Promise<HarkAuthStatus>
   rpc(request: HarkRpcRequest): Promise<HarkRpcResponse>
   onEvent(listener: (event: HarkMainEvent) => void): () => void
+}
+
+export interface TodayBridge {
+  authStatus(accountId: string): Promise<TodayAuthStatus>
+  listAccounts(): Promise<TodayAuthStatus[]>
+  importCredentials(request: TodayImportRequest): Promise<TodayAuthStatus>
+  clearAuth(accountId: string): Promise<TodayAuthStatus>
+  sendMessage(request: TodaySendRequest): Promise<TodaySendResult>
+  messages(request: TodayMessagesRequest): Promise<TodayMessagesResult>
+  rpc(request: TodayRpcRequest): Promise<TodayRpcResult>
+  openLogin(accountId: string): Promise<TodayAuthStatus>
+  cancelLogin?(accountId: string): Promise<void>
 }
 
 export interface DotBridge {
@@ -360,6 +389,11 @@ export interface MobileSyncBridge {
   mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
   onSendRoomCommand(listener: (command: MobileRoomSendCommand) => MobileSendResult): () => void
   onCreateRoomCommand?(listener: (command: MobileRoomCreateCommand) => MobileRoomCreateResult): () => void
+  onDecideDecisionCommand?(
+    listener: (
+      command: import('./mobileSync').MobileDecisionDecideCommand
+    ) => Promise<import('./mobileSync').MobileDecisionDecideResult> | import('./mobileSync').MobileDecisionDecideResult
+  ): () => void
 }
 
 export interface VaultBridge {
@@ -390,6 +424,7 @@ export interface BotHubBridge {
   readonly grok: GrokBridge
   readonly hark: HarkBridge
   readonly dot: DotBridge
+  readonly today?: TodayBridge
   readonly hermes: HermesBridge
   readonly antigravity: AntigravityBridge
   readonly geminiWeb?: GeminiWebBridge
@@ -397,11 +432,14 @@ export interface BotHubBridge {
   readonly dsBot?: DsBotBridge
   readonly orca?: OrcaBridge
   readonly mobileSync?: MobileSyncBridge
+  readonly peerSync?: import('./peerSync').PeerSyncBridge
   readonly slack?: SlackBridge
   readonly workspace?: WorkspaceBridge
   readonly workspacePortal?: PortalBridge
   readonly dispatchMcp?: DispatchMcpBridge
   readonly publicGateway?: PublicGatewayBridge
+  readonly credentialVault?: CredentialVaultBridge
+  readonly notifications?: NotificationsBridge
   readonly vault?: VaultBridge
   /** GOXF fork: upstream-merge + portable self-update prompts. */
   readonly goxfUpdates?: GoxfUpdateBridge

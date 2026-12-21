@@ -80,10 +80,10 @@ import com.qybaihe.botark.ui.theme.BotArkTheme
 import com.qybaihe.botark.viewmodel.BotArkViewModel
 
 enum class MainTab(val label: String, val icon: ImageVector) {
-    CHATS("对话", Icons.Rounded.ChatBubble),
-    ROOMS("协作群", Icons.Rounded.Groups),
-    APPROVALS("审批", Icons.Rounded.VerifiedUser),
-    SYNC("同步", Icons.Rounded.Sensors)
+    CHATS(tr("对话"), Icons.Rounded.ChatBubble),
+    ROOMS(tr("协作群"), Icons.Rounded.Groups),
+    APPROVALS(tr("审批"), Icons.Rounded.VerifiedUser),
+    SYNC(tr("同步"), Icons.Rounded.Sensors)
 }
 
 class MainActivity : ComponentActivity() {
@@ -253,7 +253,8 @@ private fun BotArkRoot(
                 )
                 MainTab.APPROVALS -> ApprovalsScreen(
                     state = state,
-                    onDecide = { item, dec -> viewModel.decideApproval(item, dec) }
+                    onDecide = { item, dec -> viewModel.decideApproval(item, dec) },
+                    onDecideDecision = { decision, option -> viewModel.decideDecision(decision, option) }
                 )
                 MainTab.SYNC -> if (showMcp) McpRoute(viewModel, state, mcpUi) { showMcp = false } else SyncSettingsScreen(
                     state = state,
@@ -279,7 +280,7 @@ private fun BotArkRoot(
         ) {
             FloatingObsidianDock(
                 currentTab = currentTab,
-                pendingApprovals = state.pendingApprovals.size,
+                pendingApprovals = state.inboxBadgeCount,
                 onSelect = { tab ->
                     activeBotId = null
                     activeRoomId = null

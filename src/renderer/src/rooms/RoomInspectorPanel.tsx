@@ -1,5 +1,6 @@
 import { RoomCoordinatorPick } from './RoomCoordinatorPicker'
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
+import { roomDisplayTitle } from './roomTitle'
 import { useEffect, useMemo, useState } from 'react'
 import { getPlatform } from '@adapters/platforms'
 import { adapterRegistry } from '@adapters/registry'
@@ -31,6 +32,8 @@ import { deriveRoomTasks } from '@/workspace/roomTasks'
 import { isGlobalAdmin, roomRecipient, type CollabRoom } from './model'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { collectOnlineBotIds } from './RoomGoalStrip'
+// Upstream #238 / #249: auto-folded room memory, pinned notes and the per-room prompt budget editor.
+import { RoomMemorySection as RoomAutoMemorySection } from './RoomMemorySection'
 import { exportRoomMarkdownFile } from './roomExport'
 export { exportRoomMarkdownFile }
 import {
@@ -141,7 +144,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               />
             ) : (
               <p className="truncate text-[15px] leading-5 font-semibold tracking-tight text-ink">
-                {room.title}
+                {roomDisplayTitle(room)}
               </p>
             )}
             <p className="mt-0.5 text-[12px] text-ink-muted">{room.members.length}{desktopCopy(" 位成员", " Members")}</p>
@@ -471,6 +474,8 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
 
               {/* GOXF #71 群记忆 */}
               {!isGlobalAdmin(room) && <RoomMemorySection room={room} />}
+              {/* Upstream #238 / #249: 自动记忆与提示词预算 */}
+              <RoomAutoMemorySection room={room} />
               {!isGlobalAdmin(room) && <RoomContextSections room={room} />}
 
               <Section title={desktopCopy("操作", "Actions")}>

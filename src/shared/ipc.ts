@@ -93,6 +93,8 @@ export const MUSE_CHANNELS = {
   selectOption: 'bothub:muse:select-option',
   /** fs.raw preview for workspace image/file paths. */
   previewWorkspaceFile: 'bothub:muse:files:preview',
+  /** Full artifact/file download with native save dialog. */
+  downloadWorkspaceFile: 'bothub:muse:files:download',
   /** Chunked fs.write eager upload → file_ref path. */
   uploadWorkspaceFile: 'bothub:muse:files:upload',
   /** Fetch Muse virtual avatar & persona identity (identity / peers.avatar / IDENTITY.md). */
@@ -159,6 +161,21 @@ export interface MuseMediaPartView {
   imageId?: string
   mimeType?: string
 }
+
+export interface MuseWorkspaceFileRequestOptions {
+  artifactId?: string
+  name?: string
+  sessionId?: string
+}
+
+export interface MuseWorkspaceDownloadRequest extends MuseWorkspaceFileRequestOptions {
+  path?: string
+  mimeType?: string
+}
+
+export type MuseWorkspaceDownloadResult =
+  | { ok: true; canceled: true }
+  | { ok: true; canceled: false; filePath: string; filename: string; byteLength: number }
 
 export type MuseRichWidgetView =
   | {
@@ -386,6 +403,7 @@ export type MuseMainEvent =
       messageId: string
       text: string
       done: boolean
+      spontaneous?: boolean
       widgets?: MuseOptionWidgetView[]
       richWidgets?: MuseRichWidgetView[]
       tools?: MuseToolCallView[]
@@ -420,6 +438,8 @@ export type MuseMainEvent =
   | { type: 'identity'; accountId: string; identity: MuseIdentityView }
 
 /** Renderer-safe quota snapshot (no cookies/tokens). */
+export type MuseQuotaErrorCode = 'signed_out' | 'action_not_found' | 'parse' | 'http' | 'challenge' | 'timeout' | 'aborted'
+
 export interface MuseQuotaSnapshot {
   fetchedAt: number
   stale: boolean
@@ -427,7 +447,8 @@ export interface MuseQuotaSnapshot {
   subscription: MuseSubscriptionView | null
   error?: string
   /** GOXF: why quota is missing, so the sidebar can say it instead of a bare "unavailable". */
-  errorCode?: 'signed_out' | 'action_not_found' | 'parse' | 'http'
+  errorCode?: MuseQuotaErrorCode
+  errorStatus?: number
   inviteUsesRemaining?: number | null
 }
 
@@ -944,6 +965,18 @@ export type GrokRpcResponse =
   | { ok: true; data: unknown }
   | { ok: false; status: number; code?: string; message: string; body?: string }
 
+
+export const TODAY_CHANNELS = {
+  authStatus: 'bothub:today:auth-status',
+  listAccounts: 'bothub:today:list-accounts',
+  importCredentials: 'bothub:today:import-credentials',
+  clearAuth: 'bothub:today:clear-auth',
+  sendMessage: 'bothub:today:send-message',
+  messages: 'bothub:today:messages',
+  rpc: 'bothub:today:rpc',
+  openLogin: 'bothub:today:open-login',
+  cancelLogin: 'bothub:today:cancel-login'
+} as const
 
 export const HARK_CHANNELS = {
   openLogin: 'bothub:hark:open-login',
@@ -1583,7 +1616,7 @@ export interface SecurityStoreAudit {
 
 export interface SecurityAccountAudit {
   accountId: string
-  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'gemini-web' | 'orca'
+  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'gemini-web' | 'orca' | 'today'
   partition: string
   transportProtocol: string
   credentialIsolation: string
@@ -1610,7 +1643,7 @@ export interface SecurityVaultStatus {
 
 export interface VaultStatusRequest {
   accountId?: string
-  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'gemini-web' | 'orca'
+  platformId?: 'meta-muse' | 'grok' | 'hark' | 'dot' | 'hermes' | 'antigravity' | 'cue' | 'ds-bot' | 'gemini' | 'external' | 'gemini-web' | 'orca' | 'today'
 }
 
 export const CUE_CHANNELS = {
@@ -2261,18 +2294,26 @@ export interface GeminiWebAuthStatus {
   error?: string
 }
 
+export interface GeminiWebSendAttachment {
+  name: string
+  mimeType: string
+  size: number
+  dataBase64?: string
+}
+
 export interface GeminiWebSendRequest {
   accountId: string
   conversationId: string
   sessionId?: string
   text: string
+  attachments?: GeminiWebSendAttachment[]
   clientMessageId?: string
   gemId?: string
 }
 
 export type GeminiWebSendResponse =
   | { ok: true; sessionId: string; messageId: string }
-  | { ok: false; status: number; message: string }
+  | { ok: false; status: number; message: string; code?: string }
 
 export interface GeminiWebRpcRequest {
   accountId: string

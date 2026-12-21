@@ -8,6 +8,9 @@ export type McpTransportType = 'stdio' | 'streamable-http' | 'sse'
 export type McpConfigScope = 'global' | 'scope'
 export type McpServerSource = 'manual' | 'import' | 'detected' | 'hermes'
 
+/** Thrown when the user declines an MCP approval dialog. Kept byte-stable for IPC callers. */
+export const MCP_USER_CANCELED_MESSAGE = '用户已取消本次操作'
+
 export interface McpServerConfigInput {
   name: string
   transport?: McpTransportType | 'auto'
@@ -26,6 +29,8 @@ export interface WorkspaceServerView {
   name: string
   running: boolean
   enabled?: boolean
+  /** Explicit user consent to start this server on launch (never inferred from imported configs). */
+  autoStart?: boolean
   needsConfig?: boolean
   transport?: McpTransportType | 'auto'
   resolvedTransport?: McpTransportType
@@ -75,8 +80,21 @@ export interface WorkspaceOptimizeReport {
   summary: string
 }
 
+export type WorkspaceApprovalKind = 'start' | 'mcp' | 'file'
+
+export interface WorkspaceApprovalView {
+  id: string
+  kind: WorkspaceApprovalKind
+  ownerScope?: McpConfigScope
+  serverName?: string
+  tool?: string
+  recipient?: string
+  path?: string
+}
+
 export type WorkspaceRequest =
   | { op: 'status' | 'unbind' | 'dispose' }
+  | { op: 'clearApprovals'; all?: boolean }
   | { op: 'bind'; directory?: string; readOnly?: boolean }
   /** GOXF #78: bind an SSH server (SFTP) instead of a local folder. */
   | { op: 'bindSsh'; ssh: SshBindInput }
@@ -101,7 +119,13 @@ export type WorkspaceRequest =
       selectedPaths?: string[]
       bindIfMissing?: boolean
     }
-  | { op: 'run'; tool: string; args: Record<string, unknown>; recipient: string }
+  | {
+      op: 'run'
+      tool: string
+      args: Record<string, unknown>
+      recipient: string
+      caller?: { botId?: string; accountId?: string }
+    }
   | { op: 'hermes'; accountId: string; configPath?: string }
 
 /** GOXF #78 资料来源 as the UI (and, via label only, members) see it. Never carries a user name or secret. */
@@ -154,6 +178,7 @@ export interface WorkspaceView {
   persistedCount?: number
   servers: WorkspaceServerView[]
   tools: WorkspaceTool[]
+  rememberedApprovals?: WorkspaceApprovalView[]
   detectedConfigs?: DetectedMcpConfig[]
   lastReport?: WorkspaceOptimizeReport
   canceled?: boolean
@@ -190,7 +215,13 @@ export interface WorkspaceFilesResult {
 
 export interface WorkspaceBridge {
   manage(scope: string, request: Exclude<WorkspaceRequest, { op: 'run' }>): Promise<WorkspaceView>
-  run(scope: string, tool: string, args: Record<string, unknown>, recipient: string): Promise<string>
+  run(
+    scope: string,
+    tool: string,
+    args: Record<string, unknown>,
+    recipient: string,
+    caller?: { botId?: string; accountId?: string }
+  ): Promise<string>
   files?(scope: string, request: WorkspaceFilesRequest): Promise<WorkspaceFilesResult>
 }
 

@@ -1,7 +1,7 @@
 import { shallow } from 'zustand/shallow'
 import type { IncomingMessage } from '@adapters/types'
 import type { MuseHistoryMessageView } from '@shared/ipc'
-import { stripUrlSignatureParams } from '@shared/mediaIdentity'
+import { canonicalMediaPath, isSameMediaPart, preferredMediaPath } from '@shared/mediaIdentity'
 import { orcaHistoryHash } from '@shared/orcaHistory'
 import { asArray, asObj, str, trimStr } from '@shared/parse'
 import type { Bot, ChatMediaPart, ChatMessage } from '@/types'
@@ -231,11 +231,21 @@ export function orcaHistory(
   })
 }
 
-function matchesHydratedOrcaMessage(prev: ChatMessage, item: ChatMessage, sessionId?: string): boolean {
+function matchesHydratedOrcaMessage(
+  prev: ChatMessage,
+  item: ChatMessage,
+  sessionId: string | undefined,
+  hashes: Array<string | undefined> | undefined,
+  hydIdx: number
+): boolean {
   if (prev.role !== item.role || prev.text !== item.text) return false
   if (prev.id.startsWith('orca_h_')) {
     if (!sessionId) return prev.id === item.id
-    const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+    let hash = hashes![hydIdx]
+    if (hash === undefined) {
+      hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+      hashes![hydIdx] = hash
+    }
     return prev.id.startsWith(`orca_h_${hash}_`)
   }
   return prev.id === item.id
@@ -262,17 +272,32 @@ export function reconcileOrcaHistory(
 ): ChatMessage[] {
   if (hydrated.length === 0) return hydrated
   const prev = existing.filter((m) => m.accountId === accountId && m.id.startsWith('orca_'))
+  const hashes = sessionId ? new Array<string | undefined>(hydrated.length) : undefined
+
   let overlap = 0
   const maxOverlap = Math.min(hydrated.length, prev.length)
-  for (let k = 1; k <= maxOverlap; k++) {
-    let matches = true
-    for (let i = 0; i < k; i++) {
-      if (!matchesHydratedOrcaMessage(prev[prev.length - k + i]!, hydrated[i]!, sessionId)) {
-        matches = false
+  if (maxOverlap > 0) {
+    const first = hydrated[0]!
+    // Ascending j tests the largest suffix overlap first, so the common
+    // append-only window aligns and finishes in a single linear pass instead
+    // of re-scanning prefixes for every k = 1..maxOverlap.
+    for (let j = prev.length - maxOverlap; j < prev.length; j++) {
+      const candidate = prev[j]!
+      if (candidate.role !== first.role || candidate.text !== first.text) continue
+      if (!matchesHydratedOrcaMessage(candidate, first, sessionId, hashes, 0)) continue
+      const k = prev.length - j
+      let matched = true
+      for (let i = 1; i < k; i++) {
+        if (!matchesHydratedOrcaMessage(prev[j + i]!, hydrated[i]!, sessionId, hashes, i)) {
+          matched = false
+          break
+        }
+      }
+      if (matched) {
+        overlap = k
         break
       }
     }
-    if (matches) overlap = k
   }
 
   const nextOccurrence = new Map<string, number>()
@@ -300,7 +325,11 @@ export function reconcileOrcaHistory(
     }
     let id = item.id
     if (sessionId && item.id.startsWith('orca_h_')) {
-      const hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+      let hash = hashes![idx]
+      if (hash === undefined) {
+        hash = orcaHistoryHash(sessionId, item.role === 'user' ? 'user' : 'assistant', item.text)
+        hashes![idx] = hash
+      }
       id = `orca_h_${hash}_${occurrenceFor(hash)}`
     }
     const createdAt = Math.max(item.createdAt, (prevCreatedAt ?? 0) + 1)
@@ -399,7 +428,7 @@ export function cueHistory(data: unknown, botId: string, accountId: string, agen
 
 function mergeMediaPart(cur: ChatMediaPart, part: ChatMediaPart): ChatMediaPart {
   const kind = cur.kind === 'image' || part.kind === 'image' ? 'image' : cur.kind
-  const path = part.path || cur.path
+  const path = preferredMediaPath(cur.path, part.path || cur.path)
   const name = cur.name || part.name
   const mimeType = cur.mimeType || part.mimeType
   const imageId = cur.imageId || part.imageId
@@ -416,7 +445,7 @@ function mergeMediaPart(cur: ChatMediaPart, part: ChatMediaPart): ChatMediaPart 
 }
 
 function mediaIndexLookup(byId: Map<string, number>, byPath: Map<string, number>, part: ChatMediaPart) {
-  const pathKey = part.path ? stripUrlSignatureParams(part.path) : ''
+  const pathKey = part.path ? canonicalMediaPath(part.path) : ''
   const idx = (part.imageId ? byId.get(part.imageId) : undefined) ?? (pathKey ? byPath.get(pathKey) : undefined)
   return { pathKey, idx }
 }
@@ -458,7 +487,7 @@ function prevMediaMerge(
   for (let i = 0; i < out.length; i += 1) {
     const part = out[i]!
     if (part.imageId) byId.set(part.imageId, i)
-    if (part.path) byPath.set(stripUrlSignatureParams(part.path), i)
+    if (part.path) byPath.set(canonicalMediaPath(part.path), i)
   }
   let changed = base !== prev
   for (const part of incoming) {
@@ -492,9 +521,14 @@ export function mergeIncomingReply(
   bot: Pick<Bot, 'id' | 'selectedAgentId'>,
   authoritative: boolean
 ): ChatMessage {
+  const incomingText = incoming.text && !isOmittedPlaceholderText(incoming.text) ? incoming.text : ''
+  const stalePrefix = Boolean(
+    prev?.text && incomingText && !isOmittedPlaceholderText(prev.text) &&
+    prev.text.length > incomingText.length && prev.text.startsWith(incomingText)
+  )
   const text = authoritative
     ? incoming.text
-    : incoming.text && (!prev?.text || !isOmittedPlaceholderText(incoming.text))
+    : incomingText && !stalePrefix
       ? incoming.text
       : prev?.text ?? ''
   const message: ChatMessage = {
@@ -536,6 +570,57 @@ export function mergeReplyDelta(prev: ChatMessage, delta: ReplyDelta, finalized:
   return { ...prev, text, widgets, tools, media, richWidgets }
 }
 
+export interface HydratedMergeOptions {
+  /** Keep one copy of turn media when history attributes it to a different bubble than the live stream (#173). */
+  turnMediaDedup?: boolean
+}
+
+function dedupeHydratedTurnMedia(
+  messages: ChatMessage[],
+  hydratedMediaById: ReadonlyMap<string, ChatMediaPart[]>
+): ChatMessage[] {
+  if (!hydratedMediaById.size) return messages
+  let patches: Map<number, ChatMediaPart[] | undefined> | undefined
+  let turnStart = 0
+  let turnOwners: Array<{ id: string; part: ChatMediaPart }> = []
+
+  const flushTurn = (end: number): void => {
+    if (turnOwners.length) {
+      for (let i = turnStart; i < end; i += 1) {
+        const m = messages[i]!
+        if (m.role !== 'bot' || !m.media?.length) continue
+        const remaining = m.media.filter((part) =>
+          !turnOwners.some((owner) => owner.id !== m.id && isSameMediaPart(owner.part, part))
+        )
+        if (remaining.length === m.media.length) continue
+        ;(patches ??= new Map()).set(i, remaining.length ? remaining : undefined)
+      }
+    }
+    turnOwners = []
+    turnStart = end + 1
+  }
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!
+    if (m.role === 'user') {
+      flushTurn(i)
+      continue
+    }
+    const remoteMedia = hydratedMediaById.get(m.id)
+    if (remoteMedia) {
+      for (const part of remoteMedia) {
+        if (!turnOwners.some((owner) => isSameMediaPart(owner.part, part))) {
+          turnOwners.push({ id: m.id, part })
+        }
+      }
+    }
+  }
+  flushTurn(messages.length)
+
+  if (!patches) return messages
+  return messages.map((m, i) => (patches!.has(i) ? { ...m, media: patches!.get(i) } : m))
+}
+
 /** Merge history while preserving turns that arrived or changed after the request began. */
 function hasBody(m: ChatMessage): boolean {
   return Boolean(m.text || m.attachments?.length || m.media?.length)
@@ -547,37 +632,68 @@ const LOCAL_SEND_ID = /^(msg_|opt_|and_msg_|ios_msg_|mobile_)/
 export function mergeHydratedMessages(
   existing: ChatMessage[],
   hydrated: ChatMessage[],
-  beforeRequest?: ChatMessage[]
+  beforeRequest?: ChatMessage[],
+  options?: HydratedMergeOptions
 ): ChatMessage[] {
   if (hydrated.length === 0) return existing
   const { accountId, agentId } = hydrated[0]!
   // Message identity distinguishes updated turns from the request's original snapshot.
   const baseline = beforeRequest && new Set(beforeRequest)
   const liveIds = new Set<string>()
-  const normalizedExisting = existing
-    .filter((m) => m.accountId === accountId && (!agentId || !m.agentId || m.agentId === agentId))
-    .map((m) => {
-      const normalized = m.id.startsWith('dot_dot_') ? { ...m, id: m.id.replace(/^dot_dot_/, 'dot_') } : m
-      if (baseline && !baseline.has(m)) liveIds.add(normalized.id)
-      return normalized
-    })
-  const hydratedById = new Map(hydrated.map((m) => [m.id, m]))
-  const existingById = new Map(normalizedExisting.map((m) => [m.id, m]))
-  const fallbackRows = new Map<string, ChatMessage[]>()
-  const fallbackKey = (message: ChatMessage) => `${message.role}:${comparableText(message.text)}`
+  const normalizedExisting: ChatMessage[] = []
+  const existingById = new Map<string, ChatMessage>()
+  for (const m of existing) {
+    if (m.accountId !== accountId || (agentId && m.agentId && m.agentId !== agentId)) continue
+    const normalized = m.id.startsWith('dot_dot_') ? { ...m, id: m.id.replace(/^dot_dot_/, 'dot_') } : m
+    if (baseline && !baseline.has(m)) liveIds.add(normalized.id)
+    normalizedExisting.push(normalized)
+    existingById.set(normalized.id, normalized)
+  }
+  const hydratedById = new Map<string, ChatMessage>()
+  for (const m of hydrated) hydratedById.set(m.id, m)
+  // GOXF: rows match by their text without a leading quote, and picture-only rows match too.
+  const fallbackRows = new Map<string, Map<string, ChatMessage[]>>()
+  const findFallbackRows = (message: ChatMessage): ChatMessage[] | undefined =>
+    fallbackRows.get(message.role)?.get(comparableText(message.text))
   let earliestHydratedTs = Infinity
   let latestHydratedTs = -Infinity
+  const fallbackBotRows: ChatMessage[] = []
   for (const message of hydratedById.values()) {
     earliestHydratedTs = Math.min(earliestHydratedTs, message.createdAt)
     latestHydratedTs = Math.max(latestHydratedTs, message.createdAt)
     if (!hasBody(message) || existingById.has(message.id)) continue
-    const key = fallbackKey(message)
-    const matches = fallbackRows.get(key)
+    const trimmed = comparableText(message.text)
+    if (message.role === 'bot' && message.text.trim()) fallbackBotRows.push(message)
+    let byText = fallbackRows.get(message.role)
+    if (!byText) {
+      byText = new Map()
+      fallbackRows.set(message.role, byText)
+    }
+    const matches = byText.get(trimmed)
     if (matches) matches.push(message)
-    else fallbackRows.set(key, [message])
+    else byText.set(trimmed, [message])
   }
   const keptLocal: ChatMessage[] = []
+  let keptLocalOrdered = true
+  let prevKeptTs = -Infinity
   const localByHistoryId = new Map<string, ChatMessage>()
+  const historyIdByLocal = new Map<ChatMessage, string>()
+  const precedingRemoteUser = new Map<string, ChatMessage | undefined>()
+  const remoteTurnsWithBot = new Set<string>()
+  let currentRemoteUser: ChatMessage | undefined
+  for (const remote of hydratedById.values()) {
+    if (remote.role === 'user') currentRemoteUser = remote
+    else {
+      precedingRemoteUser.set(remote.id, currentRemoteUser)
+      if (remote.role === 'bot' && currentRemoteUser) remoteTurnsWithBot.add(currentRemoteUser.id)
+    }
+  }
+  const precedingLocalUser = new Map<ChatMessage, ChatMessage | undefined>()
+  let currentLocalUser: ChatMessage | undefined
+  for (const localMsg of normalizedExisting) {
+    if (localMsg.role === 'user') currentLocalUser = localMsg
+    else precedingLocalUser.set(localMsg, currentLocalUser)
+  }
   for (const localMsg of normalizedExisting) {
     if (hydratedById.has(localMsg.id)) continue
     const live = liveIds.has(localMsg.id)
@@ -585,41 +701,92 @@ export function mergeHydratedMessages(
       hasBody(localMsg) && localMsg.delivery !== 'failed' &&
       (live || (localMsg.role === 'user' && LOCAL_SEND_ID.test(localMsg.id)))
     ) {
-      const candidates = fallbackRows.get(fallbackKey(localMsg))
+      const candidates = findFallbackRows(localMsg)
       const match = candidates?.find((remote) => !localByHistoryId.has(remote.id) &&
         Math.abs(remote.createdAt - localMsg.createdAt) < 120_000)
       if (match) {
         localByHistoryId.set(match.id, localMsg)
+        historyIdByLocal.set(localMsg, match.id)
         continue
       }
     }
+    // A truncated fallback bubble ("11", client-generated muse_stream_/mm_in_ ID) whose fuller
+    // completion ("11点51…") landed under a server message ID in the SAME user turn must merge
+    // into that reply, never across an intervening user prompt (#255).
+    const localText = localMsg.role === 'bot' && localMsg.delivery !== 'failed' ? localMsg.text.trim() : ''
+    const localTurnUser = precedingLocalUser.get(localMsg)
+    const isFallbackBot = localMsg.id.startsWith('muse_stream_') || localMsg.id.startsWith('mm_in_')
+    if (localText && localTurnUser && isFallbackBot) {
+      const prefixMatches = fallbackBotRows.filter((remote) => {
+        if (localByHistoryId.has(remote.id)) return false
+        const remoteTurnUser = precedingRemoteUser.get(remote.id)
+        if (!remoteTurnUser || (remoteTurnUser.id !== localTurnUser.id &&
+            localByHistoryId.get(remoteTurnUser.id) !== localTurnUser)) return false
+        if (Math.abs(remote.createdAt - localMsg.createdAt) >= 120_000) return false
+        const remoteText = remote.text.trim()
+        return remoteText.length > localText.length && remoteText.startsWith(localText)
+      })
+      if (prefixMatches.length === 1) {
+        localByHistoryId.set(prefixMatches[0]!.id, localMsg)
+        historyIdByLocal.set(localMsg, prefixMatches[0]!.id)
+        continue
+      }
+    }
+    const matchedTurnUserId = localTurnUser
+      ? (hydratedById.has(localTurnUser.id) ? localTurnUser.id : historyIdByLocal.get(localTurnUser))
+      : undefined
+    const missingFallbackTurnReply = Boolean(
+      isFallbackBot && localText && matchedTurnUserId && !remoteTurnsWithBot.has(matchedTurnUserId)
+    )
     if (
       live ||
+      missingFallbackTurnReply ||
       localMsg.delivery === 'sending' ||
       localMsg.delivery === 'accepted' ||
       localMsg.delivery === 'failed' ||
+      localMsg.delivery === 'superseded' ||
       (localMsg.id.startsWith('orca_') && localMsg.createdAt < earliestHydratedTs) ||
       localMsg.createdAt < earliestHydratedTs - 1000 ||
       localMsg.createdAt > latestHydratedTs + 1000
     ) {
+      if (localMsg.createdAt < prevKeptTs) keptLocalOrdered = false
+      prevKeptTs = localMsg.createdAt
       keptLocal.push(localMsg)
     }
   }
 
+  const hydratedMediaById = options?.turnMediaDedup ? new Map<string, ChatMediaPart[]>() : undefined
+  let hydratedOrdered = true
+  let prevMergedTs = -Infinity
   const mergedHydrated = Array.from(hydratedById.values(), (remote) => {
     const local = existingById.get(remote.id) ?? localByHistoryId.get(remote.id)
-    if (!local) return remote
+    if (!local) {
+      if (remote.createdAt < prevMergedTs) hydratedOrdered = false
+      prevMergedTs = remote.createdAt
+      if (remote.media?.length) hydratedMediaById?.set(remote.id, remote.media)
+      return remote
+    }
     const live = liveIds.has(local.id)
     // GOXF: Hark already has this message, so a stale 「正在等待原发送完成」 no longer holds.
     const delivering = local.delivery === 'sending' || local.delivery === 'accepted'
     // The original send may still settle against its local id, so keep the id.
     const keepId = delivering || local.error === SEND_STILL_PENDING_TEXT
+    const id = keepId || live ? local.id : remote.id
+    const createdAt = live ? local.createdAt : remote.createdAt
+    if (createdAt < prevMergedTs) hydratedOrdered = false
+    prevMergedTs = createdAt
+    if (remote.media?.length) hydratedMediaById?.set(id, remote.media)
+    const localText = local.text && !isOmittedPlaceholderText(local.text) ? local.text : ''
+    const remoteText = remote.text && !isOmittedPlaceholderText(remote.text) ? remote.text : ''
+    const preferRemoteText = Boolean(
+      remoteText && (!live || !localText || (remoteText.length > localText.length && remoteText.startsWith(localText)))
+    )
     return {
       ...local,
       ...remote,
-      id: keepId || live ? local.id : remote.id,
-      text: live && local.text && !isOmittedPlaceholderText(local.text) ? local.text : remote.text,
-      createdAt: live ? local.createdAt : remote.createdAt,
+      id,
+      text: preferRemoteText ? remote.text : live && localText ? local.text : remote.text,
+      createdAt,
       widgets: live ? local.widgets ?? remote.widgets : remote.widgets ?? local.widgets,
       richWidgets: live ? local.richWidgets ?? remote.richWidgets : remote.richWidgets ?? local.richWidgets,
       tools: live ? local.tools ?? remote.tools : remote.tools ?? local.tools,
@@ -630,12 +797,25 @@ export function mergeHydratedMessages(
     }
   })
 
-  const combined = [...keptLocal, ...mergedHydrated]
-  combined.sort((a, b) => a.createdAt - b.createdAt)
+  let combined: ChatMessage[]
+  if (keptLocal.length === 0) {
+    if (!hydratedOrdered) mergedHydrated.sort((a, b) => a.createdAt - b.createdAt)
+    combined = mergedHydrated
+  } else if (
+    keptLocalOrdered &&
+    hydratedOrdered &&
+    (mergedHydrated.length === 0 || keptLocal[keptLocal.length - 1]!.createdAt <= mergedHydrated[0]!.createdAt)
+  ) {
+    combined = [...keptLocal, ...mergedHydrated]
+  } else {
+    combined = [...keptLocal, ...mergedHydrated]
+    combined.sort((a, b) => a.createdAt - b.createdAt)
+  }
   const seen = new Set<string>()
-  return combined.filter((m) => {
+  const deduped = combined.filter((m) => {
     if (seen.has(m.id)) return false
     seen.add(m.id)
     return true
   })
+  return hydratedMediaById ? dedupeHydratedTurnMedia(deduped, hydratedMediaById) : deduped
 }

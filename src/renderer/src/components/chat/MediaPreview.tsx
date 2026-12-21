@@ -1,10 +1,10 @@
-import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Download, FileText, Film, Image as ImageIcon, Music, ZoomIn } from 'lucide-react'
 import type { GoxfDownloadEvent } from '@shared/goxfDownload'
 import { isCdpFilePath } from '@shared/cdpFallback'
 import { ImageLightbox, ImageOverlayButton, LIGHTBOX_ATTR } from './ImageLightbox'
-import { isSameMediaPart } from '@shared/mediaIdentity'
+import { isSameMediaPart, mediaPartIdentity, preferredMediaPath } from '@shared/mediaIdentity'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
@@ -12,7 +12,7 @@ import { t } from '@/lib/i18n'
 import { useBotStore } from '@/store/botStore'
 import type { ChatMediaPart, ChatMessage } from '@/types'
 import type { NativeDocumentTarget } from './NativeDocumentDialog'
-import { TypedFileCard } from './TypedFileCard'
+import { TypedFileCard, type TypedFileCardProps } from './TypedFileCard'
 import { fileKind } from './fileKind'
 
 type MediaScope = Pick<NativeDocumentTarget, 'agentId' | 'sessionId'>
@@ -57,6 +57,7 @@ function isMuseMedia(accountId: string | undefined, path: string): boolean {
   const owner = accountId ? useBotStore.getState().accounts[accountId]?.platformId : undefined
   if (owner) return owner === 'meta-muse'
   return /^\/?(?:fs\/raw\/)?workspace\//i.test(trimmed) ||
+    /^muse-artifact:\/\//i.test(trimmed) ||
     /^https?:\/\/(?:[^/]*\.)?muse\.ai\//i.test(trimmed)
 }
 
@@ -137,27 +138,192 @@ function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
-function saveDataOrUrlToDisk(src: string, filename: string, mimeType?: string): void {
-  const safeName = filename || 'media'
-  if (src.startsWith('data:')) {
-    const comma = src.indexOf(',')
-    if (comma > 0) {
-      const header = src.slice(5, comma)
-      const detectedMime = header.split(';')[0] || mimeType || 'application/octet-stream'
-      const b64 = src.slice(comma + 1)
-      const blob = new Blob([base64ToBytes(b64)], { type: detectedMime })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = safeName
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 2000)
-      return
+const MIME_EXTENSIONS: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/svg+xml': '.svg',
+  'image/avif': '.avif',
+  'image/bmp': '.bmp',
+  'audio/mpeg': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/aac': '.aac',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/flac': '.flac',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'text/plain': '.txt',
+  'text/markdown': '.md',
+  'text/csv': '.csv',
+  'text/html': '.html',
+  'application/json': '.json',
+  'application/pdf': '.pdf',
+  'application/zip': '.zip'
+}
+
+const WINDOWS_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+const MAX_STEM_UTF8_BYTES = 200
+const MAX_FILENAME_UTF8_BYTES = 255
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0
+  for (const char of value) {
+    const cp = char.codePointAt(0)!
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4
+  }
+  return bytes
+}
+
+function truncateUtf8Bytes(value: string, maxBytes: number): string {
+  let bytes = 0
+  let out = ''
+  for (const char of value) {
+    const cp = char.codePointAt(0)!
+    const next = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4
+    if (bytes + next > maxBytes) break
+    out += char
+    bytes += next
+  }
+  return out
+}
+
+function mediaPathBasename(path: string): string | undefined {
+  if (!path || isHttp(path) || /^data:/i.test(path)) return undefined
+  return path.split(/[?#]/, 1)[0]!.split('/').pop() || undefined
+}
+
+export function sanitizeMediaFilename(filename?: string, mimeType?: string, fallback = 'media'): string {
+  const raw = (filename || '').trim()
+  const baseOnly = raw.split(/[/\\]/).pop() || fallback
+  let candidate = baseOnly
+    .replace(/[\x00-\x1f\x7f<>:"/\\|?*]+/g, '_')
+    .replace(/\.\.+/g, '_')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+  if (!candidate) candidate = fallback
+  if (WINDOWS_RESERVED_NAME.test(candidate)) candidate = `_${candidate}`
+  let dotIdx = candidate.lastIndexOf('.')
+  let hasExt = dotIdx > 0 && dotIdx < candidate.length - 1 && candidate.length - dotIdx <= 11
+  if (!hasExt) {
+    const mime = (mimeType || '').split(';', 1)[0]!.trim().toLowerCase()
+    const ext = MIME_EXTENSIONS[mime]
+    if (ext) {
+      candidate = `${candidate}${ext}`
+      dotIdx = candidate.lastIndexOf('.')
+      hasExt = true
     }
+  }
+  if (utf8ByteLength(candidate) > MAX_FILENAME_UTF8_BYTES || utf8ByteLength(hasExt ? candidate.slice(0, dotIdx) : candidate) > MAX_STEM_UTF8_BYTES) {
+    const ext = hasExt ? candidate.slice(dotIdx) : ''
+    const stem = hasExt ? candidate.slice(0, dotIdx) : candidate
+    const stemBudget = Math.max(1, Math.min(MAX_STEM_UTF8_BYTES, MAX_FILENAME_UTF8_BYTES - utf8ByteLength(ext)))
+    const trimmedStem = truncateUtf8Bytes(stem, stemBudget).replace(/[.\s]+$/g, '') || fallback
+    candidate = `${trimmedStem}${ext}`
+  }
+  return candidate
+}
+
+const textEncoder = new TextEncoder()
+
+function isHexDigit(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102)
+}
+
+function decodePercentOctets(payload: string): Uint8Array<ArrayBuffer> {
+  if (!payload.includes('%')) return textEncoder.encode(payload)
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let total = 0
+  let rawStart = 0
+  let i = 0
+  while (i < payload.length) {
+    if (
+      payload.charCodeAt(i) === 37 &&
+      i + 2 < payload.length &&
+      isHexDigit(payload.charCodeAt(i + 1)) &&
+      isHexDigit(payload.charCodeAt(i + 2))
+    ) {
+      if (i > rawStart) {
+        const chunk = textEncoder.encode(payload.slice(rawStart, i))
+        chunks.push(chunk)
+        total += chunk.length
+      }
+      const octet = new Uint8Array(new ArrayBuffer(1))
+      octet[0] = parseInt(payload.slice(i + 1, i + 3), 16)
+      chunks.push(octet)
+      total += 1
+      i += 3
+      rawStart = i
+    } else {
+      i += 1
+    }
+  }
+  if (rawStart < payload.length) {
+    const chunk = textEncoder.encode(payload.slice(rawStart))
+    chunks.push(chunk)
+    total += chunk.length
+  }
+  const out = new Uint8Array(new ArrayBuffer(total))
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.length
+  }
+  return out
+}
+
+function bytesToBinaryString(bytes: Uint8Array<ArrayBuffer>): string {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return bin
+}
+
+function bytesToBase64(bytes: Uint8Array<ArrayBuffer>): string {
+  return btoa(bytesToBinaryString(bytes))
+}
+
+function parseDataUrl(
+  src: string,
+  fallbackMime?: string
+): { bytes: Uint8Array<ArrayBuffer>; dataBase64: string; mimeType: string } | null {
+  if (!/^data:/i.test(src)) return null
+  const comma = src.indexOf(',')
+  if (comma < 0) return null
+  const header = src.slice(5, comma)
+  const mimeType = (header.split(';')[0]?.trim() || fallbackMime || 'application/octet-stream').toLowerCase()
+  const payload = src.slice(comma + 1)
+  if (/;base64(?:;|$)/i.test(header)) {
+    const rawBase64 = payload.includes('%') ? bytesToBinaryString(decodePercentOctets(payload)) : payload
+    const dataBase64 = rawBase64.replace(/[\t\n\f\r ]+/g, '')
+    try {
+      return { bytes: base64ToBytes(dataBase64), dataBase64, mimeType }
+    } catch {
+      return null
+    }
+  }
+  const bytes = decodePercentOctets(payload)
+  return { bytes, dataBase64: bytesToBase64(bytes), mimeType }
+}
+
+export function saveDataOrUrlToDisk(src: string, filename: string, mimeType?: string): void {
+  if (/^data:/i.test(src)) {
+    const parsed = parseDataUrl(src, mimeType)
+    if (!parsed) return
+    const blob = new Blob([parsed.bytes], { type: parsed.mimeType })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = sanitizeMediaFilename(filename, parsed.mimeType)
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 2000)
+    return
   }
   const a = document.createElement('a')
   a.href = src
-  a.download = safeName
+  a.download = sanitizeMediaFilename(filename, mimeType)
   if (isHttp(src)) {
     a.target = '_blank'
     a.rel = 'noreferrer'
@@ -174,13 +340,77 @@ function sniffImageMimeFromBase64(b64: string): string | undefined {
   return undefined
 }
 
+function stripInlineCodeSpans(line: string): string {
+  if (!line.includes('`')) return line
+  const runs: Array<{ start: number; end: number; length: number }> = []
+  const indicesByLength = new Map<number, number[]>()
+  let pos = 0
+  while (pos < line.length) {
+    if (line[pos] !== '`') {
+      pos += 1
+      continue
+    }
+    let end = pos + 1
+    while (line[end] === '`') end += 1
+    const length = end - pos
+    const list = indicesByLength.get(length)
+    if (list) list.push(runs.length)
+    else indicesByLength.set(length, [runs.length])
+    runs.push({ start: pos, end, length })
+    pos = end
+  }
+
+  const cursorByLength = new Map<number, number>()
+  let result = ''
+  let sliceCursor = 0
+  for (let i = 0; i < runs.length; i += 1) {
+    const open = runs[i]!
+    const list = indicesByLength.get(open.length)!
+    let cursor = cursorByLength.get(open.length) ?? 0
+    while (cursor < list.length && list[cursor]! <= i) cursor += 1
+    cursorByLength.set(open.length, cursor)
+    if (cursor >= list.length) continue
+    const close = runs[list[cursor]!]!
+    result += line.slice(sliceCursor, open.start)
+    sliceCursor = close.end
+    i = list[cursor]!
+  }
+  return sliceCursor === 0 ? line : result + line.slice(sliceCursor)
+}
+
+function stripMarkdownCode(text: string): string {
+  if (!text.includes('`') && !text.includes('~')) return text
+  const lines = text.split('\n')
+  const kept: string[] = []
+  let fence: { char: string; length: number } | null = null
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (fence) {
+      const closing = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line)
+      if (closing && closing[1]![0] === fence.char && closing[1]!.length >= fence.length) fence = null
+      kept.push('')
+      continue
+    }
+    const opening = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line)
+    if (opening && (opening[1]![0] === '~' || !opening[2]!.includes('`'))) {
+      fence = { char: opening[1]![0]!, length: opening[1]!.length }
+      kept.push('')
+      continue
+    }
+    kept.push(stripInlineCodeSpans(line))
+  }
+  return kept.join('\n')
+}
+
 function extractWorkspaceMarkdownImages(text: string): ChatMediaPart[] {
   if (!text || !text.includes('![')) return []
+  const prose = stripMarkdownCode(text)
+  if (!prose.includes('![')) return []
   const out: ChatMediaPart[] = []
   const seen = new Set<string>()
   const re = /!\[([^\]]*)\]\(([^)]+)\)/g
   let m: RegExpExecArray | null
-  while ((m = re.exec(text)) !== null) {
+  while ((m = re.exec(prose)) !== null) {
     const alt = m[1]?.trim() || undefined
     const raw = m[2]?.trim() || ''
     if (!raw || /^data:image\//i.test(raw)) continue
@@ -197,8 +427,10 @@ function extractWorkspaceMarkdownImages(text: string): ChatMediaPart[] {
       : raw.replace(/^\/?fs\/raw\//i, '').replace(/^\/+/, '')
     if (!normalized || seen.has(normalized)) continue
     seen.add(normalized)
+    const isAudioVideo =
+      looksLikeAudio({ kind: 'file', path: normalized }) || looksLikeVideo({ kind: 'file', path: normalized })
     out.push({
-      kind: 'image',
+      kind: isAudioVideo ? 'file' : 'image',
       path: normalized,
       name: alt || normalized.split('/').pop()?.split('?')[0] || normalized
     })
@@ -206,16 +438,53 @@ function extractWorkspaceMarkdownImages(text: string): ChatMediaPart[] {
   return out
 }
 
-export function getMessageMedia({ role, media, text, attachments }: ChatMessage): ChatMediaPart[] {
+export function getMessageMedia({ role, media, text, attachments }: Pick<ChatMessage, 'role' | 'media' | 'text' | 'attachments'>): ChatMediaPart[] {
   // GOXF: a user message shows Hark's copy of its pictures only when the local attachments are gone (history reload).
   if (role === 'user') return attachments?.length ? [] : media ?? []
-  const parts = media ?? []
-  const inlineImages = extractWorkspaceMarkdownImages(text)
-  if (inlineImages.length === 0) return parts
-  return [
-    ...parts,
-    ...inlineImages.filter((image) => !parts.some((part) => isSameMediaPart(part, image)))
-  ]
+  const out: ChatMediaPart[] = []
+  const candidates = [...(media ?? []), ...extractWorkspaceMarkdownImages(text)]
+  for (const part of candidates) {
+    const idx = out.findIndex((existing) => isSameMediaPart(existing, part))
+    if (idx < 0) {
+      out.push(part)
+      continue
+    }
+    const cur = out[idx]!
+    const isAudioVideo = looksLikeAudio(cur) || looksLikeVideo(cur)
+    out[idx] = {
+      ...cur,
+      kind: isAudioVideo ? 'file' : cur.kind === 'image' || part.kind === 'image' ? 'image' : cur.kind,
+      path: preferredMediaPath(cur.path, part.path || cur.path),
+      name: cur.name || part.name,
+      imageId: cur.imageId || part.imageId,
+      mimeType: cur.mimeType || part.mimeType
+    }
+  }
+  return out
+}
+
+/**
+ * Upstream #169 layout (grid of two, shrink-wrapped cards). Kept for callers and tests; the chat itself
+ * renders GOXF's layout (equal-height picture tiles that wrap, own pictures on the right) in MediaPreview.
+ */
+export function mediaPreviewLayout(parts: ChatMediaPart[]): {
+  allImages: boolean
+  listClassName: string
+  itemClassName: (part: ChatMediaPart) => string
+} {
+  const allImages = parts.length >= 2 && parts.every((p) => looksLikeImage(p))
+  return {
+    allImages,
+    listClassName: cn(
+      'mb-1.5 w-fit max-w-[78%] gap-1.5',
+      allImages ? 'grid grid-cols-2' : 'flex flex-col items-start'
+    ),
+    itemClassName: (part) =>
+      cn(
+        'max-w-full overflow-hidden rounded-xl border border-line bg-surface shadow-soft',
+        looksLikeImage(part) ? 'w-fit justify-self-start' : 'w-full min-w-[min(100%,260px)]'
+      )
+  }
 }
 
 async function downloadHarkMedia(accountId: string, part: ChatMediaPart) {
@@ -323,12 +592,10 @@ export async function fetchPlatformMediaBytes(
   scope?: MediaScope
 ): Promise<{ dataBase64: string; mimeType: string; filename?: string } | null> {
   const rawPath = (part.path || '').trim()
-  if (rawPath.startsWith('data:')) {
-    const comma = rawPath.indexOf(',')
-    if (comma > 0) {
-      const mime = rawPath.slice(5, comma).split(';')[0] || part.mimeType || 'application/octet-stream'
-      return { dataBase64: rawPath.slice(comma + 1), mimeType: mime, filename: part.name }
-    }
+  if (/^data:/i.test(rawPath)) {
+    const parsed = parseDataUrl(rawPath, part.mimeType)
+    if (!parsed) return null
+    return { dataBase64: parsed.dataBase64, mimeType: parsed.mimeType, filename: part.name }
   }
   // GOXF GX-021: a file the web fallback (CDP) saved locally.
   if (isCdpFilePath(rawPath)) {
@@ -338,7 +605,11 @@ export async function fetchPlatformMediaBytes(
   if (isMuseMedia(accountId, rawPath)) {
     const muse = getBridge()?.muse
     if (muse?.previewWorkspaceFile) {
-      const preview = await muse.previewWorkspaceFile(accountId, rawPath)
+      const preview = await muse.previewWorkspaceFile(accountId, rawPath, {
+        artifactId: part.imageId,
+        name: part.name,
+        sessionId: scope?.sessionId
+      })
       return { dataBase64: preview.dataBase64, mimeType: preview.mimeType, filename: part.name }
     }
   }
@@ -386,9 +657,12 @@ export function WorkspaceImage({
   scope?: MediaScope
 }) {
   useDesktopLocale()
+  const { path, name, mimeType, imageId, kind: mediaKind } = part
+  const agentId = scope?.agentId
+  const sessionId = scope?.sessionId
   const initialDirectSrc =
-    /^data:image\//i.test(part.path) || (isHttp(part.path) && !needsAuthProxyHttpUrl(part.path))
-      ? part.path
+    /^data:image\//i.test(path) || (isHttp(path) && !needsAuthProxyHttpUrl(path))
+      ? path
       : null
   const [src, setSrc] = useState<string | null>(initialDirectSrc)
   const [failed, setFailed] = useState(false)
@@ -398,20 +672,21 @@ export function WorkspaceImage({
 
   useEffect(() => {
     const nextDirect =
-      /^data:image\//i.test(part.path) || (isHttp(part.path) && !needsAuthProxyHttpUrl(part.path))
-        ? part.path
+      /^data:image\//i.test(path) || (isHttp(path) && !needsAuthProxyHttpUrl(path))
+        ? path
         : null
     setSrc(nextDirect)
     setFailed(false)
     setTriedProxy(false)
-  }, [part.path])
+  }, [path])
 
   useEffect(() => {
     if (src || failed || !accountId) return
     let cancelled = false
+    const media: ChatMediaPart = { path, name, mimeType, imageId, kind: mediaKind }
     void (async () => {
       try {
-        const fetched = await fetchPlatformMediaBytes(accountId, part, scope)
+        const fetched = await fetchPlatformMediaBytes(accountId, media, { agentId, sessionId })
         if (cancelled) return
         if (!fetched?.dataBase64) {
           setFailed(true)
@@ -422,8 +697,8 @@ export function WorkspaceImage({
             ? fetched.mimeType
             : undefined) ||
           sniffImageMimeFromBase64(fetched.dataBase64) ||
-          (part.mimeType?.toLowerCase().startsWith('image/') ? part.mimeType : undefined) ||
-          (looksLikeImage(part) ? 'image/png' : '')
+          (mimeType?.toLowerCase().startsWith('image/') ? mimeType : undefined) ||
+          (looksLikeImage(media) ? 'image/png' : '')
         if (!mime) {
           setFailed(true)
           return
@@ -436,20 +711,20 @@ export function WorkspaceImage({
     return () => {
       cancelled = true
     }
-  }, [accountId, part, scope, src, failed, retryNonce])
+  }, [accountId, path, name, mimeType, imageId, mediaKind, agentId, sessionId, src, failed, retryNonce])
 
   const [fitWidth, setFitWidth] = useState<number | null>(null)
   const [aspect, setAspect] = useState<number>()
-  const filename = part.name || (!isHttp(part.path) ? part.path.split('/').pop() : undefined) || 'image.png'
+  const filename = part.name || mediaPathBasename(part.path) || 'image.png'
 
   if (src) {
     return (
       <>
-        <div className="group/img relative bg-sunken/30">
+        <div className="group/img relative w-fit max-w-full bg-sunken/30">
           <button
             type="button"
             onClick={() => setLightboxOpen(true)}
-            className={tile ? 'flex cursor-zoom-in items-center justify-center' : 'block w-full cursor-zoom-in text-left'}
+            className={tile ? 'flex cursor-zoom-in items-center justify-center' : 'block w-fit max-w-full cursor-zoom-in text-left'}
             style={tile ? { width: tileWidth(aspect), height: TILE_H } : undefined}
             title={desktopCopy("点击放大查看", "Click to zoom in")}
           >
@@ -499,7 +774,7 @@ export function WorkspaceImage({
     )
   }
   return (
-    <div className="flex items-center gap-2 px-2.5 py-2 text-[12px]">
+    <div className="flex min-w-[220px] items-center gap-2 px-2.5 py-2 text-[12px]">
       <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent-50 text-accent-600">
         <ImageIcon className="size-4" aria-hidden />
       </span>
@@ -537,11 +812,13 @@ function WorkspaceAV({
 }) {
   useDesktopLocale()
   const { path, name, mimeType, imageId, kind: mediaKind } = part
+  const agentId = scope?.agentId
+  const sessionId = scope?.sessionId
   const directSrc = /^data:(?:audio|video)\//i.test(path) || (isHttp(path) && !needsAuthProxyHttpUrl(path)) ? path : null
   const [retryNonce, setRetryNonce] = useState(0)
   const source = useMemo(() => ({
-    accountId, part: { path, name, mimeType, imageId, kind: mediaKind }, kind, scope, retryNonce
-  }), [accountId, path, name, mimeType, imageId, mediaKind, kind, scope, retryNonce])
+    accountId, part: { path, name, mimeType, imageId, kind: mediaKind }, kind, scope: { agentId, sessionId }, retryNonce
+  }), [accountId, path, name, mimeType, imageId, mediaKind, kind, agentId, sessionId, retryNonce])
   const [proxySrc, setProxySrc] = useState<{ source: typeof source; url: string }>()
   const [failedSource, setFailedSource] = useState<typeof source>()
   const [proxySource, setProxySource] = useState<typeof source>()
@@ -582,7 +859,7 @@ function WorkspaceAV({
 
   const filename =
     part.name ||
-    (!isHttp(part.path) ? part.path.split('/').pop() : undefined) ||
+    mediaPathBasename(part.path) ||
     (kind === 'audio' ? 'audio.mp3' : 'video.mp4')
 
   const handleMediaError = () => {
@@ -650,6 +927,109 @@ function WorkspaceAV({
   )
 }
 
+const TEXT_PREVIEW_EXT = /\.(txt|md|markdown|csv|tsv|json|jsonl|log|py|ts|tsx|js|jsx|sh|sql|yaml|yml|toml|xml|html?|css)(?:[?#].*)?$/i
+const BINARY_FILE_EXT = /\.(zip|tar|gz|7z|rar|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|mp3|wav|mp4|mov|webm|exe|dmg|bin)(?:[?#].*)?$/i
+
+export function shouldAutoPreviewFile(part: ChatMediaPart): boolean {
+  const mime = (part.mimeType || '').toLowerCase()
+  if (mime.startsWith('text/') || /json|xml|javascript|yaml/.test(mime)) return true
+  const target = `${part.name || ''} ${part.path || ''}`
+  if (TEXT_PREVIEW_EXT.test(target)) return true
+  if (BINARY_FILE_EXT.test(target)) return false
+  return /^muse-artifact:\/\//i.test(part.path || '') && !/\.[a-z0-9]{2,5}$/i.test(part.name || '')
+}
+
+export function isMuseArtifactRef(path: string): boolean {
+  return /^muse-artifact:\/\//i.test(path.trim())
+}
+
+function decodeUtf8Snippet(dataBase64: string, maxChars = 1200): { text: string; truncated: boolean } {
+  const bytes = base64ToBytes(dataBase64)
+  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+  const lines = decoded.split(/\r?\n/)
+  const head = lines.slice(0, 5).join('\n')
+  const truncated = lines.length > 5 || head.length > maxChars
+  return { text: head.slice(0, maxChars), truncated }
+}
+
+/**
+ * GOXF file card (TypedFileCard: kind, progress, system open, full screen) with upstream #172/#190's
+ * short text preview of small text artifacts underneath.
+ */
+function WorkspaceFileCard({
+  part,
+  accountId,
+  scope,
+  card
+}: {
+  part: ChatMediaPart
+  accountId?: string
+  scope?: MediaScope
+  card: TypedFileCardProps
+}) {
+  useDesktopLocale()
+  const { path, name, mimeType, imageId, kind: mediaKind } = part
+  const agentId = scope?.agentId
+  const sessionId = scope?.sessionId
+  const [snippet, setSnippet] = useState<{ text: string; truncated: boolean } | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [retryNonce, setRetryNonce] = useState(0)
+  const autoPreview = shouldAutoPreviewFile(part)
+
+  useEffect(() => {
+    setSnippet(null)
+    setPreviewError(null)
+    if (!autoPreview || !accountId) return
+    let cancelled = false
+    const media: ChatMediaPart = { path, name, mimeType, imageId, kind: mediaKind }
+    void (async () => {
+      try {
+        const fetched = await fetchPlatformMediaBytes(accountId, media, { agentId, sessionId })
+        if (cancelled) return
+        if (fetched?.dataBase64) {
+          const mime = (fetched.mimeType || mimeType || '').toLowerCase()
+          if (!mime || mime.startsWith('text/') || /json|xml|javascript|yaml|markdown|csv/.test(mime) || TEXT_PREVIEW_EXT.test(name || path)) {
+            const next = decodeUtf8Snippet(fetched.dataBase64)
+            if (next.text.trim()) setSnippet(next)
+          }
+        }
+      } catch (error) {
+        if (!cancelled) setPreviewError(error instanceof Error ? error.message : String(error))
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [accountId, path, name, mimeType, imageId, mediaKind, agentId, sessionId, autoPreview, retryNonce])
+
+  const openSnippet = card.info.fullscreen ? card.onFullscreen : card.onPreview
+  return (
+    <div className="flex w-full flex-col">
+      <TypedFileCard {...card} />
+      {snippet && (
+        <pre
+          onClick={openSnippet}
+          className="mx-2.5 mb-2.5 max-h-32 cursor-pointer overflow-hidden rounded-lg bg-sunken/60 px-2.5 py-1.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-ink-secondary"
+        >
+          {snippet.text}{snippet.truncated ? '\n…' : ''}
+        </pre>
+      )}
+      {previewError && !snippet && (
+        <div className="mx-2.5 mb-2 flex items-center justify-between gap-2 text-[11px] text-ink-muted">
+          <span className="min-w-0 truncate" title={desktopNotice(previewError)}>
+            {desktopNotice(previewError)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRetryNonce((n) => n + 1)}
+            className="shrink-0 rounded-full px-1.5 font-medium text-accent-600 hover:bg-hover"
+          >{desktopCopy("重试", "Try again")}</button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export const MediaPreview = memo(function MediaPreview({
   parts,
   accountId,
@@ -666,6 +1046,7 @@ export const MediaPreview = memo(function MediaPreview({
   useDesktopLocale()
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null)
   const [openingKey, setOpeningKey] = useState<string | null>(null)
+  const inFlightDownloadsRef = useRef<Set<string>>(new Set())
   const [downloadError, setDownloadError] = useState<string | null>(null)
   // GOXF: http(s) files stream to Downloads in main with progress + size, instead of base64 over IPC.
   const [progress, setProgress] = useState<Record<string, GoxfDownloadEvent>>({})
@@ -674,30 +1055,50 @@ export const MediaPreview = memo(function MediaPreview({
   if (!parts.length) return null
 
   const handleDirectDownload = async (part: ChatMediaPart) => {
-    const key = part.path || part.name || ''
+    const key = mediaPartIdentity(part)
+    // Upstream #196: one download per file at a time (double clicks, re-renders).
+    if (inFlightDownloadsRef.current.has(key)) return
     const rawUrl = (part.path || '').trim()
-    if (downloads && /^https?:\/\//i.test(rawUrl)) {
+    // Muse's own signed links go through its workspace download (upstream #172) instead.
+    if (downloads && /^https?:\/\//i.test(rawUrl) && !/^https?:\/\/(?:[^/]*\.)?muse\.ai\//i.test(rawUrl)) {
+      inFlightDownloadsRef.current.add(key)
       setDownloadError(null)
       setProgress((prev) => ({ ...prev, [key]: { id: key, received: 0, total: 0, state: 'progress' } }))
-      const res = await downloads.start({ id: key, url: rawUrl, filename: part.name })
-      if (!res.ok && res.error !== 'cancelled') setDownloadError(res.error || 'Download failed')
+      try {
+        const res = await downloads.start({ id: key, url: rawUrl, filename: part.name ? sanitizeMediaFilename(part.name, part.mimeType) : undefined })
+        if (!res.ok && res.error !== 'cancelled') setDownloadError(res.error || 'Download failed')
+      } finally {
+        inFlightDownloadsRef.current.delete(key)
+      }
       return
     }
     if (!accountId) return
+    inFlightDownloadsRef.current.add(key)
     setDownloadingKey(key)
     setDownloadError(null)
     try {
       const rawPath = (part.path || '').trim()
       const isHttpUrl = /^https?:\/\//i.test(rawPath)
+      const muse = getBridge()?.muse
+      if (isMuseMedia(accountId, rawPath) && muse?.downloadWorkspaceFile) {
+        await muse.downloadWorkspaceFile(accountId, {
+          path: rawPath,
+          artifactId: part.imageId,
+          name: part.name,
+          mimeType: part.mimeType,
+          sessionId: scope?.sessionId
+        })
+        return
+      }
       const fetched = await fetchPlatformMediaBytes(accountId, part, scope)
 
       const dataBase64 = fetched?.dataBase64 || ''
       const mimeType = fetched?.mimeType || part.mimeType || 'application/octet-stream'
-      const filename =
-        fetched?.filename ||
-        part.name ||
-        (!isHttpUrl && !rawPath.startsWith('data:') ? rawPath.split('/').pop() : undefined) ||
+      const filename = sanitizeMediaFilename(
+        fetched?.filename || part.name || mediaPathBasename(rawPath),
+        mimeType,
         'attachment'
+      )
 
       if (dataBase64) {
         const blob = new Blob([base64ToBytes(dataBase64)], { type: mimeType })
@@ -715,13 +1116,14 @@ export const MediaPreview = memo(function MediaPreview({
     } catch (error) {
       setDownloadError(error instanceof Error ? error.message : String(error))
     } finally {
+      inFlightDownloadsRef.current.delete(key)
       setDownloadingKey(null)
     }
   }
 
   // GOXF: HTML goes to the default browser, everything else to its registered app.
   const handleSystemOpen = async (part: ChatMediaPart) => {
-    const key = part.path || part.name || ''
+    const key = mediaPartIdentity(part)
     const opener = getBridge()?.goxfOpenFile
     if (!opener) return
     setOpeningKey(key)
@@ -755,13 +1157,17 @@ export const MediaPreview = memo(function MediaPreview({
       >
       {parts.map((part) => {
         const isHttpUrl = isHttp(part.path)
-        const key = part.path || part.name || 'part'
+        const key = mediaPartIdentity(part)
         const openPart = (fullscreen: boolean) => {
           if (!accountId || !onOpenDoc) return
+          const title = part.name ||
+            (!isHttpUrl && !isMuseArtifactRef(part.path) ? part.path.split('/').pop() : undefined) ||
+            desktopCopy("对话产物", "Conversation artifact")
           onOpenDoc({
             accountId,
-            title: part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || 'Document',
+            title,
             path: part.path,
+            artifactId: part.imageId,
             mimeType: part.mimeType,
             agentId: scope?.agentId,
             sessionId: scope?.sessionId,
@@ -785,25 +1191,32 @@ export const MediaPreview = memo(function MediaPreview({
             ) : looksLikeVideo(part) ? (
               <WorkspaceAV part={part} accountId={accountId} scope={scope} kind="video" />
             ) : (
-              <TypedFileCard
-                name={part.name || (!isHttpUrl ? part.path.split('/').pop() : undefined) || part.path}
-                info={fileKind(part.name || part.path, part.mimeType)}
-                progress={progress[key]}
-                downloading={downloadingKey === key}
-                opening={openingKey === key}
-                onPreview={() => openPart(false)}
-                onFullscreen={() => openPart(true)}
-                onSystemOpen={() => void handleSystemOpen(part)}
-                onDownload={() => void handleDirectDownload(part)}
-                onCancel={() => void downloads?.cancel(key)}
-                onReveal={(path) => void downloads?.reveal(path)}
+              <WorkspaceFileCard
+                part={part}
+                accountId={accountId}
+                scope={scope}
+                card={{
+                  name: part.name ||
+                    (!isHttpUrl && !isMuseArtifactRef(part.path) ? mediaPathBasename(part.path) : undefined) ||
+                    (isMuseArtifactRef(part.path) ? desktopCopy('对话产物', 'Conversation artifact') : part.path),
+                  info: fileKind(part.name || part.path, part.mimeType),
+                  progress: progress[key],
+                  downloading: downloadingKey === key,
+                  opening: openingKey === key,
+                  onPreview: () => openPart(false),
+                  onFullscreen: () => openPart(true),
+                  onSystemOpen: () => void handleSystemOpen(part),
+                  onDownload: () => void handleDirectDownload(part),
+                  onCancel: () => void downloads?.cancel(key),
+                  onReveal: (path) => void downloads?.reveal(path)
+                }}
               />
             )}
           </li>
         )
       })}
       </ul>
-      {downloadError && <p className="mb-1.5 text-[12px] text-status-error-ink">{downloadError}</p>}
+      {downloadError && <p role="alert" className="mb-1.5 max-w-[78%] text-[12px] text-status-error-ink">{desktopNotice(downloadError)}</p>}
     </>
   )
 })
@@ -864,7 +1277,7 @@ export const UserAttachmentItem = memo(function UserAttachmentItem({
             src={dataSrc}
             alt={file.name}
             filename={file.name}
-            onSave={() => saveDataOrUrlToDisk(dataSrc, file.name)}
+            onSave={() => saveDataOrUrlToDisk(dataSrc, file.name, file.mimeType)}
             onClose={() => setLightboxOpen(false)}
           />
         )}

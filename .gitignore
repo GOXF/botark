@@ -24,3 +24,7 @@ android/BotArk/app/build/
 android/BotArk/local.properties
 android/BotArk/.idea/
 work/fixture/
+# Android upload keystores must never be committed.
+android/BotArk/*.jks
+android/BotArk/*.keystore
+*.jks

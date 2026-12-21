@@ -6,7 +6,8 @@ import { registerSlackIpc, stopSlack } from './slack/slackIpc'
 import { registerWorkspaceIpc, stopWorkspaces } from './mcp/hub'
 import { registerWorkspacePortalIpc, stopWorkspacePortals } from './mcp/workspacePortal'
 import { appendFileSync } from 'node:fs'
-import { registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
+import { disposeCredentialBroker, registerCredentialVaultIpc } from './credentials/credentialIpc'
+import { maybeStartDispatchConnectorFromEnv, registerDispatchMcpIpc, stopDispatchConnector } from './mcp/dispatchIpc'
 import { registerPublicGatewayIpc } from './publicAddress/gatewayIpc'
 import { stopSharedGateway } from './publicAddress/sharedGateway'
 import { join } from 'node:path'
@@ -47,7 +48,11 @@ import { registerDsBotIpc } from './dsbot/dsBotIpc'
 import { registerExternalIpc, disposeExternalIpc } from './external/externalIpc'
 import { registerOrcaIpc, cancelAllOrcaRuns } from './orca/orcaIpc'
 import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
-import { registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
+import { autoStartMobileSyncServer, registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
+import { registerPeerSyncIpc, stopPeerSync } from './peersync/ipc'
+import { registerTodayIpc } from './today/todayIpc'
+import { clearNotificationBadge, registerNotificationsIpc } from './notifications/notificationsIpc'
+import { todayCancelLogin } from './today/todayClient'
 import { applyAllStoredProxies } from './muse/accountProxy'
 import { closeAllLocalProxyBridges } from './localProxyBridge'
 import { hardenVaultFilePermissions, registerVaultIpc } from './securityVault'
@@ -337,10 +342,12 @@ let shutdownFinished = false
 
 app.on('before-quit', (event) => {
   quitting = true
+  clearNotificationBadge()
   if (shutdownFinished) return
   event.preventDefault()
   if (shutdownStarted) return
   shutdownStarted = true
+  disposeCredentialBroker()
   stopGrokAccountWatch('*')
   closeCelsiusWatcher('*')
   cancelHarkWatch('*')
@@ -352,6 +359,7 @@ app.on('before-quit', (event) => {
   cancelAllDsBotRuns('*')
   cancelAllOrcaRuns('*')
   stopCueAccountWatch('*')
+  todayCancelLogin()
   disposeAllMuseManagers()
   const cleanup = Promise.allSettled([
     // GOXF: write session cookies (Hark login) before quitting.
@@ -361,9 +369,10 @@ app.on('before-quit', (event) => {
     stopSlack(),
     stopWorkspaces(),
     stopWorkspacePortals(),
-    stopDispatchConnector(),
+    stopDispatchConnector({ awaitPending: true }),
     stopSharedGateway(),
     stopMobileSyncServer(),
+    stopPeerSync(),
     closeAllLocalProxyBridges(),
     stopProxySubs() // GOXF: kill every Mihomo process
   ])
@@ -417,12 +426,17 @@ app.whenReady().then(async () => {
   registerDsBotIpc()
   registerExternalIpc(() => mainWindow) // GOXF 外部成员
   registerOrcaIpc(() => mainWindow)
+  registerTodayIpc(() => mainWindow)
   registerMobileSyncIpc()
+  registerPeerSyncIpc()
+  void autoStartMobileSyncServer()
   registerVaultIpc()
   registerWorkspaceIpc(() => mainWindow)
   registerWorkspacePortalIpc(() => mainWindow)
   registerDispatchMcpIpc(() => mainWindow)
   registerPublicGatewayIpc(() => mainWindow)
+  registerCredentialVaultIpc(() => mainWindow)
+  void maybeStartDispatchConnectorFromEnv()
   registerSlackIpc(() => mainWindow)
   registerPopoutIpc(() => mainWindow, createPopoutWindow)
   registerInAppIpc()
@@ -430,6 +444,14 @@ app.whenReady().then(async () => {
   registerProxySubsIpc() // GOXF
   registerDefaultProxyIpc() // GOXF: 软件默认代理
   registerDisplayIpc()
+  if (process.platform === 'win32') {
+    try {
+      app.setAppUserModelId('com.qybaihe.botark')
+    } catch {
+      /* older Windows / dev builds continue without an explicit AppUserModelID */
+    }
+  }
+  registerNotificationsIpc(() => mainWindow)
   mainWindow = createMainWindow()
   startTray(() => mainWindow)
   startPerfLog(mainWindow)
