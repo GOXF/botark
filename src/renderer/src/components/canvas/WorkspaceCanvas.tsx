@@ -233,7 +233,8 @@ function AccountsHealthCard({ accounts, workingCount }: { accounts: Record<strin
 export function WorkspaceCanvas() {
   useDesktopLocale()
   const locale = usePrefsStore((s) => s.locale)
-  const [lens, setLens] = useState<CanvasLens>('overview')
+  const lens = useBotStore((s) => s.canvasLens)
+  const setLens = useBotStore((s) => s.setCanvasLens)
 
   const bots = useBotStore((s) => s.bots)
   const accounts = useBotStore((s) => s.accounts)

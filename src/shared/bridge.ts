@@ -1,5 +1,6 @@
 import type { CredentialVaultBridge } from './credentialVault'
 import type { DispatchMcpBridge } from './dispatchMcp'
+import type { NotificationsBridge } from './notifications'
 import type {
   TodayAuthStatus,
   TodayImportRequest,
@@ -404,5 +405,6 @@ export interface BotHubBridge {
   readonly workspacePortal?: PortalBridge
   readonly dispatchMcp?: DispatchMcpBridge
   readonly credentialVault?: CredentialVaultBridge
+  readonly notifications?: NotificationsBridge
   readonly vault?: VaultBridge
 }

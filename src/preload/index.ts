@@ -6,6 +6,14 @@ import {
 } from '@shared/credentialVault'
 import { DISPLAY_LOCALE_CHANNEL, isDisplayLocale } from '@shared/displayLocale'
 import { DISPATCH_MCP_CHANNEL, DISPATCH_MCP_DECISIONS_CHANGED_CHANNEL } from '@shared/dispatchMcp'
+import {
+  NOTIFICATIONS_CHANNEL,
+  NOTIFICATIONS_CLICK_CHANNEL,
+  NOTIFICATIONS_STATE_CHANGED_CHANNEL,
+  type DesktopNotificationClick,
+  type NotificationState,
+  type NotificationsRequest
+} from '@shared/notifications'
 import type { GeminiEvent } from '@shared/gemini'
 import { SETTINGS_MENU_CHANNEL } from '@shared/settingsMenu'
 import { SLACK_CHANNEL, SLACK_INBOUND, type SlackInbound } from '@shared/slack'
@@ -366,6 +374,19 @@ const bridge: BotHubBridge = {
       const handler = (_event: unknown, payload: CredentialOpenWebSessionEvent) => listener(payload)
       ipcRenderer.on(CREDENTIAL_VAULT_OPEN_WEB_SESSION_CHANNEL, handler)
       return () => { ipcRenderer.removeListener(CREDENTIAL_VAULT_OPEN_WEB_SESSION_CHANNEL, handler) }
+    }
+  },
+  notifications: {
+    request: (request: NotificationsRequest) => ipcRenderer.invoke(NOTIFICATIONS_CHANNEL, request),
+    onClick: (listener) => {
+      const handler = (_event: unknown, payload: DesktopNotificationClick) => listener(payload)
+      ipcRenderer.on(NOTIFICATIONS_CLICK_CHANNEL, handler)
+      return () => { ipcRenderer.removeListener(NOTIFICATIONS_CLICK_CHANNEL, handler) }
+    },
+    onStateChanged: (listener) => {
+      const handler = (_event: unknown, state: NotificationState) => listener(state)
+      ipcRenderer.on(NOTIFICATIONS_STATE_CHANGED_CHANNEL, handler)
+      return () => { ipcRenderer.removeListener(NOTIFICATIONS_STATE_CHANGED_CHANNEL, handler) }
     }
   },
   mobileSync: {

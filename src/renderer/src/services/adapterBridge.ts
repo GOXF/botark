@@ -6,6 +6,7 @@ import { usePeerSelection } from "@/services/peerSelection"
 import { HISTORY_POLL_INTERVAL_MS, historyRefreshCoordinator, type HistoryRefreshReason } from "@/store/historyRefresh"
 import { replyWatchdog as watchdog } from "@/store/replyWatchdog"
 import { appendSpontaneousBotMessage } from "@/rooms/roomStore"
+import { notifyBotReply } from "@/services/desktopNotifications"
 import type { Bot } from "@/types"
 
 const SPONTANEOUS_RECENT_TURN_MS = 10 * 60_000
@@ -73,6 +74,7 @@ function handleEvent(platformId: PlatformId, event: AdapterEvent): void {
       const forwardToRooms = shouldForwardSpontaneousMessage(store, bot, message)
       store.receiveMessage({ ...message, conversationId: bot.id })
       if (forwardToRooms) appendSpontaneousBotMessage(bot.id, message.text, message.id)
+      notifyBotReply(bot, message)
       break
     }
     case "typing": {
@@ -302,6 +304,12 @@ export function startAdapterBridge(): () => void {
                   media: event.media,
                   richWidgets: event.richWidgets
                 })
+                notifyBotReply(matchingBot, {
+                  id: event.messageId,
+                  accountId: event.accountId,
+                  text: event.text || "",
+                  media: event.media
+                })
               }
             }
           }
@@ -400,6 +408,7 @@ export function startAdapterBridge(): () => void {
               store.finishReply(targetBot.id)
               store.receiveMessage(incoming)
               if (forwardToRooms) appendSpontaneousBotMessage(targetBot.id, incoming.text, incoming.id)
+              notifyBotReply(targetBot, incoming)
             } else {
               store.finishReply(targetBot.id)
             }

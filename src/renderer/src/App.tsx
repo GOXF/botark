@@ -17,6 +17,7 @@ import { startMcpAutoStart } from '@/services/mcpAutoStart'
 import { useRooms } from '@/rooms/roomStore'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
+import { startDesktopNotifications } from '@/services/desktopNotifications'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
 import { useBotStore } from '@/store/botStore'
 import { startPrefsSync, usePrefsStore } from '@/store/prefsStore'
@@ -75,6 +76,7 @@ export default function App() {
 
   useEffect(() => {
     const stop = startAdapterBridge()
+    const stopNotifications = startDesktopNotifications()
     const stopMobileSync = startMobileSyncBridge()
     // After reload the zustand status may still say online, but adapters have
     // no live session — reconnect Muse/Grok/Hark so send does not fail.
@@ -180,6 +182,7 @@ export default function App() {
     }
     return () => {
       stopMobileSync()
+      stopNotifications()
       stop()
     }
   }, [])

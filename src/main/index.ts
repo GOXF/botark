@@ -34,6 +34,7 @@ import { cancelAllDsBotRuns } from './dsbot/dsBotClient'
 import { autoStartMobileSyncServer, registerMobileSyncIpc, stopMobileSyncServer } from './mobileSync/mobileSyncIpc'
 import { registerPeerSyncIpc, stopPeerSync } from './peersync/ipc'
 import { registerTodayIpc } from './today/todayIpc'
+import { clearNotificationBadge, registerNotificationsIpc } from './notifications/notificationsIpc'
 import { todayCancelLogin } from './today/todayClient'
 import { applyAllStoredProxies } from './muse/accountProxy'
 import { closeAllLocalProxyBridges } from './localProxyBridge'
@@ -266,6 +267,7 @@ let shutdownFinished = false
 
 app.on('before-quit', (event) => {
   quitting = true
+  clearNotificationBadge()
   if (shutdownFinished) return
   event.preventDefault()
   if (shutdownStarted) return
@@ -332,6 +334,14 @@ app.whenReady().then(async () => {
   void maybeStartDispatchConnectorFromEnv()
   registerSlackIpc(() => mainWindow)
   registerDisplayIpc()
+  if (process.platform === 'win32') {
+    try {
+      app.setAppUserModelId('com.qybaihe.botark')
+    } catch {
+      /* older Windows / dev builds continue without an explicit AppUserModelID */
+    }
+  }
+  registerNotificationsIpc(() => mainWindow)
   mainWindow = createMainWindow()
   readyForDeepLinks = true
   const initialCueCallback = findCueCallbackArg(process.argv)

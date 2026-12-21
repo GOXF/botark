@@ -1,5 +1,5 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
-import { BrowserWindow, Notification, dialog, session as electronSession, shell, type WebContents } from 'electron'
+import { BrowserWindow, dialog, session as electronSession, shell, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -827,35 +827,12 @@ export class MuseSessionManager {
   }
 
 
-  /** Desktop toast when the main window is blurred (approvals / new reply). Never auto-approves. */
-  private maybeNotify(title: string, body: string): void {
-    try {
-      if (this.window.isDestroyed() || this.window.isFocused()) return
-      if (!Notification.isSupported()) return
-      const n = new Notification({ title, body: body.slice(0, 180), silent: false })
-      n.on('click', () => {
-        if (!this.window.isDestroyed()) {
-          this.window.show()
-          this.window.focus()
-        }
-      })
-      n.show()
-    } catch (error) {
-      console.warn('[muse] notify', error instanceof Error ? error.message : error)
-    }
-  }
-
   /** Pull Sentinel approvals and share one versioned snapshot with the renderer. */
   async refreshApprovals(accountId: string): Promise<void> {
     const session = this.sessions.get(accountId)
     if (!session || (!this.nativeReady(accountId) && session.status.hook !== 'sendRequest')) return
-    const prevCount = session.status.pendingApprovals
     try {
-      const { pending, approvalVersion } = await this.loadApprovals(session)
-      if (pending.length > prevCount && this.sessions.get(accountId) === session && session.approvalVersion === approvalVersion) {
-        const first = pending[0]
-        this.maybeNotify(nativeDisplayCopy("Muse 需要确认", "Muse needs confirmation"), String(first?.['detail'] || first?.['host'] || first?.['title'] || nativeDisplayCopy("权限请求", "Permission request")))
-      }
+      await this.loadApprovals(session)
     } catch (error) {
       console.warn('[muse] refreshApprovals', error instanceof Error ? error.message : error)
     }
@@ -1261,7 +1238,6 @@ export class MuseSessionManager {
         text: update.text, done: update.done, widgets: this.mapStreamWidgets(update.widgets),
         richWidgets: update.richWidgets, tools: update.tools, media: update.media
       })
-      if (update.done && update.text.trim()) this.maybeNotify('Muse', update.text.trim().slice(0, 120))
     }, { deadline: signal, settleMs: 1500 })
     return { ...result.ack, session_id: result.sessionId, text: result.text, assistant_message_id: lastId }
   }

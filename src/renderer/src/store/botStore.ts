@@ -136,6 +136,8 @@ export interface BotHubState {
   webSessionTargetUrl: string | null
   /** Open the unified Workspace Canvas (Needs you + Working now + Artifacts) in the main pane. */
   canvasOpen: boolean
+  /** Active Workspace lens; notifications use it to know whether the Decision Inbox is visible. */
+  canvasLens: 'overview' | 'artifacts'
   /** Open the dedicated Grok Bot-style Settings view in the main pane. */
   settingsOpen: boolean
   settingsTab:
@@ -198,6 +200,7 @@ export interface BotHubState {
   closeWebSession: () => void
   openCanvas: () => void
   closeCanvas: () => void
+  setCanvasLens: (lens: 'overview' | 'artifacts') => void
   setSettingsOpen: (
     open: boolean,
     tab?:
@@ -477,20 +480,29 @@ export const useBotStore = create<BotHubState>()(
     chatActionErrors: omitKey(state.chatActionErrors, bot.id)
   })
 
+  const isBotChatVisible = (state: BotHubState, botId: string): boolean => {
+    if (state.selectedBotId !== botId) return false
+    if (state.settingsOpen || state.canvasOpen || state.webSessionOpen) return false
+    if (typeof document === 'undefined') return true
+    if (document.visibilityState === 'hidden') return false
+    if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false
+    return true
+  }
+
   const withIncomingReply = (
     state: BotHubState, bot: Bot, list: ChatMessage[], isNew: boolean, accounts = state.accounts
   ) => {
-    const selected = state.selectedBotId === bot.id
+    const viewing = isBotChatVisible(state, bot.id)
     const accountId = bot.activeAccountId
     const account = accounts[accountId]
-    if (account && isNew) {
-      const unread = selected ? 0 : (account.unread ?? 0) + 1
+    if (account && isNew && !viewing) {
+      const unread = (account.unread ?? 0) + 1
       if (unread !== (account.unread ?? 0)) accounts = { ...accounts, [accountId]: { ...account, unread } }
     }
     return {
       accounts,
       messages: { ...state.messages, [bot.id]: list },
-      bots: isNew && !selected
+      bots: isNew && !viewing
         ? state.bots.map((b) => b.id === bot.id ? { ...b, unread: b.unread + 1 } : b)
         : state.bots
     }
@@ -1122,6 +1134,7 @@ export const useBotStore = create<BotHubState>()(
     webSessionByBot: {},
     webSessionTargetUrl: null,
     canvasOpen: false,
+    canvasLens: 'overview',
     settingsOpen: false,
     settingsTab: 'overview',
     activeDocument: null,
@@ -1368,9 +1381,11 @@ export const useBotStore = create<BotHubState>()(
       }
     },
 
-    openCanvas: () => set({ canvasOpen: true, settingsOpen: false }),
+    openCanvas: () => set({ canvasOpen: true, settingsOpen: false, canvasLens: 'overview' }),
 
     closeCanvas: () => set({ canvasOpen: false }),
+
+    setCanvasLens: (canvasLens) => set({ canvasLens }),
 
     setSettingsOpen: (open, tab) =>
       set((state) => ({
