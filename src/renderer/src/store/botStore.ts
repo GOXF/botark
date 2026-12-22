@@ -5,6 +5,7 @@ import { shallow } from 'zustand/shallow'
 import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type IncomingMessage, type PlatformId, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
+import { classifyOutboxSendError, outboxMessageId, outboxQueueKey, type OutboxPauseReason } from '@shared/outbox'
 import type { MobileSendCommand, MobileSendResult } from '@shared/mobileSync'
 import { asObj, trimStr } from '@shared/parse'
 import { createSeed } from '@/data/seed'
@@ -30,6 +31,26 @@ import {
 import { historyRefreshCoordinator, historyScopeKey, type HistoryRefreshReason } from './historyRefresh'
 import { cancelPlatformTurn } from './platformCancel'
 import { markStalledReply, replyWatchdog } from './replyWatchdog'
+import { useOutboxStore } from './outboxStore'
+
+export interface SendOutboxMessageInput {
+  itemId: string
+  accountId: string
+  sessionId?: string
+  agentId?: string
+  text: string
+  attachments?: AttachmentMeta[]
+  replyToId?: string
+  replyQuote?: string
+}
+
+export interface DeliverOutcome {
+  ok: boolean
+  accepted: boolean
+  messageId?: string
+  error?: string
+  failureKind?: 'busy-offline' | 'auth' | 'adapter-error' | 'superseded' | 'stopped'
+}
 
 export { poolAccountIds, PROXY_POOL_PLATFORMS, proxyPoolArgsForAccounts, uniqueBotName } from './botNaming'
 export { cancelPlatformTurn } from './platformCancel'
@@ -59,7 +80,8 @@ function partializeWorkspace(state: BotHubState) {
     webSessionByBot: state.webSessionByBot,
     infoPanelOpen: state.infoPanelOpen,
     sidebarCollapsed: state.sidebarCollapsed,
-    sidebarWidth: state.sidebarWidth
+    sidebarWidth: state.sidebarWidth,
+    conversationEpochs: state.conversationEpochs
   }
 }
 
@@ -110,6 +132,9 @@ export interface BotHubState {
   typing: Record<string, boolean>
   /** Per-account Muse agent.status phrase. */
   activity: Record<string, import('@/types').BotActivity>
+  /** Non-persisted per-bot conversation generation; bumped whenever the open session/draft is switched or reset. */
+  conversationEpochs: Record<string, number>
+  getConversationEpoch: (botId: string) => number
   selectedBotId: string | null
   collapsedGroups: Record<string, boolean>
   infoPanelOpen: boolean
@@ -252,6 +277,12 @@ export interface BotHubState {
     clientMessageId: string,
     scheduleId?: string
   ) => Promise<{ ok: boolean; messageId?: string; error?: string }>
+  /** Idempotent queued follow-up send through deliver(), deduped by outbox item id. */
+  sendOutboxMessage: (
+    botId: string,
+    input: SendOutboxMessageInput,
+    hooks?: { onAccepted?: () => void }
+  ) => Promise<DeliverOutcome>
   queueMobileMessage: (command: MobileSendCommand) => MobileSendResult
   retryMessage: (botId: string, messageId: string) => Promise<void>
   receiveMessage: (message: IncomingMessage) => void
@@ -400,10 +431,25 @@ export const useBotStore = create<BotHubState>()(
 
   // An account or session can be selected again while an earlier request for it is still pending.
   const sessionSelections = new Map<string, symbol>()
+  const nextConversationEpoch = (epochs: Record<string, number> | undefined, botId: string): Record<string, number> => ({
+    ...epochs,
+    [botId]: (epochs && Object.hasOwn(epochs, botId) ? epochs[botId]! : 0) + 1
+  })
   const markSessionSelection = (botId: string) => {
     const selection = Symbol()
     sessionSelections.set(botId, selection)
+    set((state) => ({ conversationEpochs: nextConversationEpoch(state.conversationEpochs, botId) }))
     return selection
+  }
+  const adoptAllocatedDraftSession = (
+    botId: string,
+    accountId: string,
+    previousSessionId: string | undefined,
+    sessionId: string | undefined
+  ) => {
+    if (previousSessionId || !sessionId) return
+    const epoch = get().getConversationEpoch(botId)
+    void useOutboxStore.getState().rebindDraftSession(botId, accountId, epoch, sessionId).catch(() => undefined)
   }
   const isCurrentSession = (bot: Bot, selection: symbol | undefined): boolean => {
     if (sessionSelections.get(bot.id) !== selection) return false
@@ -490,6 +536,7 @@ export const useBotStore = create<BotHubState>()(
     latestSessionBindingByBot.delete(bot.id)
     return {
       ...clearedTurn(state, bot),
+      conversationEpochs: nextConversationEpoch(state.conversationEpochs, bot.id),
       replyingTo: omitKey(state.replyingTo, bot.id),
       chatActionErrors: omitKey(state.chatActionErrors, bot.id)
     }
@@ -971,23 +1018,48 @@ export const useBotStore = create<BotHubState>()(
   const attempts = createDeliveryAttempts()
   const orcaDeliveryAborts = new Map<string, Set<AbortController>>()
 
+  const pauseBotOutboxQueue = async (
+    botId: string,
+    accountId: string,
+    reason: OutboxPauseReason,
+    detail?: string
+  ): Promise<void> => {
+    const key = outboxQueueKey({ kind: 'bot', botId, accountId })
+    const outbox = useOutboxStore.getState()
+    const queue = Object.hasOwn(outbox.queues, key) ? outbox.queues[key] : undefined
+    if (!queue || queue.items.length === 0 || queue.paused?.reason === reason) return
+    try {
+      await outbox.pause(key, reason, detail)
+    } catch {
+      /* best-effort local pause */
+    }
+  }
+
   /** Hand a stored user message to the bot's platform adapter. */
-  const deliver = async (botId: string, messageId: string, retry = false) => {
+  const deliver = async (
+    botId: string,
+    messageId: string,
+    retry = false,
+    hooks?: { onAccepted?: () => void }
+  ): Promise<DeliverOutcome> => {
     const state = get()
     const bot = state.bots.find((b) => b.id === botId)
     const message = state.messages[botId]?.find((m) => m.id === messageId)
     if (!bot || !message || bot.activeAccountId !== message.accountId ||
-        (message.agentId && message.agentId !== bot.selectedAgentId)) return
+        (message.agentId && message.agentId !== bot.selectedAgentId)) {
+      return { ok: false, accepted: false, messageId }
+    }
 
     const adapter = adapterRegistry.get(bot.platformId)
     if (!adapter) {
-      updateMessage(botId, messageId, { delivery: 'failed', error: 'This platform is not available yet.' })
-      return
+      const error = 'This platform is not available yet.'
+      updateMessage(botId, messageId, { delivery: 'failed', error })
+      return { ok: false, accepted: false, messageId, error, failureKind: 'adapter-error' }
     }
 
     const key = JSON.stringify([botId, messageId])
     const attempt = attempts.begin(key)
-    if (!attempt) return
+    if (!attempt) return { ok: false, accepted: false, messageId }
     const abortController = bot.platformId === 'orca' || bot.platformId === 'today' ? new AbortController() : undefined
     if (abortController) {
       let controllers = orcaDeliveryAborts.get(botId)
@@ -1020,7 +1092,11 @@ export const useBotStore = create<BotHubState>()(
       const loading = transcriptTransitions.get(botId)
       if (isCurrentSession(bot, selection) && (!loading || loading.sessionId !== bot.activeSessionId)) {
         trackActiveTurnSession(botId, message.accountId, sessionId)
-        if (sessionId !== bot.activeSessionId) patchBot(botId, () => ({ activeSessionId: sessionId }))
+        if (sessionId !== bot.activeSessionId) {
+          const previousSessionId = get().bots.find((b) => b.id === botId)?.activeSessionId
+          patchBot(botId, () => ({ activeSessionId: sessionId }))
+          adoptAllocatedDraftSession(botId, message.accountId, previousSessionId, sessionId)
+        }
       }
     }
 
@@ -1043,6 +1119,7 @@ export const useBotStore = create<BotHubState>()(
       if (accepted || !isCurrent()) return
       accepted = true
       bindActiveSendSession(sessionId)
+      hooks?.onAccepted?.()
       const current = get().messages[botId]?.find((m) => m.id === messageId)
       if (current?.delivery === 'sending') updateMessage(botId, messageId, { delivery: 'accepted', error: undefined })
       ensureAccountLive(message.accountId, 'online', { onlyFrom: ['offline', 'error'] })
@@ -1105,10 +1182,32 @@ export const useBotStore = create<BotHubState>()(
           }
         }
       )
+      if (!accepted) {
+        accepted = true
+        hooks?.onAccepted?.()
+      }
       applyReceipt(receipt)
+      return {
+        ok: !receipt.noReply,
+        accepted: true,
+        messageId,
+        ...(receipt.noReply ? { error: NO_REPLY_TEXT } : {})
+      }
     } catch (error) {
       timedOut = error instanceof SendTimeoutError
       applyError(error)
+      const detail = errorMessage(error)
+      const failureKind: NonNullable<DeliverOutcome['failureKind']> = isSupersededTurnError(error)
+        ? 'superseded'
+        : (abortController?.signal.aborted || (error instanceof Error && error.name === 'AbortError'))
+          ? 'stopped'
+          : timedOut
+            ? 'adapter-error'
+            : classifyOutboxSendError(error)
+      if (!hooks && (failureKind === 'auth' || failureKind === 'adapter-error')) {
+        await pauseBotOutboxQueue(botId, message.accountId, failureKind === 'auth' ? 'auth' : 'adapter-error', detail)
+      }
+      return { ok: false, accepted: accepted || failureKind === 'superseded', messageId, error: detail, failureKind }
     } finally {
       if (!timedOut) finish()
     }
@@ -1150,6 +1249,11 @@ export const useBotStore = create<BotHubState>()(
     ...seed,
     typing: {},
     activity: {},
+    conversationEpochs: {},
+    getConversationEpoch: (botId) => {
+      const epochs = get().conversationEpochs
+      return epochs && Object.hasOwn(epochs, botId) ? epochs[botId]! : 0
+    },
     selectedBotId: seed.bots[0]?.id ?? null,
     collapsedGroups: {},
     infoPanelOpen: true,
@@ -1618,7 +1722,35 @@ export const useBotStore = create<BotHubState>()(
       const bot = get().bots.find((b) => b.id === botId)
       const trimmed = text.trim()
       if (!bot || (!trimmed && !attachments?.length)) return
-      await deliver(botId, enqueueUserMessage(bot, trimmed, attachments))
+      const replyTarget = get().replyingTo[botId]
+      const messageId = enqueueUserMessage(bot, trimmed, attachments)
+      const outcome = await deliver(botId, messageId)
+      if (outcome.ok || outcome.accepted || outcome.failureKind !== 'busy-offline') return
+      const current = get().messages[botId]?.find((m) => m.id === messageId)
+      if (!current || current.delivery !== 'failed') return
+      const latestBot = get().bots.find((b) => b.id === botId) ?? bot
+      try {
+        await useOutboxStore.getState().enqueue(
+          {
+            id: createId('out'),
+            target: {
+              kind: 'bot',
+              botId,
+              accountId: latestBot.activeAccountId,
+              ...(latestBot.activeSessionId ? { sessionId: latestBot.activeSessionId } : {}),
+              ...(latestBot.selectedAgentId ? { agentId: latestBot.selectedAgentId } : {}),
+              ...(latestBot.hermesSessionKey ? { hermesSessionKey: latestBot.hermesSessionKey } : {})
+            },
+            text: trimmed,
+            ...(attachments?.length ? { attachments } : {}),
+            ...(replyTarget ? { replyToId: replyTarget.entryId, replyQuote: replyTarget.quote } : {})
+          },
+          { draftEpoch: get().getConversationEpoch(botId) }
+        )
+        get().deleteMessages(botId, [messageId])
+      } catch {
+        /* leave the failed message bubble with its Retry action if persistence fails */
+      }
     },
 
     sendScheduledMessage: async (botId, text, clientMessageId, scheduleId) => {
@@ -1644,6 +1776,45 @@ export const useBotStore = create<BotHubState>()(
         return { ok: false, messageId, error: after.error || 'Scheduled message failed to send' }
       }
       return { ok: true, messageId }
+    },
+
+    sendOutboxMessage: async (botId, input, hooks) => {
+      const bot = get().bots.find((b) => b.id === botId)
+      if (!bot) return { ok: false, accepted: false, error: 'Bot no longer exists', failureKind: 'adapter-error' }
+      const trimmed = input.text.trim()
+      if (!trimmed && !input.attachments?.length) {
+        return { ok: false, accepted: false, error: 'Message text is required', failureKind: 'adapter-error' }
+      }
+      const messageId = outboxMessageId(input.itemId)
+      const existing = get().messages[botId]?.find((m) => m.id === messageId)
+      if (existing) {
+        if (existing.role !== 'user') {
+          return { ok: false, accepted: false, messageId, error: 'Message ID is already in use', failureKind: 'adapter-error' }
+        }
+        if (existing.delivery !== 'failed') {
+          hooks?.onAccepted?.()
+          return { ok: existing.delivery !== 'no-reply', accepted: true, messageId }
+        }
+        return deliver(botId, messageId, true, hooks)
+      }
+      const agentId = input.agentId ?? bot.selectedAgentId
+      const message: ChatMessage = {
+        id: messageId,
+        botId,
+        accountId: input.accountId,
+        ...(agentId ? { agentId } : {}),
+        role: 'user',
+        text: trimmed,
+        createdAt: Date.now(),
+        delivery: 'sending',
+        ...(input.replyToId ? { replyToId: input.replyToId } : {}),
+        ...(input.replyQuote ? { replyQuote: input.replyQuote } : {}),
+        attachments: input.attachments?.length ? input.attachments : undefined
+      }
+      set((state) => ({
+        messages: { ...state.messages, [botId]: [...(state.messages[botId] ?? []), message] }
+      }))
+      return deliver(botId, messageId, false, hooks)
     },
 
     queueMobileMessage: ({ botId, text, clientMessageId, attachments }) => {
@@ -1705,7 +1876,8 @@ export const useBotStore = create<BotHubState>()(
       await deliver(botId, messageId, true)
     },
 
-    receiveMessage: (incoming) =>
+    receiveMessage: (incoming) => {
+      let adoptedDraft: { botId: string; accountId: string; previous: string | undefined; sessionId: string } | undefined
       set((state) => {
         const targetBot = getEventBot(state.bots, incoming.accountId, incoming.conversationId, incoming.sessionId)
         if (!targetBot) return state
@@ -1720,6 +1892,9 @@ export const useBotStore = create<BotHubState>()(
         const accounts = applySettleAccountBusy(liveAccounts, state.activity, state.typing, state.bots, incoming.accountId, botId)
         const adoptSession = incoming.sessionId && incoming.sessionId !== targetBot.activeSessionId &&
           hasActiveTurnSession(botId, incoming.accountId, incoming.sessionId)
+        if (adoptSession && !targetBot.activeSessionId && incoming.sessionId) {
+          adoptedDraft = { botId, accountId: incoming.accountId, previous: targetBot.activeSessionId, sessionId: incoming.sessionId }
+        }
         const bots = adoptSession
           ? state.bots.map((b) => b.id === botId ? { ...b, activeSessionId: incoming.sessionId } : b)
           : state.bots
@@ -1737,9 +1912,14 @@ export const useBotStore = create<BotHubState>()(
         }
         const next = withIncomingReply(state, targetBot, nextList, existingIdx < 0, accounts)
         return bots === state.bots ? next : { ...next, bots }
-      }),
+      })
+      if (adoptedDraft) {
+        adoptAllocatedDraftSession(adoptedDraft.botId, adoptedDraft.accountId, adoptedDraft.previous, adoptedDraft.sessionId)
+      }
+    },
 
-    applyMessageDelta: (messageId, conversationId, accountId, text, widgets, tools, media, richWidgets, sessionId) =>
+    applyMessageDelta: (messageId, conversationId, accountId, text, widgets, tools, media, richWidgets, sessionId) => {
+      let adoptedDraft: { botId: string; accountId: string; previous: string | undefined; sessionId: string } | undefined
       set((state) => {
         const targetBot = getEventBot(state.bots, accountId, conversationId, sessionId)
         if (!targetBot) return state
@@ -1750,6 +1930,9 @@ export const useBotStore = create<BotHubState>()(
         const liveAccounts = applyAccountLive(state.accounts, accountId, 'busy', ['offline', 'error'])
         const adoptSession = sessionId && sessionId !== targetBot.activeSessionId &&
           hasActiveTurnSession(botId, accountId, sessionId)
+        if (adoptSession && !targetBot.activeSessionId && sessionId) {
+          adoptedDraft = { botId, accountId, previous: targetBot.activeSessionId, sessionId }
+        }
         const bots = adoptSession
           ? state.bots.map((b) => b.id === botId ? { ...b, activeSessionId: sessionId } : b)
           : state.bots
@@ -1780,7 +1963,11 @@ export const useBotStore = create<BotHubState>()(
         }
         const next = withIncomingReply(state, targetBot, clearNoReplyFlag([...list, message], accountId), true, liveAccounts)
         return bots === state.bots ? next : { ...next, bots }
-      }),
+      })
+      if (adoptedDraft) {
+        adoptAllocatedDraftSession(adoptedDraft.botId, adoptedDraft.accountId, adoptedDraft.previous, adoptedDraft.sessionId)
+      }
+    },
 
     setTyping: (botIdOrAccountId, isTyping) =>
       set((state) => {
@@ -1955,6 +2142,7 @@ export const useBotStore = create<BotHubState>()(
     cancelGeneration: async (botId) => {
       const bot = get().bots.find((b) => b.id === botId)
       if (!bot) return
+      await pauseBotOutboxQueue(botId, bot.activeAccountId, 'stopped')
       const selection = sessionSelections.get(botId)
       latestSessionBindingByBot.delete(botId)
       clearActiveTurnSessions(botId)
@@ -3636,6 +3824,7 @@ export const useBotStore = create<BotHubState>()(
         messages: fresh.messages,
         typing: {},
         activity: {},
+        conversationEpochs: {},
         hermesSessionErrors: {},
         chatActionErrors: {},
         replyingTo: {},
@@ -3657,8 +3846,18 @@ export const useBotStore = create<BotHubState>()(
     // Nothing is in flight after a restart; drop stale `sending`/`pending`.
     merge: (persisted, current) => {
       const restored = { ...current, ...sanitizePersisted((persisted ?? {}) as Partial<BotHubState>) }
+      const rawEpochs = restored.conversationEpochs
+      const conversationEpochs: Record<string, number> = {}
+      if (rawEpochs && typeof rawEpochs === 'object' && !Array.isArray(rawEpochs)) {
+        for (const [botId, value] of Object.entries(rawEpochs)) {
+          if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+            conversationEpochs[botId] = value
+          }
+        }
+      }
       return {
         ...restored,
+        conversationEpochs,
         webSessionOpen: restored.selectedBotId ? restored.webSessionByBot[restored.selectedBotId] === true : false
       }
     },
