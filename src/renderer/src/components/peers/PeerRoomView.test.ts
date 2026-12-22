@@ -128,7 +128,7 @@ describe('Peer group room Grok-style view and inspector', () => {
     expect(html).toContain('Dispatch bot')
     expect(html).toContain('Recall bot')
     expect(html).toContain('Revoke certificate')
-    expect(html).toContain('Attach Gemini bot')
+    expect(html).toContain('Attach bot')
     expect(html).toContain('Human messages and bots')
     expect(html).toContain('Leave room')
   })

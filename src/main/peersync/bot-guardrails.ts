@@ -2,12 +2,15 @@
  * Per-room, per-certificate limits for bot replies.
  * The window is a rolling hour of timestamped replies, not a wall-clock bucket.
  * `lastSeenAt` only moves forward, so a clock rollback cannot reopen a spent budget.
+ * A corrupt file loses the spent counts, so bot replies stay blocked for one full
+ * window (`blockedUntil`, kept on disk) instead of starting with a fresh budget.
  * Writes are debounced to one atomic file, same pattern as room transcripts.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '../jsonFile'
 import { PeerSyncError } from './errors'
+import { quarantineCorruptFile } from './quarantine'
 
 export const BOT_HOP_LIMIT = 3
 export const BOT_REPLIES_PER_HOUR = 10
@@ -46,6 +49,7 @@ export class BotGuardrails {
   private readonly hourlyBytes: number
   private buckets: Bucket[] = []
   private lastSeenAt = 0
+  private blockedUntil = 0
   private dirty = false
   private timer: ReturnType<typeof setTimeout> | null = null
 
@@ -69,6 +73,9 @@ export class BotGuardrails {
       throw new PeerSyncError('room-forbidden', 'Bot reply size is invalid')
     }
     if (bytes > this.replyBytes) throw new PeerSyncError('room-forbidden', 'Bot reply is over the byte budget')
+    if (this.observe() < this.blockedUntil) {
+      throw new PeerSyncError('room-forbidden', 'Bot reply limits were damaged and reset. Bots can reply again within an hour')
+    }
     const replies = this.active(roomId, certId)
     if (replies.length >= this.repliesPerHour) {
       throw new PeerSyncError('room-forbidden', 'Bot reply rate is over the limit')
@@ -103,7 +110,12 @@ export class BotGuardrails {
       at: reply.at,
       bytes: reply.bytes
     })))
-    writeJsonAtomic(this.path, { version: 2, lastSeenAt: this.lastSeenAt, entries }, 0o600)
+    writeJsonAtomic(this.path, {
+      version: 2,
+      lastSeenAt: this.lastSeenAt,
+      ...(this.blockedUntil > this.lastSeenAt ? { blockedUntil: this.blockedUntil } : {}),
+      entries
+    }, 0o600)
     this.dirty = false
   }
 
@@ -119,6 +131,13 @@ export class BotGuardrails {
     const created: Bucket = { roomId, certId, replies: [] }
     this.buckets.push(created)
     return created
+  }
+
+  /** Fail closed after corruption. Written at once so a restart cannot skip the wait. */
+  private blockOneWindow(): void {
+    this.blockedUntil = this.observe() + HOUR_MS
+    this.dirty = true
+    this.flush()
   }
 
   /** Advance the monotonic clock. A rolled-back `now` does not move `lastSeenAt` backward. */
@@ -152,27 +171,42 @@ export class BotGuardrails {
       raw = JSON.parse(readFileSync(this.path, 'utf8')) as unknown
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-      throw new PeerSyncError('store-corrupt', 'Bot guardrail store is unreadable', { cause: error })
-    }
-    if (!isRecord(raw)) throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
-    if (raw.version === 2) {
-      if (typeof raw.lastSeenAt !== 'number' || !Array.isArray(raw.entries)) {
-        throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
-      }
-      this.lastSeenAt = raw.lastSeenAt
-      for (const item of raw.entries) this.remember(parseEntry(item))
+      quarantineCorruptFile(this.path, error)
+      this.blockOneWindow()
       return
     }
-    if (raw.version !== 1 || !Array.isArray(raw.buckets)) {
-      throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
-    }
-    for (const item of raw.buckets) {
-      const bucket = parseLegacy(item)
-      const at = bucket.hour * HOUR_MS
-      for (let index = 0; index < bucket.replies; index += 1) {
-        this.remember({ roomId: bucket.roomId, certId: bucket.certId, at, bytes: index === 0 ? bucket.bytes : 0 })
+    try {
+      if (!isRecord(raw)) throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
+      if (raw.version === 2) {
+        if (typeof raw.lastSeenAt !== 'number' || !Array.isArray(raw.entries)) {
+          throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
+        }
+        if (raw.blockedUntil !== undefined && !Number.isSafeInteger(raw.blockedUntil)) {
+          throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
+        }
+        this.lastSeenAt = raw.lastSeenAt
+        this.blockedUntil = typeof raw.blockedUntil === 'number'
+          ? Math.min(raw.blockedUntil, raw.lastSeenAt + HOUR_MS)
+          : 0
+        for (const item of raw.entries) this.remember(parseEntry(item))
+        return
       }
-      if (at > this.lastSeenAt) this.lastSeenAt = at
+      if (raw.version !== 1 || !Array.isArray(raw.buckets)) {
+        throw new PeerSyncError('store-corrupt', 'Bot guardrail store is invalid')
+      }
+      for (const item of raw.buckets) {
+        const bucket = parseLegacy(item)
+        const at = bucket.hour * HOUR_MS
+        for (let index = 0; index < bucket.replies; index += 1) {
+          this.remember({ roomId: bucket.roomId, certId: bucket.certId, at, bytes: index === 0 ? bucket.bytes : 0 })
+        }
+        if (at > this.lastSeenAt) this.lastSeenAt = at
+      }
+    } catch (error) {
+      this.buckets = []
+      this.lastSeenAt = 0
+      quarantineCorruptFile(this.path, error)
+      this.blockOneWindow()
     }
   }
 

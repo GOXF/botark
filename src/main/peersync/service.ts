@@ -15,7 +15,8 @@ import { RelayConfigStore, type RelayStateView } from './relay-config'
 import { normalizeRelayUrl } from './relay/url'
 import { PEER_SOCKET_OPEN, type PeerSocket } from './socket'
 import { MOBILE_SYNC_PORT, assertDialableAddress } from './endpoints'
-import { acceptRemoteTrigger, runIsolatedDispatch } from './bot-runner'
+import { acceptRemoteTrigger, ISOLATED_DISPATCH_TIMEOUT_MS, runIsolatedDispatch } from './bot-runner'
+import { createIsolatedModel, DEFAULT_ISOLATED_PLATFORM, isolatedAdapterReason } from './isolated-adapters'
 import { BotCertStore } from './bot-cert-store'
 import { BotGuardrails } from './bot-guardrails'
 import { decodeFrame, decodeHeader, encodeFrame, encodeUtf8, hasLoneSurrogate, isBotFrame, type PeerFrame } from './envelope'
@@ -80,8 +81,10 @@ export interface PeerSyncServiceOptions {
   onInbound?: (message: PeerInbound) => void
   /** Local Decision Inbox card. Must not throw into the dispatch path. */
   onBotApproval?: (approval: PeerBotApprovalView) => void
-  /** Test hook. Production uses one stateless Gemini call. */
-  completeIsolated?: (accountId: string, prompt: string) => Promise<string>
+  /** Test hook. Production uses one isolated adapter completion. */
+  completeIsolated?: (accountId: string, prompt: string, signal: AbortSignal) => Promise<string>
+  /** Isolated bot dispatch timeout. Production defaults to two minutes. */
+  isolatedDispatchTimeoutMs?: number
   /** Test hook. Production reads `socket.bufferedAmount`. */
   bufferedAmount?: () => number
   /** TCP and WebSocket handshake limit. Aborted by `stop()`. */
@@ -115,6 +118,18 @@ interface Link {
   via: 'direct' | 'relay'
 }
 
+const REDIAL_MAX_MS = 2_000
+const DIRECT_UPGRADE_MAX_MS = 5 * 60_000
+
+/**
+ * A disconnected peer is retried quickly. A peer that already works over the
+ * relay only needs an occasional direct probe, so that delay doubles to five minutes.
+ */
+export function redialDelayMs(attempt: number, overRelay: boolean): number {
+  if (overRelay && attempt > 0) return Math.min(DIRECT_UPGRADE_MAX_MS, 1_000 * 2 ** attempt)
+  return Math.min(REDIAL_MAX_MS, 40 + attempt * 80)
+}
+
 export class PeerSyncService {
   private readonly files: PeerFiles
   private readonly store: PeerStore
@@ -124,6 +139,8 @@ export class PeerSyncService {
   private readonly pendingAccept = new Set<string>()
   private readonly dialing = new Set<string>()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
+  /** At most one pending redial per peer. */
+  private readonly redialTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly backpressureTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Sockets still inside pairing or reconnect, inbound and outbound. */
   private readonly handshakes = new Set<PeerSocket>()
@@ -141,8 +158,12 @@ export class PeerSyncService {
   private readonly certs: BotCertStore
   private readonly guardrails: BotGuardrails
   private readonly approvals: OutboundApprovalGate
+  private readonly inflightDispatch = new Set<string>()
+  private dispatchAbort = new AbortController()
   /** Serializes start and stop so an older stop cannot clear a newer listener. */
   private gate: Promise<unknown> = Promise.resolve()
+  /** Serializes relay start/stop so a reconnect cannot leave two clients. */
+  private relayGate: Promise<unknown> = Promise.resolve()
   private generation = 0
   private dialAbort = new AbortController()
   private http: HttpServer[] = []
@@ -283,13 +304,13 @@ export class PeerSyncService {
 
   setRelay(enabled: boolean, url: string | null): PeerSyncStateView {
     this.relayStore.save(enabled, url)
-    if (this.running) void this.syncRelay().catch(() => undefined)
+    if (this.running) void this.enqueueRelay(() => this.syncRelay()).catch(() => undefined)
     return this.publish()
   }
 
   clearRelay(): PeerSyncStateView {
     this.relayStore.clear()
-    if (this.running) void this.syncRelay().catch(() => undefined)
+    if (this.running) void this.enqueueRelay(() => this.syncRelay()).catch(() => undefined)
     return this.publish()
   }
 
@@ -304,6 +325,12 @@ export class PeerSyncService {
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = this.gate.then(task, task)
     this.gate = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private enqueueRelay<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.relayGate.then(task, task)
+    this.relayGate = run.then(() => undefined, () => undefined)
     return run
   }
 
@@ -352,7 +379,8 @@ export class PeerSyncService {
     this.port = hosts.length > 0 ? port : null
     this.hosts = hosts
     this.running = true
-    await this.syncRelay()
+    this.dispatchAbort = new AbortController()
+    await this.enqueueRelay(() => this.syncRelay())
     for (const peer of this.store.listPeers()) {
       if (peer.status === 'revoked') continue
       if (this.options.identity.peerId < peer.peerId) void this.dialPeer(peer.peerId).catch(() => undefined)
@@ -363,13 +391,16 @@ export class PeerSyncService {
   private async shutdown(): Promise<PeerSyncStateView> {
     const generation = ++this.generation
     this.running = false
-    await this.stopRelay()
+    this.dispatchAbort.abort()
+    this.inflightDispatch.clear()
+    await this.enqueueRelay(() => this.stopRelay())
     this.dialAbort.abort()
     this.dialAbort = new AbortController()
     this.admission.reset()
     this.dropInvite()
     for (const timer of this.timers) clearTimeout(timer)
     this.timers.clear()
+    this.redialTimers.clear()
     this.backpressureTimers.clear()
     for (const ws of this.handshakes) terminateQuietly(ws)
     this.handshakes.clear()
@@ -527,7 +558,7 @@ export class PeerSyncService {
     return { id }
   }
 
-  attachBot(roomId: string, displayName: string, accountId: string): { certId: string; botRef: string; admitted: boolean } {
+  attachBot(roomId: string, displayName: string, accountId: string, platformId: string = DEFAULT_ISOLATED_PLATFORM): { certId: string; botRef: string; admitted: boolean } {
     const view = this.rooms.snapshot().rooms.find((room) => room.roomId === roomId)
     if (!view || view.left || view.conflict) throw new PeerSyncError('room-forbidden', 'That room cannot take a bot')
     this.rooms.assertBotSlot(roomId, this.options.identity.peerId)
@@ -537,6 +568,7 @@ export class PeerSyncService {
       ownerKey: this.options.identity.signingKeyObject(),
       displayName,
       accountId,
+      platformId,
       now: this.now()
     })
     this.rooms.publishCert(issued.cert, issued.sig)
@@ -558,7 +590,7 @@ export class PeerSyncService {
 
   /**
    * Local owner only. A remote mention does not reach this method.
-   * The model call is one isolated Gemini turn. The reply waits for approval.
+   * The model call is one isolated adapter turn. The reply waits for approval.
    */
   async dispatchBot(roomId: string, certId: string): Promise<{ approvalId: string }> {
     if (acceptRemoteTrigger('') !== false) throw new PeerSyncError('room-forbidden', 'Remote text cannot start a bot run')
@@ -566,34 +598,50 @@ export class PeerSyncService {
     if (!local || local.cert.roomId !== roomId || local.cert.ownerPeerId !== this.options.identity.peerId) {
       throw new PeerSyncError('room-forbidden', 'That bot is not on this desktop')
     }
+    const unsupported = isolatedAdapterReason(local.platformId)
+    if (unsupported) throw new PeerSyncError('unsupported', unsupported)
     const view = this.rooms.snapshot().rooms.find((room) => room.roomId === roomId)
     if (!view || view.left || view.conflict) throw new PeerSyncError('room-forbidden', 'That room cannot dispatch')
     if (!view.bots.some((bot) => bot.certId === certId)) throw new PeerSyncError('room-forbidden', 'Bot is not on the roster')
+    const inflightKey = `${roomId}\0${certId}`
+    if (this.inflightDispatch.has(inflightKey)) throw new PeerSyncError('room-forbidden', 'That bot is already running')
     const started = this.rooms.botDispatchState(roomId, certId)
     this.guardrails.assert(roomId, certId, started.hop, 0)
-    const text = await runIsolatedDispatch({
-      roomId,
-      messages: this.rooms.promptMessages(roomId),
-      model: { complete: (prompt) => this.completeIsolated(local.accountId, prompt) }
-    })
-    const ready = this.rooms.botDispatchState(roomId, certId)
-    const bytes = Buffer.byteLength(text, 'utf8')
-    this.guardrails.assert(roomId, certId, ready.hop, bytes)
-    const approval = this.approvals.create({
-      roomId,
-      rosterEpoch: ready.epoch,
-      certId,
-      displayName: local.cert.displayName,
-      body: text,
-      hop: ready.hop
-    })
+    this.inflightDispatch.add(inflightKey)
+    const signal = this.dispatchAbort.signal
     try {
-      this.options.onBotApproval?.(approval)
-    } catch {
-      /* A notification failure must not drop the local approval. */
+      const text = await runIsolatedDispatch({
+        roomId,
+        messages: this.rooms.promptMessages(roomId),
+        timeoutMs: this.options.isolatedDispatchTimeoutMs ?? ISOLATED_DISPATCH_TIMEOUT_MS,
+        signal,
+        model: { complete: (prompt, runSignal) => this.completeIsolated(local.platformId, local.accountId, prompt, runSignal) }
+      })
+      if (signal.aborted) throw new PeerSyncError('room-forbidden', 'Bot dispatch was cancelled')
+      const ready = this.rooms.botDispatchState(roomId, certId)
+      const bytes = Buffer.byteLength(text, 'utf8')
+      this.guardrails.assert(roomId, certId, ready.hop, bytes)
+      const approval = this.approvals.create({
+        roomId,
+        rosterEpoch: ready.epoch,
+        certId,
+        displayName: local.cert.displayName,
+        body: text,
+        hop: ready.hop
+      })
+      try {
+        this.options.onBotApproval?.(approval)
+      } catch {
+        /* A notification failure must not drop the local approval. */
+      }
+      this.publish()
+      return { approvalId: approval.approvalId }
+    } catch (error) {
+      this.publish()
+      throw error instanceof Error ? error : new PeerSyncError('room-forbidden', 'Bot dispatch failed')
+    } finally {
+      this.inflightDispatch.delete(inflightKey)
     }
-    this.publish()
-    return { approvalId: approval.approvalId }
   }
 
   approveBot(binding: ApprovalBinding): { id: string } {
@@ -648,9 +696,9 @@ export class PeerSyncService {
     return this.publish()
   }
 
-  private completeIsolated(accountId: string, prompt: string): Promise<string> {
-    if (this.options.completeIsolated) return this.options.completeIsolated(accountId, prompt)
-    return import('../gemini/geminiClient').then((mod) => mod.isolatedGeminiComplete(accountId, prompt))
+  private completeIsolated(platformId: string, accountId: string, prompt: string, signal: AbortSignal): Promise<string> {
+    if (this.options.completeIsolated) return this.options.completeIsolated(accountId, prompt, signal)
+    return createIsolatedModel(platformId, accountId).complete(prompt, signal)
   }
 
   send(peerId: string, body: string): { id: string } {
@@ -840,7 +888,9 @@ export class PeerSyncService {
   }
 
   private async dialPeer(peerId: string): Promise<void> {
-    if (this.dialing.has(peerId) || this.links.has(peerId)) return
+    if (this.dialing.has(peerId)) return
+    const current = this.links.get(peerId)
+    if (current?.via === 'direct') return
     const peer = this.store.getPeer(peerId)
     if (!peer || peer.status === 'revoked') return
     if (peer.endpoints.length === 0 && !this.relayReady() && !this.peerRelayHints.has(peerId)) return
@@ -905,6 +955,7 @@ export class PeerSyncService {
           last = error
         }
       }
+      if (this.links.get(peerId)?.via === 'relay') return
       if ((this.relayReady() || this.peerRelayHints.has(peerId)) && this.relayInitiator(peerId)) {
         try {
           await this.dialPeerViaRelay(peerId, staticKey, signPub)
@@ -950,7 +1001,7 @@ export class PeerSyncService {
       socket.off('close', finish)
       socket.off('error', finish)
       const frames = new FrameQueue(ws)
-      void this.handshake(ws, frames, 'direct').finally(finish)
+      void this.handshake(ws, frames, 'direct').finally(finish).catch(() => undefined)
     })
   }
 
@@ -1075,6 +1126,13 @@ export class PeerSyncService {
 
   private remember(open: OpenSession): void {
     this.files.setSas(open.peerId, open.sas)
+    const peer = this.store.getPeer(open.peerId)
+    if (!peer || peer.status !== 'paired' || open.remoteEndpoints.length === 0) return
+    try {
+      this.store.updateEndpoints(open.peerId, open.remoteEndpoints, this.now())
+    } catch {
+      /* keep the previous hints if the handshake advertised an unusable address */
+    }
   }
 
   private adopt(
@@ -1139,6 +1197,7 @@ export class PeerSyncService {
       return
     }
     this.flush(open.peerId)
+    if (via === 'relay') this.scheduleRedial(open.peerId)
     this.publish()
   }
 
@@ -1518,21 +1577,35 @@ export class PeerSyncService {
 
   private scheduleRedial(peerId: string, attempt = 0): void {
     if (!this.running) return
-    const delay = Math.min(2000, 40 + attempt * 80) + Math.floor(Math.random() * 60)
+    const pending = this.redialTimers.get(peerId)
+    if (pending) {
+      clearTimeout(pending)
+      this.timers.delete(pending)
+    }
+    const delay = redialDelayMs(attempt, this.links.get(peerId)?.via === 'relay') + Math.floor(Math.random() * 60)
     const timer = setTimeout(() => {
       this.timers.delete(timer)
-      if (!this.running || this.links.has(peerId)) return
+      if (this.redialTimers.get(peerId) === timer) this.redialTimers.delete(peerId)
+      if (!this.running || this.links.get(peerId)?.via === 'direct') return
       const peer = this.store.getPeer(peerId)
       if (!peer || peer.status === 'revoked') return
       if (!this.relayInitiator(peerId) && this.relayReady() && peer.endpoints.length === 0) {
         this.scheduleRedial(peerId, attempt + 1)
         return
       }
-      void this.dialPeer(peerId).then(() => this.flush(peerId)).catch(() => {
-        if (this.running && !this.links.has(peerId)) this.scheduleRedial(peerId, attempt + 1)
-      })
+      // A link adopted or dropped during the dial has already scheduled its own retry.
+      const again = () => {
+        if (this.running && this.links.get(peerId)?.via !== 'direct' && !this.redialTimers.has(peerId)) {
+          this.scheduleRedial(peerId, attempt + 1)
+        }
+      }
+      void this.dialPeer(peerId).then(() => {
+        this.flush(peerId)
+        again()
+      }).catch(again)
     }, delay)
     this.timers.add(timer)
+    this.redialTimers.set(peerId, timer)
   }
 
   private redialRelayPeers(): void {
@@ -1554,7 +1627,7 @@ export class PeerSyncService {
     this.relayInbound.set(from, socket)
     const frames = new FrameQueue(socket)
     socket.deliver(payload)
-    void this.handshake(socket, frames, 'relay').finally(() => {
+    void this.handshake(socket, frames, 'relay').catch(() => undefined).finally(() => {
       if (this.relayInbound.get(from) === socket) this.relayInbound.delete(from)
     })
   }
