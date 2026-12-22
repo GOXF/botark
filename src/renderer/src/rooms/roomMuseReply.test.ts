@@ -5,6 +5,7 @@ import type { MuseMainEvent } from '@shared/ipc'
 import { useBotStore } from '@/store/botStore'
 import type { Bot, BotAccount } from '@/types'
 import { deriveRoomTasks } from '@/workspace/roomTasks'
+import * as roomModel from './model'
 import type { CollabRoom, RoomMember } from './model'
 import { flushRoomPersistence, stopRoom, submitBrief, useRooms } from './roomStore'
 
@@ -420,7 +421,7 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     expect(posts[0]!.text).not.toContain('<event-ref')
   })
 
-  it('cleans 300 live-preview stream deltas of a growing 35 KB markdown reply within a tight budget', async () => {
+  it('cleans 300 live-preview stream deltas of a growing 35 KB markdown reply byte-for-byte via the fast path', async () => {
     const parts: string[] = []
     for (let i = 0; i < 80; i++) {
       parts.push(
@@ -449,6 +450,7 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
         return pending.promise
       }
     })
+    const cleanSpy = vi.spyOn(roomModel, 'cleanRoomReplyText')
 
     const run = submitBrief(room.id, '@Muse review this')
     await vi.waitFor(() => expect(request).toBeDefined())
@@ -462,17 +464,25 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     }
 
     const frames = 300
-    const start = performance.now()
+    const expected: string[] = []
+    const outputs: Array<string | undefined> = []
     for (let i = 1; i <= frames; i++) {
+      const text = full.slice(0, Math.ceil((full.length * i) / frames))
+      expect(roomModel.canFastPathCleanRoomReplyText(text)).toBe(true)
+      expected.push(text.trim())
       emitMuseStream({
         type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
-        sessionId: 'sess_muse', messageId: 'muse_native_live', text: full.slice(0, Math.ceil((full.length * i) / frames)), done: false
+        sessionId: 'sess_muse', messageId: 'muse_native_live', text, done: false
       })
+      outputs.push(useRooms.getState().liveReplies[room.id]?.text)
     }
-    const elapsed = performance.now() - start
+
+    expect(outputs).toEqual(expected)
     expect(useRooms.getState().liveReplies[room.id]?.text).toBe(full)
-    // Before the fast path this rebuilt ~5.2 MB of prose one char at a time (~35–45 ms).
-    expect(elapsed).toBeLessThan(15)
+    expect(cleanSpy).toHaveBeenCalledTimes(20 + frames)
+    // Production-mode timing budgets live in scripts/bench/room-reply-clean.bench.test.ts
+    // (run by scripts/bench/compare.mjs); wall-clock or ratio budgets flake under
+    // parallel Vitest workers on shared CI runners, so unit tests stay deterministic.
 
     stopRoom(room.id)
     pending.resolve({ messageId: 'out_1', acceptedAt: Date.now(), sessionId: 'sess_muse' })
