@@ -26,7 +26,10 @@ const basePeerState: PeerSyncStateView = {
   }],
   transcripts: {},
   rooms: [],
-  roomTranscripts: {}
+  roomTranscripts: {},
+  localBots: [],
+  pendingBots: [],
+  botApprovals: []
 }
 let peerState: PeerSyncStateView = basePeerState
 
