@@ -11,6 +11,7 @@ import { isSupersededTurnError, SEND_HARD_TIMEOUT_MS, SEND_TIMEOUT_TEXT, SendTim
 import type { Bot } from '@/types'
 import {
   classifyRoomReply,
+  cleanRoomReplyText,
   freshRoomSession,
   isFinal,
   isHumanRoomMessage,
@@ -919,7 +920,10 @@ type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 's
 
 function collectRoomReply(incoming: Iterable<RoomIncomingReply>, member: RoomMember, sessionId?: string) {
   const messages = [...incoming]
-  const text = messages.filter((m) => m.text.trim()).map((m) => m.text).join('\n\n')
+  // Clean each bubble separately (linear scan, code-aware) so the cleaned tail
+  // bubble computed in buildReply always matches the tail of this joined text.
+  const bubbles = messages.filter((m) => m.text.trim()).map((m) => cleanRoomReplyText(m.text))
+  const text = bubbles.filter((b) => b !== '').join('\n\n')
   const media = [...new Map(messages.flatMap((m) => (m.media ?? []).map((part) => [part.path, part] as const))).values()]
   const sourceMessage = messages.find((m) => m.media?.length ||
     (member.platform === 'grok' && /grok(?:att|store|doc):\/\//i.test(m.text)))
@@ -1029,9 +1033,21 @@ async function memberReply(
     const reply = collectRoomReply(incoming, member, finalSessionId)
     if (!reply.text && !reply.media.length) return undefined
     // Interpret a final marker from its own bubble while retaining earlier replies.
-    const tail = incoming.findLast((message) => message.text.trim())?.text
+    // finalBubble is the *cleaned* tail bubble: collectRoomReply cleans each
+    // bubble with the same function, so its length always matches the tail of
+    // reply.text (the raw tail can be longer once tags/blank lines are stripped,
+    // which previously chopped earlier bubbles and leaked raw protocol tags).
+    // The tail is the last non-empty *cleaned* bubble: a trailing
+    // protocol-only bubble (e.g. a lone <event-ref ... />) is raw-nonblank
+    // but cleans to '', and testing that raw tail with isFinal would miss a
+    // [FINAL] marker on the real last bubble, leaving the round open.
+    let cleanedTail: string | undefined
+    for (let idx = incoming.length - 1; idx >= 0; idx--) {
+      const cleaned = cleanRoomReplyText(incoming[idx]!.text)
+      if (cleaned) { cleanedTail = cleaned; break }
+    }
     const finalBubble = (member.platform === 'grok' || member.platform === 'meta-muse') &&
-      tail && isFinal(tail) && !isFinal(reply.text) ? tail : undefined
+      cleanedTail && isFinal(cleanedTail) && !isFinal(reply.text) ? cleanedTail : undefined
     const sessionRotated = Boolean(requestedSessionId && finalSessionId && finalSessionId !== requestedSessionId)
     return { ...reply, finalBubble, sessionId: finalSessionId, hermesSessionKey, sessionRotated }
   }
@@ -1505,13 +1521,16 @@ async function runRoomLoop(
       if (!latest) break
       const latestLimit = effectiveLimit(latest)
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
-      const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0)
+      // Only slice by finalBubble when it is verifiably the tail of reply.text.
+      const finalBubble = reply.finalBubble && reply.text.endsWith(reply.finalBubble)
+        ? reply.finalBubble : undefined
+      const classified = classifyRoomReply(finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0)
       const currentMembers = new Map(latest.members.map((m) => [m.botId, m]))
       const targets = classified.kind === 'post' ? classified.botIds : []
       const done = classified.kind === 'final'
       const toolRequest = classified.kind === 'tool'
-      const postText = reply.finalBubble
-        ? [done ? '[FINAL]' : '', reply.text.slice(0, -reply.finalBubble.length).trimEnd(),
+      const postText = finalBubble
+        ? [done ? '[FINAL]' : '', reply.text.slice(0, -finalBubble.length).trimEnd(),
             done ? stripFinalPrefix(classified.text) : classified.text].filter(Boolean).join('\n\n')
         : classified.text
       const post: RoomMessage = {

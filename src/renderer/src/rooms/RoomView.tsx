@@ -1,4 +1,10 @@
 import { desktopCopy, desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
+import {
+  MAX_ATTACHMENT_FILE_BYTES,
+  MAX_ROOM_REFERENCES,
+  prepareTextAttachments,
+  type AttachmentSkipReason
+} from './roomAttachments'
 import { roomDisplayTitle } from './roomTitle'
 import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -12,6 +18,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Paperclip,
   Pin,
   PinOff,
   Plus,
@@ -741,6 +748,36 @@ export function RoomView({ id }: { id: string }) {
 
   const [text, setText] = useState('')
   const [references, setReferences] = useState<RoomReference[]>([])
+  const [readingFiles, setReadingFiles] = useState(false)
+  const [attachFeedback, setAttachFeedback] = useState<string[]>([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const attachmentSkipMessage = (reason: AttachmentSkipReason): string => {
+    switch (reason) {
+      case 'too-large': return t('File exceeds {limit} MB', { limit: MAX_ATTACHMENT_FILE_BYTES / 1_000_000 })
+      case 'empty': return t('Empty file')
+      case 'binary': return t('File is not a text file')
+      case 'read-failed': return t('Could not read file')
+      case 'too-many': return t('Too many files')
+    }
+  }
+  const onPickFiles = async (files: FileList | null): Promise<void> => {
+    if (!files || readingFiles) return
+    setReadingFiles(true)
+    try {
+      const { added, skipped } = await prepareTextAttachments(Array.from(files), references.length)
+      if (added.length) {
+        setReferences((prev) => [...prev, ...added].slice(0, MAX_ROOM_REFERENCES))
+        requestAnimationFrame(() => {
+          resize()
+          textareaRef.current?.focus()
+        })
+      }
+      // Nothing is dropped silently: every skipped file is surfaced by name.
+      setAttachFeedback(skipped.map((s) => `${s.name}: ${attachmentSkipMessage(s.reason)}`))
+    } finally {
+      setReadingFiles(false)
+    }
+  }
   const [multiline, setMultiline] = useState(false)
   const [mentionCursor, setMentionCursor] = useState(0)
   const transcriptRef = useRef<HTMLDivElement>(null)
@@ -837,12 +874,15 @@ export function RoomView({ id }: { id: string }) {
   const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, recipient, mentionCandidates.length > 0)
   if (!room) return <CreateRoom />
 
-  const canSend = Boolean(text.trim() || references.length)
+  // Sending is gated while attachment files are still being read, so a brief
+  // can never go out without a file that then resurrects into the next draft.
+  const canSend = !readingFiles && Boolean(text.trim() || references.length)
   const submit = () => {
     if (!canSend) return
     void submitBrief(id, text, { references })
     setText('')
     setReferences([])
+    setAttachFeedback([])
     setMentionCursor(0)
   }
 
@@ -1146,7 +1186,29 @@ export function RoomView({ id }: { id: string }) {
                 setReferences((prev) => prev.filter((_, i) => i !== index))
               } />
             )}
+            {attachFeedback.length > 0 && (
+              <ul role="alert" className="grid gap-0.5 px-1 pt-1 text-[12px] text-status-error">
+                {attachFeedback.map((line, index) => (
+                  <li key={index} className="break-words">{line}</li>
+                ))}
+              </ul>
+            )}
             <div className="flex items-end gap-0.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.yml,.yaml,.toml,text/plain"
+                className="hidden"
+                onChange={(e) => { void onPickFiles(e.target.files); e.target.value = '' }}
+              />
+              <IconButton
+                label={t('Attach text files')}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip className="size-4" />
+              </IconButton>
+
               <IconButton
                 label={desktopCopy("提及成员 (@)", "Mention members (@)")}
                 onClick={() => {
