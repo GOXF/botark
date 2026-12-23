@@ -49,8 +49,8 @@ describe('决定', () => {
   })
   it('最近决定新的在前，最多 5 条；已更新时间取最晚', () => {
     const decisions = Array.from({ length: 7 }, (_, i) => ({ id: `d${i}`, text: `决定${i}`, at: i + 10 }))
-    expect(recentDecisions({ decisions }).map((d) => d.id)).toEqual(['d6', 'd5', 'd4', 'd3', 'd2'])
-    expect(memoryUpdatedAt({ state: { text: 'x', updatedAt: 99 }, decisions })).toBe(99)
+    expect(recentDecisions({ recordedDecisions: decisions }).map((d) => d.id)).toEqual(['d6', 'd5', 'd4', 'd3', 'd2'])
+    expect(memoryUpdatedAt({ state: { text: 'x', updatedAt: 99 }, recordedDecisions: decisions })).toBe(99)
     expect(memoryUpdatedAt(undefined)).toBe(0)
   })
   it('「已更新 HH:mm」，不是今天带日期', () => {
@@ -64,7 +64,7 @@ describe('决定', () => {
 describe('查群记忆的灰字', () => {
   const room = {
     messages: [{ id: 'm1', author: 'User', text: '发布时间定在 12 月 9 日' }, { id: 'm2', author: 'A', authorBotId: 'a', text: '发布时间写北京时间' }],
-    memory: { decisions: [{ id: 'd1', text: '时间写北京时间', at: 1 }] }
+    memory: { recordedDecisions: [{ id: 'd1', text: '时间写北京时间', at: 1 }] }
   } as Pick<CollabRoom, 'messages' | 'memory'>
   const member = { name: '审稿' } as RoomMember
   it('按效果图写「@审稿 查了群记忆：「发布时间」· 2 条」', () => {
@@ -96,24 +96,26 @@ describe('记为决定、编辑保存（写回 room.memory）', () => {
       { id: 'm1', author: '码农', authorBotId: 'b1', text: '那就改用灰度发布，先放 10%。' },
       { id: 'm2', author: 'BotArk', notice: true, text: '提示' }
     ],
-    memory: { state: { text: '目标：上线', updatedAt: 1 }, decisions: [{ id: 'd0', text: '旧决定', at: 1 }] }
+    // 旧 GOXF 格式（decisions = 记为决定）：读入时迁到 recordedDecisions。
+    memory: { state: { text: '目标：上线', updatedAt: 1 }, decisions: [{ id: 'd0', text: '旧决定', at: 1 }] } as unknown as CollabRoom['memory']
   })
   const roomNow = () => useRooms.getState().rooms[0]!
   it('追加摘要、作者和来源；同一条只记一次；提示消息不记', () => {
     useRooms.setState({ rooms: [base()] })
     expect(recordDecisionFromMessage('r1', 'm1', 50)).toBe('added')
-    const d = roomNow().memory!.decisions!.at(-1)!
+    const d = roomNow().memory!.recordedDecisions!.at(-1)!
     expect(d).toMatchObject({ text: '那就改用灰度发布，先放 10%。', by: '码农', sourceId: 'm1', at: 50 })
     expect(recordDecisionFromMessage('r1', 'm1')).toBe('exists')
     expect(recordDecisionFromMessage('r1', 'm2')).toBe('empty')
-    expect(roomNow().memory!.decisions!.length).toBe(2)
+    expect(roomNow().memory!.recordedDecisions!.length).toBe(2)
   })
   it('编辑保存：覆盖状态卡、删除勾掉的决定；文字没变时不改更新时间', () => {
     useRooms.setState({ rooms: [base()] })
     saveRoomMemoryEdit('r1', '目标：上线', [], 77)
     expect(roomNow().memory!.state!.updatedAt).toBe(1)
     saveRoomMemoryEdit('r1', '目标：上线\n待办：@运维 确认窗口', ['d0'], 88)
-    expect(roomNow().memory).toEqual({ state: { text: '目标：上线\n待办：@运维 确认窗口', updatedAt: 88 } })
+    expect(roomNow().memory).toMatchObject({ state: { text: '目标：上线\n待办：@运维 确认窗口', updatedAt: 88 } })
+    expect(roomNow().memory!.recordedDecisions).toBeUndefined()
     saveRoomMemoryEdit('r1', '', [], 99)
     expect(roomNow().memory).toBeUndefined()
   })

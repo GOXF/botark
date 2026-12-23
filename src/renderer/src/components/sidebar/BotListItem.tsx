@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn'
 import { useShallow } from 'zustand/react/shallow'
 import { previewTextSnippet } from '@/lib/format'
 import { useOverlayLock } from '@/lib/overlay'
+import { isGroupChatBot } from '@/lib/sidebarSections'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { leafBot, leaves } from '@/lib/paneTree'
@@ -18,8 +19,11 @@ import { useHarkQuotaWatch } from '@/lib/harkQuota'
 import { useHarkWork } from '@/services/harkWork'
 import type { Bot, BotActivity, ChatMessage } from '@/types'
 import { t } from '@/lib/i18n'
+import type { SidebarRowLayout } from './SidebarRow'
 
-export type BotRowLayout = 'expanded' | 'pinned' | 'collapsed'
+// Upstream #265 moved the row shell to ./SidebarRow (rooms and peer rooms use it); GOXF keeps its own bot row
+// (格N, Hark 后台工作/额度/休眠, 双击改名), sharing only the layout type.
+export type BotRowLayout = SidebarRowLayout
 
 interface BotListItemProps {
   bot: Bot
@@ -429,9 +433,11 @@ export const BotListItem = memo(function BotListItem({
             <MoreHorizontal className="size-3.5" />
           </MenuTrigger>
           <MenuContent align="start" side="bottom" className="min-w-48">
-            <MenuItem onSelect={() => togglePinBot(bot.id)}>
-              {bot.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} {bot.pinned ? t('Unpin') : t('Pin')}
-            </MenuItem>
+            {(!isGroupChatBot(bot) || bot.pinned) && (
+              <MenuItem onSelect={() => togglePinBot(bot.id)}>
+                {bot.pinned ? <PinOff aria-hidden /> : <Pin aria-hidden />} {bot.pinned ? t('Unpin') : t('Pin')}
+              </MenuItem>
+            )}
             <MenuItem
               onSelect={() => {
                 setMenuOpen(false)
@@ -443,7 +449,7 @@ export const BotListItem = memo(function BotListItem({
             <MenuItem onSelect={() => setAvatarEditorOpen(true)}>
               <Palette aria-hidden /> {t('Bot appearance')}
             </MenuItem>
-            {groups.length > 1 && (
+            {groups.length > 1 && !isGroupChatBot(bot) && (
               <>
                 <MenuSeparator />
                 <MenuLabel>{t('Move to section')}</MenuLabel>

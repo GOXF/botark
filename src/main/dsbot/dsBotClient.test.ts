@@ -23,6 +23,11 @@ vi.mock('electron', () => ({
   }
 }))
 
+vi.mock('../proxyTransport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../proxyTransport')>()
+  return { ...actual, proxyFetch: vi.fn(actual.proxyFetch) }
+})
+
 import {
   addDsBotMemory,
   answerDsBotQuestion,
@@ -30,9 +35,11 @@ import {
   createDsBotMember,
   decideDsBotApproval,
   deleteDsBotSchedule,
+  exchangeChannelTokenIfNeeded,
   forgetDsBotMemory,
   getDsBotHistory,
   getDsBotMemory,
+  getDsBotSecrets,
   getDsBotUsage,
   listDsBotModels,
   listDsBotSchedules,
@@ -41,7 +48,8 @@ import {
   probeDsBotConnection,
   sendDsBotMessage,
   setDsBotModel,
-  toggleDsBotSchedule
+  toggleDsBotSchedule,
+  writeDsBotSecret
 } from './dsBotClient'
 import {
   createDsBotNoisePrologue,
@@ -55,6 +63,7 @@ import {
   toBase64Url
 } from './dsBotNoise'
 import { clearDsBotAccount, getDsBotAccountRevision, saveDsBotAccount } from './dsBotStore'
+import { proxyFetch } from '../proxyTransport'
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) => {
@@ -75,6 +84,7 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
   let relayPort = 0
   let relayConnectionCount = 0
   let relayHandshakeDelayMs = 0
+  let relaySecretCanceled = false
   const relaySessions = new Set<{
     ws: WebSocket
     ready: boolean
@@ -368,17 +378,35 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
           }
           if (req.type !== 'rpc.request') return
           const ep = req.payload.params.endpoint
+          channelCalls.push({ endpoint: `relay:${ep}`, payload: req.payload.params.payload })
           let value: unknown = true
           if (ep === 'hello') value = { api: 1, plugin: { name: 'ds-bot', version: '0.3.9' } }
           else if (ep === 'state') {
+            const canceled = relaySecretCanceled
             value = {
               revision: 1,
               mainBotId: 'chief',
               bots: [{ id: 'chief', name: 'Chief', role: 'Relay Lead', main: true }],
               rooms: [],
               work: { bots: {}, rooms: {}, approvals: [] },
-              questions: {}
+              questions: {},
+              secrets: [{ name: 'RELAY_TOKEN', scope: 'all', purpose: 'Relay test', value: 'host-only-canary' }],
+              secretRequests: {
+                chief: [
+                  {
+                    id: 'relay_req_1',
+                    sessionId: 'sess_chief',
+                    name: 'RELAY_TOKEN',
+                    kind: 'fill',
+                    delivery: 'vault',
+                    status: canceled ? 'canceled' : 'pending',
+                    askedAt: 1
+                  }
+                ]
+              }
             }
+          } else if (ep === 'secret-cancel') {
+            relaySecretCanceled = true
           } else if (ep === 'send') {
             setTimeout(() => {
               for (const peer of relaySessions) {
@@ -424,6 +452,7 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
     cancelAllDsBotRuns('*')
     await clearDsBotAccount('*')
     channelCalls.length = 0
+    relaySecretCanceled = false
   })
 
   afterAll(async () => {
@@ -563,6 +592,48 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
     })
   })
 
+  it('routes channel token exchange through Node fetch when no proxy is set and proxyFetch when a proxy is set', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { 'set-cookie': 'dsh_session=direct_cookie; Path=/; HttpOnly' } })
+      )
+      vi.mocked(proxyFetch).mockClear()
+      const direct = await exchangeChannelTokenIfNeeded('https://dsh.example.com/?token=tok_123', undefined)
+      expect(direct).toEqual({ baseUrl: 'https://dsh.example.com', cookie: 'dsh_session=direct_cookie' })
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+      expect(fetchSpy).toHaveBeenCalledWith(
+        'https://dsh.example.com/?token=tok_123',
+        expect.objectContaining({ method: 'GET', redirect: 'manual' })
+      )
+      expect(proxyFetch).not.toHaveBeenCalled()
+
+      fetchSpy.mockClear()
+      vi.mocked(proxyFetch).mockResolvedValueOnce(
+        new Response(null, { status: 302, headers: { 'set-cookie': 'dsh_session=proxied_cookie; Path=/; HttpOnly' } })
+      )
+      const proxied = await exchangeChannelTokenIfNeeded(
+        'https://dsh.example.com/?token=tok_123',
+        'http://127.0.0.1:7890'
+      )
+      expect(proxied).toEqual({ baseUrl: 'https://dsh.example.com', cookie: 'dsh_session=proxied_cookie' })
+      expect(proxyFetch).toHaveBeenCalledTimes(1)
+      expect(proxyFetch).toHaveBeenCalledWith(
+        'http://127.0.0.1:7890',
+        'https://dsh.example.com/?token=tok_123',
+        expect.objectContaining({ method: 'GET', redirect: 'manual' })
+      )
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+      vi.mocked(proxyFetch).mockReset()
+      vi.mocked(proxyFetch).mockImplementation(async (proxyUrl, input, init, tlsOpts) => {
+        const actual = await vi.importActual<typeof import('../proxyTransport')>('../proxyTransport')
+        return actual.proxyFetch(proxyUrl, input, init, tlsOpts)
+      })
+    }
+  })
+
   it('pairs and streams end-to-end encrypted replies over DS Bot Noise_IK Relay mode', async () => {
     const accountId = 'acc_ds_relay'
     const pairingUri = `dsbot://pair?v=1&server=${encodeURIComponent(`ws://127.0.0.1:${relayPort}/v1/link`)}&host=${encodeURIComponent(hostDeviceId)}&key=${encodeURIComponent(hostKeys.publicKey)}&code=pair_valid&name=HomeMac`
@@ -597,6 +668,29 @@ describe('dsBotClient (MCP, Channel SSE, and Encrypted Relay)', () => {
       text: 'Encrypted ping'
     })
     expect(res.replyText).toBe('Encrypted reply!')
+
+    const secrets = await getDsBotSecrets(accountId)
+    expect(secrets.supported).toBe(true)
+    expect(secrets.requests[0]).toMatchObject({ id: 'relay_req_1', botName: 'Chief', status: 'pending' })
+    expect(JSON.stringify(secrets)).not.toContain('host-only-canary')
+
+    const filled = await writeDsBotSecret({
+      accountId,
+      op: 'fill',
+      requestId: 'relay_req_1',
+      value: 'RelaySecretCanary!42',
+      scope: 'bot'
+    })
+    expect(filled.ok).toBe(true)
+    expect(channelCalls).toContainEqual({
+      endpoint: 'relay:secret-set',
+      payload: { requestId: 'relay_req_1', value: 'RelaySecretCanary!42', scope: 'bot' }
+    })
+    expect(JSON.stringify(filled)).not.toContain('RelaySecretCanary!42')
+
+    const canceled = await writeDsBotSecret({ accountId, op: 'cancel', requestId: 'relay_req_1' })
+    expect(canceled.ok).toBe(true)
+    expect(canceled.ok && canceled.snapshot.requests[0]?.status).toBe('canceled')
   })
 
   it('shares a single in-flight relay connection across concurrent calls without duplicating stream deltas', async () => {

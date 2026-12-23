@@ -18,6 +18,8 @@ import { WorkspaceNavButton } from '@/components/sidebar/WorkspaceNavButton'
 import { BotList } from './BotList'
 import { usePanes } from '@/store/paneStore'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
+import { PeerList } from '@/components/peers/PeerList'
+import { PeerRoomsSection } from './PeerRoomsSection'
 
 interface SidebarProps {
   onAddBot: () => void
@@ -66,7 +68,9 @@ export function Sidebar({ onAddBot }: SidebarProps) {
                   ? 'ds-bot-accounts'
                   : selectedPlatformId === 'orca'
                     ? 'orca-accounts'
-                    : 'muse-accounts'
+                    : selectedPlatformId === 'today'
+                      ? 'today-accounts'
+                      : 'muse-accounts'
 
   // Typing while the sidebar has focus starts a search.
   const typeToSearch = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -83,7 +87,13 @@ export function Sidebar({ onAddBot }: SidebarProps) {
         <div className="drag-region h-[42px] w-full shrink-0" />
         <div className="flex min-h-0 w-full flex-1 flex-col items-center px-1.5 pt-1 pb-2">
           <WorkspaceNavButton compact />
-          {scope === 'collab' ? <><PinnedRoomsList compact /><RoomList compact fill /></> : scope === 'all' ? <><PinnedRoomsList compact /><BotList /><RoomList compact /></> : <BotList />}
+          {/* GOXF scopes; upstream PeerSync DMs sit with the conversations; group chats, local rooms and
+              PeerSync group rooms (upstream #265 lists those in the bot sections) sit under 协作. */}
+          {scope === 'collab'
+            ? <><PinnedRoomsList compact /><RoomList compact fill /><PeerRoomsSection compact /></>
+            : scope === 'all'
+              ? <><PinnedRoomsList compact /><BotList /><PeerList compact /><RoomList compact /><PeerRoomsSection compact /></>
+              : <><BotList /><PeerList compact /></>}
         </div>
         <div className="no-drag flex shrink-0 flex-col items-center gap-1.5 pb-3 pt-1">
           <IconButton
@@ -160,10 +170,15 @@ export function Sidebar({ onAddBot }: SidebarProps) {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col px-2 pt-0.5 pb-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-0.5 pb-2">
         <WorkspaceNavButton />
-        {/* GOXF: 会话 = conversations only; 协作 = groups only (expand a group to see its members' conversations). */}
-        {scope === 'collab' ? <><PinnedRoomsList /><RoomList fill /></> : scope === 'all' ? <><PinnedRoomsList /><BotList /><RoomList /></> : <BotList />}
+        {/* GOXF: 会话 = conversations only (plus upstream PeerSync DMs); 协作 = groups only: platform group chats (#230),
+            local group rooms and PeerSync group rooms (upstream #265 puts the last two in the bot sections). */}
+        {scope === 'collab'
+          ? <><PinnedRoomsList /><RoomList fill /><PeerRoomsSection /></>
+          : scope === 'all'
+            ? <><PinnedRoomsList /><BotList /><PeerList /><RoomList /><PeerRoomsSection /></>
+            : <><BotList /><PeerList /></>}
       </div>
 
       <footer className="no-drag flex shrink-0 items-center justify-between gap-1.5 border-t border-ink/[0.06] px-2.5 py-2">
@@ -187,6 +202,13 @@ export function Sidebar({ onAddBot }: SidebarProps) {
           onClick={() => setSettingsOpen(true, 'mobile-sync')}
         >
           <ArkMobileLinkSvg />
+        </IconButton>
+        <IconButton
+          round
+          label={tr("Peer sync")}
+          onClick={() => setSettingsOpen(true, 'peer-sync')}
+        >
+          <span className="text-[11px] font-semibold">P</span>
         </IconButton>
         <span className="relative shrink-0">
           <IconButton

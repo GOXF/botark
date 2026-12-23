@@ -54,13 +54,16 @@ export const PLATFORM_LABELS: Record<PlatformId, string> = {
   grok: 'Grok Bot',
   hark: 'Hark Pro',
   gemini: 'Google Gemini (API Key)',
+  qwen: 'Qwen (API Key)',
+  doubao: 'Doubao (API Key)',
   'gemini-web': 'Gemini Web',
   hermes: 'Hermes',
   antigravity: 'Antigravity',
   cue: 'Cue (Manus)',
   'ds-bot': 'DS Bot',
   external: '外部成员',
-  orca: 'Orca'
+  orca: 'Orca',
+  today: 'Today'
 }
 
 export function errorMessage(error: unknown): string {
@@ -93,7 +96,7 @@ export function useDotStoredMeta(
 
   const refresh = useCallback(async () => {
     const { settingsOpen, settingsTab } = useBotStore.getState()
-    if (cleaning.current || !settingsOpen || (settingsTab !== 'overview' && settingsTab !== 'dot-accounts')) return
+    if (cleaning.current || !settingsOpen || (settingsTab !== 'overview' && settingsTab !== 'bot-connections' && settingsTab !== 'dot-accounts')) return
     const dot = getBridge()?.dot
     if (!dot?.rpc) return
     const request = ++requestId.current
@@ -153,7 +156,7 @@ async function quickAddProxyAccount(
   }
 }
 
-type MuseProxyPool = Pick<ReturnType<typeof useProxyPool>, 'pool' | 'accountProxies' | 'refresh' | 'assignMuseProxies'>
+export type MuseProxyPool = Pick<ReturnType<typeof useProxyPool>, 'pool' | 'accountProxies' | 'refresh' | 'assignMuseProxies'>
 
 function MuseAccountsSection({
   active, accounts: museAccounts, botsByAccountId, activity, proxyPool
@@ -501,7 +504,7 @@ function DotAccountsSection({
         renameAccount(accountId, label)
         const ownerBot = botsByAccountId.get(accountId)?.[0]
         if (ownerBot && ownerBot.name.startsWith('Dot')) {
-          renameBot(ownerBot.id, `Dot · ${label}`)
+          renameBot(ownerBot.id, `Dot · ${label}`, { lock: false })
         }
         await connectAccount(accountId)
       }

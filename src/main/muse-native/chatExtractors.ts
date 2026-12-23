@@ -1,4 +1,6 @@
 import { asObj, str, trimStr } from '@shared/parse'
+import { canonicalMediaPath, isSameMediaPart, preferredMediaPath } from '@shared/mediaIdentity'
+import { buildMuseArtifactUri } from './artifacts'
 
 /** Muse wire text and identifiers must be strings before decoding. */
 function museString(value: unknown): string {
@@ -674,12 +676,12 @@ function parsePresentationWidgets(payload: Record<string, unknown>): MuseRichWid
           data['text'] ||
           data['body'] ||
           w['markdown'] ||
-          w['content'] ||
-          w['display_text']
+          w['content']
       )
       const path = museString(data['path'] || data['file_path'] || w['path']) || undefined
       const title = museString(data['title'] || data['label'] || data['filename'] || w['title']) || undefined
-      if (md.trim() || path) {
+      // Pathless file artifacts without inline document content are surfaced as downloadable file MediaParts (#166).
+      if (md.trim() || (kind !== 'artifact' && path)) {
         out.push({
           kind: 'markdown',
           widgetId,
@@ -1029,8 +1031,10 @@ export function parseToolCall(
   messageId: string,
   displayText?: string
 ): MuseToolCall | null {
-  const started = /(?:start(?:ed)?|tool_use)$/.test(eventName)
   const tool = toolDetails(payload)
+  const rawStatus = (firstField([payload, tool], 'status', 'state') ?? '').toLowerCase()
+  const started = /(?:start(?:ed)?|tool_use|progress|running|pending|queued)$/.test(eventName) ||
+    /^(?:running|working|in[ _-]progress|pending|queued|started)$/.test(rawStatus)
   const fields = [payload, tool, asObj(payload['function']), asObj(tool['function'])]
   const name = firstField(fields, 'name', 'tool_name', 'toolName') || 'tool_call'
   const toolType = firstField(fields, 'tool_type', 'toolType')
@@ -1038,7 +1042,8 @@ export function parseToolCall(
   let status: MuseToolCall['status'] = started ? 'running' : 'completed'
   if (!started) {
     const result = asObj(payload['result']) ?? {}
-    if (result['success'] === false || payload['is_error'] === true || tool['is_error'] === true) status = 'errored'
+    if (result['success'] === false || payload['is_error'] === true || tool['is_error'] === true ||
+        /^(?:failed|error(?:ed)?|cancel(?:led|ed))$/.test(rawStatus)) status = 'errored'
   }
   const summary =
     (displayText && displayText.trim()) ||
@@ -1047,13 +1052,69 @@ export function parseToolCall(
   return { id, name, toolType, status, summary }
 }
 
+export type MuseTaskStatusKind = 'subagent' | 'approval' | 'task'
+
+export interface MuseTaskStatusUpdate {
+  id: string
+  kind: MuseTaskStatusKind
+  active: boolean
+}
+
+const TASK_TERMINAL_STATUS =
+  /^(?:completed?|done|finished|succeeded|success|failed|error(?:ed)?|cancel(?:led|ed)|stopped|interrupted|aborted|expired|timed[ _-]?out|timeout|approved|allowed|denied|rejected|resolved|decided|skipped|closed)$/i
+const TASK_APPROVAL_STATUS =
+  /^(?:needs_approval|pending_user_confirmation|awaiting_approval|awaiting_confirmation|waiting_for_approval|approval_pending)$/i
+
+/** Parse `task.status` / `subagent.*` / `approval.*` updates that block post-reply settling while unfinished. */
+export function parseTaskStatus(eventName: string, payload: Record<string, unknown>): MuseTaskStatusUpdate | null {
+  const data = asObj(payload['data']) ?? {}
+  const nested = asObj(
+    payload['task'] ?? payload['subagent'] ?? payload['approval'] ??
+    data['task'] ?? data['subagent'] ?? data['approval']
+  ) ?? {}
+  const fields = [payload, nested, data]
+  const status = (firstField(fields, 'status', 'state') ?? '').trim().toLowerCase()
+  const rawKind = (firstField(fields, 'kind', 'type', 'task_type', 'taskType', 'agent_type', 'agentType') ?? '').toLowerCase()
+  const approval =
+    TASK_APPROVAL_STATUS.test(status) ||
+    /^approval[.:_]/i.test(eventName) ||
+    Boolean(asObj(payload['approval']) ?? asObj(data['approval'])) ||
+    Boolean(firstField(fields, 'approval_id', 'approvalId')) ||
+    /approval|confirmation|permission/i.test(rawKind)
+  const subagent =
+    !approval &&
+    (/^subagent[.:_]/i.test(eventName) ||
+      Boolean(asObj(payload['subagent']) ?? asObj(data['subagent'])) ||
+      Boolean(firstField(fields, 'subagent_id', 'subagentId')) ||
+      /subagent|sub_agent|child_agent/i.test(rawKind))
+  const kind: MuseTaskStatusKind = approval ? 'approval' : subagent ? 'subagent' : 'task'
+  const id = firstField(fields, 'task_id', 'taskId', 'subagent_id', 'subagentId', 'approval_id', 'approvalId', 'id', 'agent_id', 'agentId') ||
+    `${kind}:${status || eventName}`
+  let active: boolean
+  if (status) {
+    active = !TASK_TERMINAL_STATUS.test(status)
+  } else {
+    const tail = eventName.split(/[.:_]/).pop() ?? eventName
+    active = !TASK_TERMINAL_STATUS.test(tail)
+  }
+  return { id, kind, active }
+}
+
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|avif|bmp)(?:[?#].*)?$/i
+const AUDIO_VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|mkv|avi|mp3|m4a|aac|wav|ogg|oga|flac)(?:[?#].*)?$/i
 
 function isImageHint(path: string, mime?: string, explicitType?: string): boolean {
   if (explicitType && /image|photo|picture|img/i.test(explicitType)) return true
   if (mime && mime.toLowerCase().startsWith('image/')) return true
   if (/^data:image\//i.test(path)) return true
   return IMAGE_EXT_RE.test(path)
+}
+
+function isAudioVideoHint(path: string, mime?: string): boolean {
+  const m = mime?.trim().toLowerCase() || ''
+  if (m.startsWith('image/')) return false
+  if (m.startsWith('video/') || m.startsWith('audio/')) return true
+  return /^data:(?:video|audio)\//i.test(path) || AUDIO_VIDEO_EXT_RE.test(path)
 }
 
 function normalizeMediaPath(raw: string): string {
@@ -1096,24 +1157,50 @@ function extractInlineImageUri(o: Record<string, unknown>, fallbackMime?: string
 
 export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart[] {
   const out: MuseMediaPart[] = []
-  const seen = new Set<string>()
+  const byPath = new Map<string, number>()
+  const byImageId = new Map<string, number>()
+  let pushCount = 0
   const push = (kind: 'image' | 'file', rawPath: string, extra?: Partial<MuseMediaPart>) => {
     const p = normalizeMediaPath(rawPath)
-    if (!p || seen.has(p)) return
-    seen.add(p)
+    if (!p) return
+    pushCount += 1
+    const key = canonicalMediaPath(p)
+    const imageId = extra?.imageId
+    const existingIdx = (imageId ? byImageId.get(imageId) : undefined) ?? (key ? byPath.get(key) : undefined)
+    const existing = existingIdx !== undefined ? out[existingIdx]! : undefined
+    const isAudioVideo =
+      isAudioVideoHint(p, extra?.mimeType) || (existing ? isAudioVideoHint(existing.path, existing.mimeType) : false)
     const effectiveKind: 'image' | 'file' =
-      kind === 'image' || isImageHint(p, extra?.mimeType) ? 'image' : 'file'
+      !isAudioVideo && (kind === 'image' || isImageHint(p, extra?.mimeType)) ? 'image' : 'file'
     const name = extra?.name || (/^data:/i.test(p) ? 'image.png' : p.split('/').pop()?.split('?')[0] || p)
+    if (existingIdx !== undefined) {
+      const cur = out[existingIdx]!
+      const merged: MuseMediaPart = {
+        ...cur,
+        kind: isAudioVideo ? 'file' : cur.kind === 'image' || effectiveKind === 'image' ? 'image' : cur.kind,
+        path: preferredMediaPath(cur.path, p),
+        name: cur.name || name,
+        imageId: cur.imageId || imageId,
+        mimeType: cur.mimeType || extra?.mimeType
+      }
+      out[existingIdx] = merged
+      if (key) byPath.set(key, existingIdx)
+      if (merged.imageId) byImageId.set(merged.imageId, existingIdx)
+      return
+    }
+    const idx = out.length
+    if (key) byPath.set(key, idx)
+    if (imageId) byImageId.set(imageId, idx)
     out.push({
       kind: effectiveKind,
       path: p,
       name,
-      imageId: extra?.imageId,
+      imageId,
       mimeType: extra?.mimeType
     })
   }
 
-  const inspectObject = (raw: unknown, depth = 0) => {
+  const inspectObject = (raw: unknown, depth = 0, inheritedType = '') => {
     if (depth > 4 || !raw) return
     if (typeof raw === 'string') {
       if (IMAGE_EXT_RE.test(raw) && (/^https?:\/\//i.test(raw) || raw.includes('/'))) {
@@ -1122,13 +1209,13 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       return
     }
     if (Array.isArray(raw)) {
-      for (const item of raw) inspectObject(item, depth + 1)
+      for (const item of raw) inspectObject(item, depth + 1, inheritedType)
       return
     }
     const c = asObj(raw)
     if (!c) return
 
-    const typ = museString(c['type'] || c['kind'] || c['widget_kind'] || c['widgetKind']).toLowerCase()
+    const typ = (museString(c['type'] || c['kind'] || c['widget_kind'] || c['widgetKind']) || inheritedType).toLowerCase()
     // Rich widgets that render their own images in RichWidgets shouldn't duplicate as standalone MediaParts.
     if (
       typ === 'shopping_results' ||
@@ -1140,24 +1227,56 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
     ) {
       return
     }
-    const mime = museString(c['mime_type'] || c['mimeType'] || c['media_type'] || c['content_type'] || c['mime']) || undefined
-    const name = museString(c['filename'] || c['file_name'] || c['name'] || c['label'] || c['title']) || undefined
-    const imageId = museString(c['image_id'] || c['imageId']) || undefined
+    const nestedData = asObj(c['data'])
+    const field = (...keys: string[]): string => {
+      for (const key of keys) {
+        const v = museString(c[key])
+        if (v) return v
+      }
+      if (nestedData) {
+        for (const key of keys) {
+          const v = museString(nestedData[key])
+          if (v) return v
+        }
+      }
+      return ''
+    }
+    const mime = field('mime_type', 'mimeType', 'media_type', 'content_type', 'mime') || undefined
+    const name = field('filename', 'file_name', 'name', 'label', 'title', 'display_text') || undefined
+    const imageId = field('image_id', 'imageId') || undefined
+    const artifactObj = asObj(c['artifact']) ?? asObj(nestedData?.['artifact'])
+    const fileArtifactType =
+      typ === 'file' ||
+      typ === 'file_ref' ||
+      typ === 'attachment' ||
+      typ === 'artifact' ||
+      typ === 'file_artifact' ||
+      typ === 'generated_file' ||
+      typ === 'audio' ||
+      typ === 'video'
+    const inlineDocText = field('markdown', 'content', 'text', 'body')
+    const artifactId =
+      field('artifact_id', 'artifactId', 'file_id', 'fileId') ||
+      museString(artifactObj?.['artifact_id'] || artifactObj?.['id']) ||
+      ((fileArtifactType || ((typ === 'document' || typ === 'text_document') && !inlineDocText))
+        ? field('id')
+        : '') || undefined
 
     // Explicit image / attachment / file objects
-    const sourceObj = asObj(c['source'])
+    const sourceObj = asObj(c['source']) ?? asObj(nestedData?.['source'])
     const sourceMime = sourceObj ? museString(sourceObj['media_type'] || sourceObj['mime_type'] || sourceObj['mimeType']) || mime : mime
     const sourcePath = sourceObj
       ? museString(sourceObj['url'] || sourceObj['path']) || extractInlineImageUri(sourceObj, sourceMime)
       : ''
-    const fileRefObj = asObj(c['file_ref'] ?? c['fileRef'])
+    const fileRefObj = asObj(c['file_ref']) ?? asObj(c['fileRef']) ?? asObj(nestedData?.['file_ref']) ?? asObj(nestedData?.['fileRef'])
     const fileRefPath = fileRefObj
       ? museString(fileRefObj['path'] || fileRefObj['file_path'] || fileRefObj['url'])
       : ''
     const directPath =
-      museString(c['path'] || c['file_path'] || c['filePath'] || c['image_path'] || c['imagePath'] || c['output_path'] || c['outputPath'] || c['artifact_path']) ||
+      field('path', 'file_path', 'filePath', 'image_path', 'imagePath', 'output_path', 'outputPath', 'artifact_path') ||
       fileRefPath ||
-      museString(c['image_url'] || c['imageUrl'] || c['url'] || c['uri'] || c['src']) ||
+      field('image_url', 'imageUrl', 'download_url', 'downloadUrl', 'signed_url', 'signedUrl', 'url', 'uri', 'src') ||
+      museString(artifactObj?.['path'] || artifactObj?.['file_path'] || artifactObj?.['download_url'] || artifactObj?.['url']) ||
       sourcePath ||
       extractInlineImageUri(c, mime)
 
@@ -1173,18 +1292,43 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       const p = directPath || nestedUrl
       if (p) push('image', p, { imageId, mimeType: sourceMime, name })
     } else if (
-      typ === 'file' ||
-      typ === 'file_ref' ||
-      typ === 'attachment' ||
-      typ === 'artifact' ||
-      typ === 'audio' ||
-      typ === 'video'
+      fileArtifactType ||
+      ((typ === 'document' || typ === 'text_document') && !inlineDocText)
     ) {
-      const p = directPath || museString(c['filename'])
+      const effMime =
+        sourceMime || (typ === 'audio' ? 'audio/*' : typ === 'video' ? 'video/*' : undefined)
+      const fallbackName = name || museString(c['filename']) || artifactId
+      // Muse video/audio widgets list their real files under data.videos[] / data.audios[]
+      // (each with a sandbox://workspace/... path). Those entries are pushed when we recurse
+      // below, so skip the title-only placeholder that would otherwise shadow them.
+      let listsChildMedia = false
+      // List items sit at depth + 2; keep the placeholder when the depth budget cuts
+      // them off or none of them yields a media part.
+      if (!directPath && depth + 2 <= 4) {
+        const pushesBefore = pushCount
+        const payloadObj = asObj(c['payload'])
+        // GOXF (02712a8): Muse also sends a single object under data.audio / data.video / data.file
+        // ({ path: 'sandbox://workspace/…', mime, label }); treat it like a one-item list. data.file
+        // carries no media kind, so it is read untyped (the path's own filename wins over the label).
+        const childKinds: Array<[string, string]> = [
+          ['videos', 'video'], ['audios', 'audio'], ['video', 'video'], ['audio', 'audio'], ['file', ''], ['files', '']
+        ]
+        for (const holder of [c, nestedData, payloadObj, asObj(payloadObj?.['data'])]) {
+          for (const [key, childType] of childKinds) {
+            const v = holder?.[key]
+            const items = Array.isArray(v) ? v : asObj(v) ? [v] : []
+            if (!items.some((item) => museString(asObj(item)?.['path']))) continue
+            // Duplicate paths are merged by push(), so re-reading lists the recursion
+            // below also visits is harmless.
+            inspectObject(v, depth + 1, childType)
+          }
+        }
+        listsChildMedia = pushCount > pushesBefore
+      }
+      const p = listsChildMedia ? '' : directPath || buildMuseArtifactUri({ artifactId, name: fallbackName })
       if (p) {
-        const effMime =
-          sourceMime || (typ === 'audio' ? 'audio/*' : typ === 'video' ? 'video/*' : undefined)
-        push(isImageHint(p, effMime, typ) ? 'image' : 'file', p, { name, mimeType: effMime, imageId })
+        const isImg = Boolean(directPath && isImageHint(directPath, effMime, typ))
+        push(isImg ? 'image' : 'file', p, { name: fallbackName, mimeType: effMime, imageId: imageId || artifactId })
       }
     } else if (directPath && (isImageHint(directPath, sourceMime, typ) || museString(c['file_type']) === 'image')) {
       // Untyped attachment/image object carrying an image path/URL (e.g. inside images[] or attachments[])
@@ -1211,14 +1355,13 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       'content',
       'items',
       'images',
-      'videos',
       'audio',
-      'audios',
       'generated_images',
       'attachments',
       'files',
       'media',
       'artifacts',
+      'artifact',
       'resources',
       'image',
       'file',
@@ -1232,10 +1375,13 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       'result',
       'output',
       'outputs',
-      'metadata'
+      'metadata',
+      'videos',
+      'audios'
     ]) {
       if (c[key] !== undefined && c[key] !== null && typeof c[key] === 'object') {
-        inspectObject(c[key], depth + 1)
+        const childType = key === 'videos' ? 'video' : key === 'audios' ? 'audio' : key === 'data' || key === 'artifact' ? typ : ''
+        inspectObject(c[key], depth + 1, childType)
       }
     }
 
@@ -1255,14 +1401,22 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
 
   const transcript = asObj(payload['transcript'])
   if (transcript && Array.isArray(transcript['messages'])) {
-    for (const msg of transcript['messages'] as unknown[]) {
-      const mm = asObj(msg)
-      if (!mm || mm['role'] === 'user') continue
+    const selfId = assistantMessageId(payload)
+    const assistantMsgs = (transcript['messages'] as unknown[])
+      .map((msg) => asObj(msg))
+      .filter((mm): mm is Record<string, unknown> => Boolean(mm) && mm!['role'] !== 'user')
+    const matching = selfId
+      ? assistantMsgs.filter((mm) => {
+          const mid = museString(mm['message_id'] || mm['id'])
+          return !mid || mid === selfId
+        })
+      : assistantMsgs
+    for (const mm of (matching.length ? matching : assistantMsgs.slice(-1))) {
       inspectObject(mm, 1)
     }
   }
 
-  // Also capture inline Markdown workspace image references (`![alt](workspace/...)` or `![alt](/fs/raw/...)`)
+  // Also capture inline Markdown workspace media references (`![alt](workspace/...)` or `![alt](/fs/raw/...)`)
   const textCandidates = [museString(payload['display_text']), museString(payload['text']), transcriptText(payload)]
   const mdImgRe = /!\[([^\]]*)\]\(([^)]+)\)/g
   for (const txt of textCandidates) {
@@ -1340,6 +1494,18 @@ export function mergeMonotonic(prev: string, next: string): string {
   // Longer but diverging (e.g. whitespace/markdown normalisation) — still a
   // fuller copy of the reply, so take it; shorter copies are never taken.
   return next
+}
+
+/** Apply a Muse `delta.text_replace` (ranged `start`/`end` when valid, otherwise full replacement). */
+export function applyMuseTextReplace(previous: string, payload: Record<string, unknown>): string {
+  const chunk = typeof payload['text'] === 'string' ? payload['text'] : ''
+  const start = typeof payload['start'] === 'number' ? payload['start'] : undefined
+  const end = typeof payload['end'] === 'number' ? payload['end'] : undefined
+  if (start !== undefined && end !== undefined && Number.isInteger(start) && Number.isInteger(end) &&
+      start >= 0 && end >= start && end <= previous.length) {
+    return previous.slice(0, start) + chunk + previous.slice(end)
+  }
+  return chunk
 }
 
 export function parseMuseTimestampMs(
@@ -1424,8 +1590,10 @@ function extractRawHistoryEvents(raw: unknown): Array<Record<string, unknown>> {
 }
 
 function isAssistantHistoryEvent(name: string, payload: Record<string, unknown>): boolean {
-  return !TOOL_EVENT.test(name) && (/assistant|message_done|presentation/i.test(name) ||
-    payload['role'] === 'assistant' || asObj(payload['message'])?.['role'] === 'assistant')
+  if (TOOL_EVENT.test(name)) return false
+  if (/^delta\.(?:message_start|text_append|text_replace|placeholder)$/i.test(name)) return false
+  return /assistant|message_done|presentation/i.test(name) ||
+    payload['role'] === 'assistant' || asObj(payload['message'])?.['role'] === 'assistant'
 }
 
 /** Attach scoped browser events to their assistant message before either history pass reads it. */
@@ -1476,6 +1644,22 @@ function historyRichWidgets(list: Record<string, unknown>[]): Map<string, MuseRi
   return byMessage
 }
 
+function filterTurnDuplicateMedia(
+  id: string,
+  parts: MuseMediaPart[] | undefined,
+  turnMediaById: Map<string, MuseMediaPart[]>
+): MuseMediaPart[] | undefined {
+  if (!parts?.length) return undefined
+  const filtered = parts.filter((part) => {
+    for (const [otherId, otherParts] of turnMediaById) {
+      if (otherId !== id && otherParts.some((existing) => isSameMediaPart(existing, part))) return false
+    }
+    return true
+  })
+  if (filtered.length) turnMediaById.set(id, mergeMediaPartsDedup(turnMediaById.get(id), filtered) ?? filtered)
+  return filtered.length ? filtered : undefined
+}
+
 /** Assistant rows from chat.history (`{ok,result:{events|chat_events|messages}}`), oldest first. */
 export function historyAssistants(raw: unknown): HistoryRow[] {
   const list = extractRawHistoryEvents(raw)
@@ -1483,6 +1667,7 @@ export function historyAssistants(raw: unknown): HistoryRow[] {
   const richByMessage = historyRichWidgets(list)
   const rows: Array<HistoryRow & { at: number }> = []
   let pendingToolMedia: MuseMediaPart[] = []
+  const turnMediaById = new Map<string, MuseMediaPart[]>()
   for (const e of list) {
     const p = asObj(e['payload']) ?? {}
     const name = museString(e['event_name']) || museString(e['event']) || museString(e['type'])
@@ -1490,37 +1675,41 @@ export function historyAssistants(raw: unknown): HistoryRow[] {
     const mergedPayload = { ...e, ...p }
     if ((TOOL_EVENT.test(name) || /attachment|media|artifact/i.test(name)) && !/assistant/.test(name)) {
       const tm = parseMediaParts(mergedPayload)
-      if (tm.length) pendingToolMedia.push(...tm)
+      if (tm.length) pendingToolMedia = mergeMediaPartsDedup(pendingToolMedia, tm) ?? []
       continue
     }
     if (!isAssistantHistoryEvent(name, mergedPayload)) {
-      if (/message\.user/i.test(name) || role === 'user') pendingToolMedia = []
+      if (/message\.user/i.test(name) || role === 'user') {
+        pendingToolMedia = []
+        turnMediaById.clear()
+      }
       continue
     }
     const text = assistantTextFromPayload(mergedPayload)
     const status = (museString(p['status']) || museString(e['status'])).toLowerCase()
+    const metadata = asObj(p['metadata'] ?? e['metadata']) ?? {}
+    const streaming =
+      p['streaming'] === true || e['streaming'] === true || metadata['streaming'] === true ||
+      status === 'streaming' || status === 'in_progress' || status === 'pending' ||
+      status === 'generating' || status === 'running'
     const w = parseOptionWidgets(mergedPayload)
     const id = assistantMessageId(mergedPayload) || museString(e['id'])
     const rw = richByMessage.get(id)
     const ownMedia = parseMediaParts(mergedPayload)
-    const combinedMedia = [...pendingToolMedia, ...ownMedia]
+    const combined = mergeMediaPartsDedup(pendingToolMedia, ownMedia)
     pendingToolMedia = []
-    const dedupMedia: MuseMediaPart[] = []
-    const seen = new Set<string>()
-    for (const m of combinedMedia) {
-      if (seen.has(m.path)) continue
-      seen.add(m.path)
-      dedupMedia.push(m)
-    }
+    const dedupMedia = filterTurnDuplicateMedia(id, combined, turnMediaById) ?? []
+    if (!text && !w.length && !rw?.length && !dedupMedia.length) continue
     rows.push({
       id,
       text,
       completed:
-        status === 'completed' ||
-        status === 'complete' ||
-        status === 'done' ||
-        status === 'finished' ||
-        (!status && Boolean(text || w.length || rw?.length || dedupMedia.length)),
+        !streaming &&
+        (status === 'completed' ||
+          status === 'complete' ||
+          status === 'done' ||
+          status === 'finished' ||
+          (!status && Boolean(text || w.length || rw?.length || dedupMedia.length))),
       widgets: w.length ? w : undefined,
       richWidgets: rw,
       media: dedupMedia.length ? dedupMedia : undefined,
@@ -1635,29 +1824,64 @@ function userTextFromPayload(p: Record<string, unknown>, e: Record<string, unkno
   return ''
 }
 
-function mergeMediaPartsDedup(
+function userAttachmentSummary(p: Record<string, unknown>, e: Record<string, unknown>): string {
+  const bags: unknown[] = []
+  for (const key of ['items', 'attachments', 'resources', 'files', 'content']) {
+    const v = p[key] ?? e[key]
+    if (Array.isArray(v)) bags.push(...v)
+  }
+  const labels: string[] = []
+  for (const raw of bags) {
+    const o = asObj(raw)
+    if (!o) continue
+    const kind = museString(o['type'] || o['kind']).toLowerCase()
+    if (kind === 'text' || kind === 'markdown') continue
+    const fileRef = asObj(o['file_ref'] ?? o['fileRef'])
+    const rawName =
+      museString(o['filename'] || o['file_name'] || o['name'] || o['title'] || fileRef?.['filename']) ||
+      museString(fileRef?.['path'] || o['path']).split('/').pop() ||
+      ''
+    const name = rawName.split('/').pop() || ''
+    const mime = museString(o['mime_type'] || o['mimeType']).toLowerCase()
+    const isImage = kind === 'image' || mime.startsWith('image/') || IMAGE_EXT_RE.test(name)
+    labels.push(name ? `[${name}]` : isImage ? '[Image]' : '[File]')
+  }
+  return labels.join(' ')
+}
+
+export function mergeMediaPartsDedup(
   a: MuseMediaPart[] | undefined,
   b: MuseMediaPart[] | undefined
 ): MuseMediaPart[] | undefined {
   if (!a?.length && !b?.length) return undefined
   const out: MuseMediaPart[] = []
   const byPath = new Map<string, number>()
+  const byImageId = new Map<string, number>()
   for (const list of [a, b]) {
     if (!list) continue
     for (const part of list) {
-      const idx = byPath.get(part.path)
+      const key = part.path ? canonicalMediaPath(part.path) : ''
+      const idx = (part.imageId ? byImageId.get(part.imageId) : undefined) ?? (key ? byPath.get(key) : undefined)
       if (idx === undefined) {
-        byPath.set(part.path, out.length)
+        const nextIdx = out.length
+        if (key) byPath.set(key, nextIdx)
+        if (part.imageId) byImageId.set(part.imageId, nextIdx)
         out.push(part)
       } else {
         const cur = out[idx]!
-        out[idx] = {
+        const isAudioVideo =
+          isAudioVideoHint(cur.path, cur.mimeType) || isAudioVideoHint(part.path, part.mimeType)
+        const merged: MuseMediaPart = {
           ...cur,
-          kind: cur.kind === 'image' || part.kind === 'image' ? 'image' : cur.kind,
+          kind: isAudioVideo ? 'file' : cur.kind === 'image' || part.kind === 'image' ? 'image' : cur.kind,
+          path: preferredMediaPath(cur.path, part.path || cur.path),
           name: cur.name || part.name,
           mimeType: cur.mimeType || part.mimeType,
           imageId: cur.imageId || part.imageId
         }
+        out[idx] = merged
+        if (key) byPath.set(key, idx)
+        if (merged.imageId) byImageId.set(merged.imageId, idx)
       }
     }
   }
@@ -1672,6 +1896,7 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
   const byId = new Map<string, MuseHistoryMessage & { seq: number; hasRealTs: boolean }>()
   let pendingToolMedia: MuseMediaPart[] = []
   let lastBotId: string | null = null
+  const turnMediaById = new Map<string, MuseMediaPart[]>()
   const baseFallbackTs = Date.now() - (list.length + 60) * 1000
   let lastKnownTs = 0
   let idx = 0
@@ -1689,7 +1914,8 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
         const rawRefId = assistantMessageId(mergedPayload)
         const existingBot = rawRefId ? byId.get(`muse_native_${rawRefId}`) : undefined
         if (existingBot && existingBot.role === 'bot') {
-          existingBot.media = mergeMediaPartsDedup(existingBot.media, extraMedia)
+          const merged = mergeMediaPartsDedup(existingBot.media, extraMedia)
+          existingBot.media = filterTurnDuplicateMedia(existingBot.id, merged, turnMediaById)
         } else {
           pendingToolMedia = mergeMediaPartsDedup(pendingToolMedia, extraMedia) ?? []
         }
@@ -1709,10 +1935,13 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
       // Flush any dangling media from the previous assistant turn before resetting for the next turn
       if (pendingToolMedia.length && lastBotId) {
         const prevBot = byId.get(lastBotId)
-        if (prevBot) prevBot.media = mergeMediaPartsDedup(prevBot.media, pendingToolMedia)
+        if (prevBot) {
+          prevBot.media = filterTurnDuplicateMedia(prevBot.id, mergeMediaPartsDedup(prevBot.media, pendingToolMedia), turnMediaById)
+        }
       }
       pendingToolMedia = []
-      const text = userTextFromPayload(p, e)
+      turnMediaById.clear()
+      const text = userTextFromPayload(p, e) || userAttachmentSummary(p, e)
       if (!text) continue
       const prev = byId.get(id)
       byId.set(id, {
@@ -1731,8 +1960,9 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
       const ownMedia = parseMediaParts(mergedPayload)
       const combinedMedia = mergeMediaPartsDedup(pendingToolMedia, ownMedia)
       pendingToolMedia = []
-      if (!text && !w.length && !rw?.length && !combinedMedia?.length) continue
       const prev = byId.get(id)
+      const mediaForRow = filterTurnDuplicateMedia(id, mergeMediaPartsDedup(prev?.media, combinedMedia), turnMediaById)
+      if (!text && !w.length && !rw?.length && !mediaForRow?.length && !prev) continue
       byId.set(id, {
         id,
         role: 'bot',
@@ -1741,7 +1971,7 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
         hasRealTs: Boolean(prev?.hasRealTs || hasRealTs),
         widgets: w.length ? w : prev?.widgets,
         richWidgets: rw,
-        media: mergeMediaPartsDedup(prev?.media, combinedMedia),
+        media: mediaForRow,
         seq: prev?.seq ?? seq
       })
       lastBotId = id
@@ -1749,7 +1979,9 @@ export function parseHistoryTranscript(raw: unknown): MuseHistoryMessage[] {
   }
   if (pendingToolMedia.length && lastBotId) {
     const prevBot = byId.get(lastBotId)
-    if (prevBot) prevBot.media = mergeMediaPartsDedup(prevBot.media, pendingToolMedia)
+    if (prevBot) {
+      prevBot.media = filterTurnDuplicateMedia(prevBot.id, mergeMediaPartsDedup(prevBot.media, pendingToolMedia), turnMediaById)
+    }
   }
   const rows = [...byId.values()]
   rows.sort((a, b) => (a.createdAt !== b.createdAt ? a.createdAt - b.createdAt : a.seq - b.seq))

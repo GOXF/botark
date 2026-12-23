@@ -1,9 +1,11 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { ArkProjectStackSvg } from '@/components/ui/ArkGlyphs'
 import { cn } from '@/lib/cn'
+import { moveBetweenBotRows } from '@/lib/rowNavigation'
 import { getBotStatus, lastMessage } from '@/lib/selectors'
+import { isGroupChatBot } from '@/lib/sidebarSections'
 import { useBotStore } from '@/store/botStore'
 import { applyDropOutOfRoom, BOT_DRAG_MIME, isRoomMemberDrag, showRoomDndNotice } from '@/rooms/roomDnd'
 import type { Bot } from '@/types'
@@ -24,20 +26,10 @@ const EXPAND_DELAY = 550
 /** Insertion line: centred in the 2px gap between rows, with a dot at the start like Finder/Linear. */
 const LINE = 'pointer-events-none absolute inset-x-1.5 z-10 h-0.5 rounded-full bg-accent-500 before:absolute before:-top-[3px] before:-left-1 before:size-2 before:rounded-full before:border-2 before:border-accent-500 before:bg-canvas'
 
-/** ↑/↓ move between rows; Enter opens the focused one. */
-function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-  if (event.altKey || event.metaKey || event.ctrlKey) return
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[data-bot-row]')]
-  const index = rows.findIndex((row) => row === document.activeElement)
-  if (index < 0) return
-  const next = rows[index + (event.key === 'ArrowDown' ? 1 : -1)]
-  if (next) {
-    event.preventDefault()
-    next.focus()
-  }
-}
-
+// GOXF section header (drag to reorder, double-click to rename) lives in ./SectionHeader.
+// GOXF scopes: this list is 会话 only. Upstream #265 also lists group rooms / PeerSync rooms here; GOXF shows
+// those under 协作 instead (RoomList + ./PeerRoomsSection, picked in Sidebar).
+// Upstream moved ↑/↓ row navigation to lib/rowNavigation (#230).
 export const BotRow = memo(function BotRow({ bot, layout }: { bot: Bot; layout: 'collapsed' | 'pinned' | 'expanded' }) {
   const status = useBotStore((s) => getBotStatus(bot, s.accounts))
   const typing = useBotStore((s) => s.typing[bot.id] === true)
@@ -82,19 +74,19 @@ export function BotList() {
     setDropAt(null)
   }
   const [memberOver, setMemberOver] = useState(false)
-  const pinnedBots = useMemo(() => bots.filter((b) => b.pinned), [bots])
+  const pinnedBots = useMemo(() => bots.filter((b) => b.pinned && !isGroupChatBot(b)), [bots])
   const [configureOpen, setConfigureOpen] = useState(false)
 
   // Always-on Grok-like section chrome — include empty sections so New section is visible.
   const sections = useMemo(() => groups.map((group) => ({
     group,
-    bots: bots.filter((b) => b.groupId === group.id && !b.pinned)
+    bots: bots.filter((b) => b.groupId === group.id && !b.pinned && !isGroupChatBot(b))
   })), [bots, groups])
 
   // Compact Rail Mode (Grok Bot `isCollapsed`)
   if (sidebarCollapsed) {
     return (
-      <div className="flex h-full min-h-0 w-full flex-col items-center overflow-y-auto" onKeyDown={moveBetweenRows}>
+      <div className="flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto" onKeyDown={moveBetweenBotRows}>
         <div className="flex flex-col items-center gap-1.5 py-1">
           {pinnedBots.map((bot) => (
             <BotRow key={bot.id} bot={bot} layout="collapsed" />
@@ -122,7 +114,8 @@ export function BotList() {
   return (
     <div
       className={cn(
-        'relative flex h-full min-h-0 flex-col rounded-xl transition-colors',
+        // Upstream #261: flex to the remaining height so sections below (peers, group lists) are not overlapped.
+        'relative flex min-h-24 flex-1 flex-col rounded-xl transition-colors',
         memberOver && 'bg-status-error/[0.06] ring-1 ring-status-error/40'
       )}
       onDragOver={(e) => {
@@ -145,7 +138,7 @@ export function BotList() {
         <div className="pointer-events-none absolute inset-x-2 top-1 z-10 rounded-lg bg-status-error/90 px-2 py-1 text-center text-[11.5px] font-medium text-white shadow">{desktopCopy("松开即可将该 Bot 移出群聊", "Drop here to remove this bot from the group chat")}</div>
       )}
       {/* -ml-2 pl-2: room for the hover grip left of section headers without moving them */}
-      <div ref={scrollRef} className="-ml-2 min-h-0 flex-1 overflow-y-auto pl-2" onKeyDown={moveBetweenRows}>
+      <div ref={scrollRef} className="-ml-2 min-h-0 flex-1 overflow-y-auto pl-2" onKeyDown={moveBetweenBotRows}>
         <div
           className="flex flex-col gap-2.5 px-0 pt-0.5"
           // Section drops land here too, so releasing in the gap on the insertion line still counts.
@@ -330,17 +323,17 @@ export function BotList() {
         <button
           type="button"
           onClick={() => addGroup()}
-          className="press inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[12px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink-secondary"
+          className="press inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2 text-[12px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink-secondary"
         >
-          <Plus className="size-3.5" aria-hidden />
-          {t('New section')}
+          <Plus className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">{t('New section')}</span>
         </button>
         <button
           type="button"
           onClick={() => setConfigureOpen(true)}
           title={t('Configure sections')}
           aria-label={t('Configure sections')}
-          className="press-icon grid size-7 place-items-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-secondary"
+          className="press-icon grid size-7 shrink-0 place-items-center rounded-full text-ink-muted transition-colors hover:bg-hover hover:text-ink-secondary"
         >
           <ArkProjectStackSvg className="size-3.5" />
         </button>

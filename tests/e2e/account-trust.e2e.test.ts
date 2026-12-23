@@ -1,9 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { electronHarness } from './harness/electronMock'
+import { electronHarness, MockBrowserWindow, MockWebContents } from './harness/electronMock'
 import { requireOrSkip, tryImportMain } from './harness/contractAdapters'
 
 vi.mock('electron', async () => {
@@ -17,19 +15,14 @@ import {
   installGoogleOAuthHeaderGuard,
   sanitizeGoogleRequestHeaders
 } from '@main/googleOAuthUaGuard'
-import {
-  applyProxyToPartition,
-  clearProxyConfig,
-  importProxyPool,
-  loadProxyConfig,
-  ProxyConfigUnreadableError,
-  saveProxyConfig
-} from '@main/muse/accountProxy'
+import { importProxyPool, saveProxyConfig } from '@main/muse/accountProxy'
 import { planPoolAssignment, releasePoolSlot } from '@shared/proxyPool'
 import { cancelDotLogin, openDotLoginWindow } from '@main/dot/dotLogin'
 import { importDotCredentialsFromRaw } from '@main/dot/dotClient'
+import { registerDotIpc } from '@main/dot/dotIpc'
+import { DotAdapter } from '@adapters/dot/DotAdapter'
 import { cancelHarkLogin, openHarkLoginWindow } from '@main/hark/harkLogin'
-import { getProfile, preparedSessionForAccount } from '@main/hark/harkClient'
+import { getProfile } from '@main/hark/harkClient'
 import { openGrokLoginWindow } from '@main/grok/grokLogin'
 import { openAntigravityLoginWindow } from '@main/antigravity/antigravityLogin'
 import { partitionForAccount, WebContentsViewManager } from '@main/webContentsViewManager'
@@ -330,7 +323,8 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
 
     await importProxyPool('http://127.0.0.1:8001\nhttp://127.0.0.1:8002\nhttp://127.0.0.1:8003\nhttp://127.0.0.1:8004')
     const plan = planPoolAssignment(
-      [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }],
+      // GOXF 代理池一个代理可挂多个账号（assignedAccountIds 数组，GX 代理池按账号分配），夹具需带空数组。
+      [{ id: 's1', assignedAccountIds: [] }, { id: 's2', assignedAccountIds: [] }, { id: 's3', assignedAccountIds: [] }, { id: 's4', assignedAccountIds: [] }],
       poolRes.assignableIds
     )
     const assignedSlots = plan.assigned.map((a) => a.slot.id)
@@ -439,40 +433,52 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
   })
 
   it('E2E-T2-A1-02: Proxy Pool Exhaustion & Single-Slot Release', () => {
-    const slots = [{ id: 'slot-1' }, { id: 'slot-2' }]
-    const first = planPoolAssignment(slots, ['a1', 'a2', 'a3', 'a4'], (id) => id === 'a2')
+    // GOXF：代理池为 N 账号/代理（assignedAccountIds），「耗尽」只在设了每代理上限时发生，这里用上限 1 复现上游 1 对 1 语义。
+    const slots = [{ id: 'slot-1', assignedAccountIds: [] as string[] }, { id: 'slot-2', assignedAccountIds: [] as string[] }]
+    const first = planPoolAssignment(slots, ['a1', 'a2', 'a3', 'a4'], (id) => id === 'a2', 1)
     expect(first.assigned.map((x) => [x.accountId, x.slot.id])).toEqual([
       ['a1', 'slot-1'],
       ['a2', 'slot-2']
     ])
 
     const released = releasePoolSlot(first.pool, 'a1')
-    expect(released.find((s) => s.id === 'slot-1')?.assignedAccountId).toBeUndefined()
-    expect(released.find((s) => s.id === 'slot-2')?.assignedAccountId).toBe('a2')
+    expect(released.find((s) => s.id === 'slot-1')?.assignedAccountIds).toEqual([])
+    expect(released.find((s) => s.id === 'slot-2')?.assignedAccountIds).toEqual(['a2'])
   })
 
   it('E2E-T2-A1-03: Fail-Closed Proxy on Corrupt Ciphertext / Keychain Denial', async () => {
+    // Isolate module-level proxy store/decrypt caches and locks from earlier cases in this file.
+    vi.resetModules()
+    const { writeJsonAtomic } = await import('@main/jsonFile')
+    const {
+      applyProxyToPartition: applyProxyFresh,
+      clearProxyConfig: clearProxyFresh,
+      loadProxyConfig: loadProxyFresh,
+      saveProxyConfig: saveProxyFresh,
+      ProxyConfigUnreadableError: ProxyUnreadableFresh
+    } = await import('@main/muse/accountProxy')
+    const { preparedSessionForAccount: preparedSessionFresh } = await import('@main/hark/harkClient')
+
     const dir = electronHarness.userDataDir
-    await writeFile(
-      join(dir, 'muse-account-proxy.json'),
-      JSON.stringify({ acc_corrupt: { enc: Buffer.from('BAD_DATA').toString('base64') } }),
-      'utf8'
-    )
+    const storeFile = join(dir, 'muse-account-proxy.json')
+    writeJsonAtomic(storeFile, { acc_corrupt: { enc: Buffer.from('BAD_DATA').toString('base64') } })
+    expect(readFileSync(storeFile, 'utf8')).toContain('acc_corrupt')
 
     const ses = electronHarness.getSession(partitionForAccount('acc_corrupt'))
     const fetchSpy = vi.fn()
     ses.fetchResponder = fetchSpy
 
-    await expect(applyProxyToPartition('acc_corrupt')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
-    await expect(preparedSessionForAccount('acc_corrupt')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
+    await expect(loadProxyFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
+    await expect(applyProxyFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
+    await expect(preparedSessionFresh('acc_corrupt')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
     expect(ses.setProxyCalls.some((p) => p.proxyRules === 'http://127.0.0.1:9')).toBe(true)
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    await saveProxyConfig('acc_good_toggle', { mode: 'http', host: '127.0.0.1', port: 8888 })
+    await saveProxyFresh('acc_good_toggle', { mode: 'http', host: '127.0.0.1', port: 8888 })
     electronHarness.encryptionAvailable = false
-    await expect(loadProxyConfig('acc_good_toggle')).rejects.toBeInstanceOf(ProxyConfigUnreadableError)
+    await expect(loadProxyFresh('acc_good_toggle')).rejects.toBeInstanceOf(ProxyUnreadableFresh)
     electronHarness.encryptionAvailable = true
-    await clearProxyConfig('acc_good_toggle')
+    await clearProxyFresh('acc_good_toggle')
   })
 
   it('E2E-T2-A1-04: cancelLogin Clean-Abort When No Credentials Saved', async () => {
@@ -497,7 +503,6 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
   })
 
   it('E2E-T2-A1-05: Disallowed External Popup Isolation', async () => {
-    const { MockBrowserWindow } = await import('./harness/electronMock')
     const dotAcc = 'acc_dot_external_popup'
     void openDotLoginWindow(dotAcc)
     await new Promise((r) => setTimeout(r, 20))
@@ -536,5 +541,80 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
     const hints = buildChromeClientHints('')
     expect(hints.secChUa).toContain('"136"')
     expect(cleanChromeUserAgentForGoogle('BotArk/0.12.1 Electron/45.0.0', '')).toContain('Chrome/136.0.0.0')
+  })
+
+  it('E2E-T2-A1-07: Dot Web Login Slow /dots Load vs Session Capture Race (#269)', async () => {
+    registerDotIpc()
+    const accountId = 'acc_dot_slow_load_269'
+    const botId = 'bot_dot_269'
+    const dotAdapter = new DotAdapter()
+    vi.spyOn(adapterRegistry, 'get').mockImplementation((id) => (id === 'dot' ? dotAdapter : undefined))
+    vi.spyOn(adapterRegistry, 'list').mockReturnValue([dotAdapter])
+    vi.stubGlobal('window', { electron: electronHarness.buildRendererBridge() })
+
+    useBotStore.setState({
+      bots: [{
+        id: botId,
+        name: 'Dot',
+        emoji: '🤖',
+        description: '',
+        platformId: 'dot',
+        groupId: 'grp_default',
+        accountIds: [accountId],
+        activeAccountId: accountId,
+        memory: [],
+        notes: '',
+        createdAt: 1,
+        unread: 0
+      } as Bot],
+      accounts: {
+        [accountId]: { id: accountId, platformId: 'dot', displayName: 'Dot', handle: accountId, status: 'offline' }
+      }
+    })
+
+    const ses = electronHarness.getSession(partitionForAccount(accountId))
+    const callOrder: string[] = []
+    const origSetProxy = ses.setProxy.bind(ses)
+    vi.spyOn(ses, 'setProxy').mockImplementation(async (cfg) => {
+      callOrder.push('setProxy')
+      await origSetProxy(cfg)
+    })
+    await saveProxyConfig(accountId, { mode: 'socks5h', host: '127.0.0.1', port: 7890 })
+    ses.fetchResponder = async (url) => {
+      if (url === 'https://chatgpt.com/api/auth/session') {
+        return Response.json({
+          accessToken: 'eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImRvdEBleGFtcGxlLmNvbSJ9.sig',
+          user: { email: 'dot@example.com', name: 'Dot' },
+          account: { id: 'acct_269', planType: 'pro' }
+        })
+      }
+      return Response.json({})
+    }
+
+    vi.spyOn(MockWebContents.prototype, 'loadURL').mockImplementation(function (this: MockWebContents, url: string) {
+      callOrder.push('loadURL')
+      this.currentUrl = url
+      queueMicrotask(() => this.emit('did-navigate', {}, url))
+      return new Promise<void>((_resolve, reject) => {
+        const owner = MockBrowserWindow.fromWebContents(this)!
+        owner.once('closed', () => {
+          reject(Object.assign(new Error(`ERR_FAILED (-2) loading '${url}'`), { code: 'ERR_FAILED', errno: -2 }))
+        })
+      })
+    })
+
+    const stopBridge = startAdapterBridge()
+    try {
+      await useBotStore.getState().openDotLogin(accountId)
+      const updated = useBotStore.getState().accounts[accountId]
+      expect(updated?.status).toBe('online')
+      expect(updated?.statusDetail).toBeUndefined()
+      expect(callOrder).toEqual(['setProxy', 'loadURL'])
+      // GOXF（GX 代理池·按账号网络模式）：分区代理显式带 mode: 'fixed_servers'。
+      expect(ses.setProxyCalls.at(-1)).toEqual({ mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:7890', proxyBypassRules: '<local>' })
+    } finally {
+      stopBridge()
+      await cancelDotLogin(accountId)
+    }
   })
 })

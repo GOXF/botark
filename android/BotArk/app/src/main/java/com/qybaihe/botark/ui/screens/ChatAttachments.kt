@@ -36,7 +36,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qybaihe.botark.model.AttachmentTooLargeException
 import com.qybaihe.botark.model.MobileOutboundAttachment
+import com.qybaihe.botark.model.imageAttachmentName
+import com.qybaihe.botark.model.normalizeAttachmentMime
+import com.qybaihe.botark.model.readBytesCapped
+import com.qybaihe.botark.model.sanitizeAttachmentName
+import com.qybaihe.botark.tr
 import com.qybaihe.botark.model.SyncedMediaPart
 import com.qybaihe.botark.ui.components.chatFileKind
 import com.qybaihe.botark.ui.components.decodeBase64Image
@@ -49,6 +55,28 @@ import kotlin.math.max
 // Moved out of ChatScreen.kt (#92): picking and encoding attachments.
 
 internal const val MAX_VIDEO_ATTACHMENT_BYTES = 8L * 1024L * 1024L
+
+// Upstream (#202 hardening): raw image bytes are downscaled/re-encoded before sending, so they get a
+// larger (but still bounded) cap than the final attachment limit.
+internal const val MAX_IMAGE_RAW_BYTES = 32L * 1024L * 1024L
+
+/** Streams [uri] with a hard [maxBytes] cap (upstream readBytesCapped) instead of an unbounded readBytes(). */
+private fun readUriCapped(
+    cr: ContentResolver,
+    uri: Uri,
+    maxBytes: Long,
+    unreadableMessage: String,
+    tooLargeMessage: String
+): ByteArray {
+    val stream = cr.openInputStream(uri) ?: throw IllegalArgumentException(unreadableMessage)
+    return stream.use {
+        try {
+            readBytesCapped(it, maxBytes)
+        } catch (e: AttachmentTooLargeException) {
+            throw IllegalArgumentException(tooLargeMessage)
+        }
+    }
+}
 
 @Composable
 internal fun PendingAttachmentChip(
@@ -104,28 +132,29 @@ internal fun PendingAttachmentChip(
                 .background(Color.Black.copy(alpha = 0.65f))
                 .clickable(onClick = onRemove)
         ) {
-            Icon(Icons.Rounded.Close, contentDescription = "移除", tint = Color.White, modifier = Modifier.size(11.dp))
+            Icon(Icons.Rounded.Close, contentDescription = tr("移除"), tint = Color.White, modifier = Modifier.size(11.dp))
         }
     }
 }
 
 internal fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
     val cr = context.contentResolver
-    val mime = cr.getType(uri)?.lowercase()?.trim().orEmpty().ifBlank { "image/jpeg" }
+    val mime = normalizeAttachmentMime(cr.getType(uri)) ?: "image/jpeg"
     val (rawName, rawSize) = queryDisplayMeta(cr, uri)
 
     if (mime.startsWith("video/")) {
         if (rawSize > MAX_VIDEO_ATTACHMENT_BYTES) {
-            throw IllegalArgumentException("视频超过 8MB 限制，请裁剪后再发")
+            throw IllegalArgumentException(tr("视频超过 8MB 限制，请裁剪后再发"))
         }
-        val bytes = cr.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IllegalArgumentException("无法读取视频文件")
-        if (bytes.size > MAX_VIDEO_ATTACHMENT_BYTES) {
-            throw IllegalArgumentException("视频超过 8MB 限制，请裁剪后再发")
-        }
+        val bytes = readUriCapped(
+            cr, uri, MAX_VIDEO_ATTACHMENT_BYTES,
+            unreadableMessage = tr("无法读取视频文件"),
+            tooLargeMessage = tr("视频超过 8MB 限制，请裁剪后再发")
+        )
+        if (bytes.isEmpty()) throw IllegalArgumentException(tr("文件为空，无法发送"))
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         val ext = mime.substringAfter('/').substringBefore(';').ifBlank { "mp4" }
-        val finalName = rawName ?: "video_${System.currentTimeMillis()}.$ext"
+        val finalName = sanitizeAttachmentName(rawName, "video_${System.currentTimeMillis()}.$ext")
         return@runCatching MobileOutboundAttachment(
             name = finalName,
             mimeType = mime,
@@ -134,10 +163,13 @@ internal fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundA
         )
     }
 
-    val rawBytes = cr.openInputStream(uri)?.use { it.readBytes() }
-        ?: throw IllegalArgumentException("无法读取图片文件")
+    val rawBytes = readUriCapped(
+        cr, uri, MAX_IMAGE_RAW_BYTES,
+        unreadableMessage = tr("无法读取图片文件"),
+        tooLargeMessage = tr("图片超过 32MB 限制")
+    )
     val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-        ?: throw IllegalArgumentException("不支持的图片格式")
+        ?: throw IllegalArgumentException(tr("不支持的图片格式"))
 
     val maxDim = max(decoded.width, decoded.height)
     val targetBitmap = if (maxDim > 1600) {
@@ -166,9 +198,8 @@ internal fun encodeVisualUri(context: Context, uri: Uri): Result<MobileOutboundA
 
     val encodedBytes = out.toByteArray()
     val b64 = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
-    val baseName = rawName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "photo_${System.currentTimeMillis()}"
     MobileOutboundAttachment(
-        name = "$baseName.$outExt",
+        name = imageAttachmentName(rawName, outExt, "photo_${System.currentTimeMillis()}"),
         mimeType = outMime,
         dataUrl = "data:$outMime;base64,$b64",
         size = encodedBytes.size.toLong()
@@ -221,27 +252,16 @@ internal fun fileLimitFor(mime: String): Long = if (mime.startsWith("image/")) M
 /** #92 「文件」: any document from the system picker, sent as-is (no recompression). */
 internal fun encodeFileUri(context: Context, uri: Uri): Result<MobileOutboundAttachment> = runCatching {
     val cr = context.contentResolver
-    val mime = cr.getType(uri)?.lowercase()?.trim().orEmpty().ifBlank { "application/octet-stream" }
+    // Upstream: never forward an unvalidated provider type; malformed / wildcard types go as octet-stream.
+    val mime = normalizeAttachmentMime(cr.getType(uri)) ?: "application/octet-stream"
     val (rawName, rawSize) = queryDisplayMeta(cr, uri)
     val limit = fileLimitFor(mime)
     val tooBig = "文件超过 ${limit / 1048576} MB 上限，和电脑端一样"
     if (rawSize > limit) throw IllegalArgumentException(tooBig)
-    val bytes = cr.openInputStream(uri)?.use { input ->
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        var total = 0L
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            total += n
-            if (total > limit) throw IllegalArgumentException(tooBig)
-            out.write(buf, 0, n)
-        }
-        out.toByteArray()
-    } ?: throw IllegalArgumentException("无法读取文件")
+    val bytes = readUriCapped(cr, uri, limit, unreadableMessage = "无法读取文件", tooLargeMessage = tooBig)
     if (bytes.isEmpty()) throw IllegalArgumentException("文件是空的")
     MobileOutboundAttachment(
-        name = rawName?.takeIf { it.isNotBlank() } ?: "file_${System.currentTimeMillis()}",
+        name = sanitizeAttachmentName(rawName, "file_${System.currentTimeMillis()}"),
         mimeType = mime,
         dataUrl = "data:$mime;base64,${Base64.encodeToString(bytes, Base64.NO_WRAP)}",
         size = bytes.size.toLong()

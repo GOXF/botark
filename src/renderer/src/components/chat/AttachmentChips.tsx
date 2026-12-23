@@ -3,18 +3,21 @@ import { IconButton } from '@/components/ui/IconButton'
 import { cn } from '@/lib/cn'
 import { formatBytes } from '@/lib/format'
 import { t } from '@/lib/i18n'
-import type { DraftAttachment } from './attachmentDraft'
+import type { PlatformId } from '@adapters/types'
+import { attachmentLimitMb, formatUnsupportedAttachmentReason, type DraftAttachment } from './attachmentDraft'
 
 /** Pending attachments above a composer (one-to-one chat and collaboration rooms). */
-export function AttachmentChips({ attachments, onRemove, onPreview }: {
+export function AttachmentChips({ attachments, onRemove, onPreview, platformId }: {
   attachments: DraftAttachment[]
   onRemove: (id: string) => void
   onPreview: (image: { src: string; name: string }) => void
+  /** Upstream #226: size limits and unsupported reasons depend on the platform (e.g. Gemini Web images). */
+  platformId?: PlatformId
 }) {
   if (attachments.length === 0) return null
   return (
     <ul className="flex flex-wrap gap-1.5 px-1 pt-0.5 pb-1.5" aria-label={t('Attachments')}>
-      {attachments.map(({ file, status }) => {
+      {attachments.map(({ file, status, reason }) => {
         const image = file.mimeType.startsWith('image/')
         const isImg = image && status === 'ready'
         const isVideo = file.mimeType.startsWith('video/')
@@ -23,9 +26,10 @@ export function AttachmentChips({ attachments, onRemove, onPreview }: {
         const detail = {
           reading: t('Reading attachment…'),
           ready: formatBytes(file.size),
-          'too-large': t('File exceeds {limit} MB', { limit: image ? 20 : 50 }),
+          'too-large': t('File exceeds {limit} MB', { limit: attachmentLimitMb(platformId, file.mimeType) }),
           empty: t('Empty file'),
-          'read-failed': t('Could not read file')
+          'read-failed': t('Could not read file'),
+          unsupported: formatUnsupportedAttachmentReason(reason)
         }[status]
         return (
           <li

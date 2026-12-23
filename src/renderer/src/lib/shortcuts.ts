@@ -4,6 +4,7 @@ import { usePanes } from '@/store/paneStore'
 import { usePromptStore } from '@/store/promptStore'
 import { hasOpenOverlay } from './overlay'
 import { runtimePlatform } from './bridge'
+import { selectWorkspaceNavigationItem, workspaceNavigationSnapshot } from './workspaceNavigationState'
 
 const isMac = runtimePlatform === 'darwin' || (runtimePlatform === 'web' && /Mac/.test(globalThis.navigator?.platform ?? ''))
 
@@ -84,11 +85,10 @@ export function useGlobalShortcuts(): void {
         event.preventDefault()
         store.toggleInfoPanel()
       } else if (plainMod && /^[1-9]$/.test(event.key)) {
-        const ordered = store.groups.flatMap((g) => store.bots.filter((b) => b.groupId === g.id))
-        const bot = ordered[Number(event.key) - 1]
-        if (bot) {
+        const item = workspaceNavigationSnapshot()[Number(event.key) - 1]
+        if (item) {
           event.preventDefault()
-          store.selectBot(bot.id)
+          selectWorkspaceNavigationItem(item)
         }
       } else if (
         event.altKey &&

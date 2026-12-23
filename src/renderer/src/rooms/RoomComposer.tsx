@@ -1,6 +1,6 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { AlertCircle, ArrowUp, Plus, Square } from 'lucide-react'
+import { AlertCircle, ArrowUp, Paperclip, Plus, Square } from 'lucide-react'
 import { usePromptSlashMenu } from '@/components/chat/PromptSlashMenu'
 import { AttachmentChips } from '@/components/chat/AttachmentChips'
 import type { DraftAttachment } from '@/components/chat/attachmentDraft'
@@ -16,7 +16,13 @@ import { ReferenceList, saveImage, type ImagePreview } from './RoomTranscript'
 import { mentionCandidatesFor, RoomMentionMenu, withMention } from './RoomMentionMenu'
 import { RoomConnectionNotice } from './RoomConnectionNotice'
 import { RoomRunStatusStrip } from './RoomRunControls'
-import { attachmentWarnings } from './roomAttachments'
+import {
+  attachmentWarnings,
+  MAX_ATTACHMENT_FILE_BYTES,
+  MAX_ROOM_REFERENCES,
+  prepareTextAttachments,
+  type AttachmentSkipReason
+} from './roomAttachments'
 import {
   onRoomEvent,
   ROOM_APPEND_DRAFT,
@@ -58,6 +64,10 @@ export function RoomComposer({ room, speaker, audience }: {
   const [multiline, setMultiline] = useState(false)
   const [mentionCursor, setMentionCursor] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // Upstream #254: text files read into the brief as references (every member reads them in the prompt).
+  const textFileInputRef = useRef<HTMLInputElement>(null)
+  const [readingFiles, setReadingFiles] = useState(false)
+  const [attachFeedback, setAttachFeedback] = useState<string[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const resize = useCallback(() => {
@@ -111,14 +121,41 @@ export function RoomComposer({ room, speaker, audience }: {
   const recipient = room.members.find((m) => m.botId === room.coordinatorId)?.name ?? room.title
   const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, recipient, mentionCandidates.length > 0)
 
+  const skipMessage = (reason: AttachmentSkipReason): string => {
+    switch (reason) {
+      case 'too-large': return desktopCopy("文件超过 {0} MB", "File exceeds {0} MB", [MAX_ATTACHMENT_FILE_BYTES / 1_000_000])
+      case 'empty': return desktopCopy("空文件", "Empty file")
+      case 'binary': return desktopCopy("不是文本文件（可用「添加附件」发给成员）", "Not a text file (use Attach files instead)")
+      case 'read-failed': return desktopCopy("无法读取文件", "Could not read file")
+      case 'too-many': return desktopCopy("文件数量过多", "Too many files")
+    }
+  }
+  const pickTextFiles = async (picked: FileList | null): Promise<void> => {
+    if (!picked || readingFiles) return
+    setReadingFiles(true)
+    try {
+      const { added, skipped } = await prepareTextAttachments(Array.from(picked), references.length)
+      if (added.length) {
+        setReferences((prev) => [...prev, ...added].slice(0, MAX_ROOM_REFERENCES))
+        focusSoon()
+      }
+      // Nothing is dropped silently: every skipped file is named.
+      setAttachFeedback(skipped.map((s) => `${s.name}: ${skipMessage(s.reason)}`))
+    } finally {
+      setReadingFiles(false)
+    }
+  }
+
   const files = draft.forSend()
-  const canSend = Boolean(files && (text.trim() || references.length || files.length))
+  // Upstream #254: no sending while text files are still being read.
+  const canSend = !readingFiles && Boolean(files && (text.trim() || references.length || files.length))
   const warnings = attachmentWarnings(room.members, attachments.map((entry) => entry.file))
   const submit = () => {
     if (!canSend || !files) return
     void submitBrief(id, text, { references, attachments: files, followUp: true })
     setText('')
     setReferences(() => [])
+    setAttachFeedback([])
     draft.clear()
     setMentionCursor(0)
   }
@@ -205,6 +242,13 @@ export function RoomComposer({ room, speaker, audience }: {
               setReferences((prev) => prev.filter((_, i) => i !== index))
             } />
           )}
+          {attachFeedback.length > 0 && (
+            <ul role="alert" className="grid gap-0.5 px-1 pt-1 text-[12px] text-status-error">
+              {attachFeedback.map((line, index) => (
+                <li key={index} className="break-words">{line}</li>
+              ))}
+            </ul>
+          )}
           <div className="flex items-end gap-0.5">
             <input
               ref={fileInputRef}
@@ -218,6 +262,24 @@ export function RoomComposer({ room, speaker, audience }: {
             />
             <IconButton label={desktopCopy("添加附件", "Attach files")} onClick={() => fileInputRef.current?.click()}>
               <Plus />
+            </IconButton>
+            <input
+              ref={textFileInputRef}
+              type="file"
+              multiple
+              hidden
+              accept=".txt,.md,.markdown,.json,.csv,.tsv,.log,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.yml,.yaml,.toml,text/plain"
+              onChange={(event) => {
+                void pickTextFiles(event.target.files)
+                event.target.value = ''
+              }}
+            />
+            <IconButton
+              label={desktopCopy("添加文本资料（全员可读）", "Attach text files")}
+              disabled={readingFiles}
+              onClick={() => textFileInputRef.current?.click()}
+            >
+              <Paperclip />
             </IconButton>
             <IconButton
               label={desktopCopy("提及成员 (@)", "Mention members (@)")}

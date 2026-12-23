@@ -1,9 +1,41 @@
+import org.gradle.api.GradleException
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
     id("app.cash.paparazzi")
+}
+
+// GOXF: version comes from -PgoxfVersionCode / -PgoxfVersionName (goxf-portable.yml stamps the
+// test channel with 1000 + run_number); local builds use the defaults in defaultConfig below.
+// Upstream derives it from package.json and checks -PbotarkVersion*; not used here because it
+// would fight our dev/test version numbers (user decision 2026-12-22).
+val goxfVersionCode: Int = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 25
+val goxfVersionName: String = (findProperty("goxfVersionName") as String?) ?: "0.25.0"
+
+// Release APKs are signed with a persistent upload keystore supplied at build time.
+// Never fall back to the ephemeral debug keystore: every runner's debug key is
+// different, so users could not upgrade in place and would lose paired devices.
+val uploadKeystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val uploadKeystorePassword: String? = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+val uploadKeyAlias: String? = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val uploadKeyPassword: String? = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+val hasUploadKeystore =
+    uploadKeystorePath != null && uploadKeystorePassword != null && uploadKeyAlias != null && uploadKeyPassword != null
+
+// GOXF: only explicit *Release* tasks need the upload keystore, so `build` / `assemble` / debug
+// builds (our CI runs :app:assembleDebug with the BOTARK_KEYSTORE debug signing below) keep working.
+val releaseTasksRequested = gradle.startParameter.taskNames.any { requested ->
+    requested.substringAfterLast(':').contains("Release", ignoreCase = true)
+}
+if (releaseTasksRequested && !hasUploadKeystore) {
+    throw GradleException(
+        "Release builds require a persistent upload keystore. Set ANDROID_KEYSTORE_PATH, " +
+            "ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD " +
+            "(see android/BotArk/README.md). Debug-signed APKs must never be shipped."
+    )
 }
 
 android {
@@ -16,8 +48,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI stamps these (goxf-portable.yml); local builds keep the defaults and skip the update check.
-        versionCode = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 23
-        versionName = (findProperty("goxfVersionName") as String?) ?: "0.22.0"
+        versionCode = goxfVersionCode
+        versionName = goxfVersionName
         buildConfigField("String", "GOXF_TAG", "\"${findProperty("goxfTag") ?: ""}\"")
         buildConfigField("String", "GOXF_BUILT_AT", "\"${findProperty("goxfBuiltAt") ?: ""}\"")
 
@@ -34,6 +66,15 @@ android {
             keyAlias = System.getenv("BOTARK_KEY_ALIAS")
             keyPassword = System.getenv("BOTARK_KEY_PASSWORD")
         }
+        // Upstream (#202): release APKs use the upload keystore from ANDROID_KEYSTORE_* env, only when set.
+        if (hasUploadKeystore) {
+            create("release") {
+                storeFile = file(uploadKeystorePath!!)
+                storePassword = uploadKeystorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -41,7 +82,12 @@ android {
             if (ciKeystore != null) signingConfig = signingConfigs.getByName("goxf")
         }
         release {
+            // Release builds are never debuggable; only the debug build type is.
+            isDebuggable = false
             isMinifyEnabled = false
+            if (hasUploadKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -67,6 +113,15 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+tasks.register("printAndroidVersion") {
+    group = "help"
+    description = "Prints the Android versionName and versionCode this build uses (GOXF: -PgoxfVersion* or defaults)"
+    doLast {
+        println("versionName=$goxfVersionName")
+        println("versionCode=$goxfVersionCode")
     }
 }
 

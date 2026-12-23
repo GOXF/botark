@@ -72,7 +72,7 @@ describe('Tier 3: Cross-Feature Pairwise Integration', () => {
       string
     >
 
-    const plan = planPoolAssignment([{ id: 'p1' }, { id: 'p2' }], ['acc_cue_t3_1', 'acc_cue_t3_2'])
+    const plan = /* GOXF 代理池夹具需带 assignedAccountIds（N 账号/代理） */ planPoolAssignment([{ id: 'p1', assignedAccountIds: [] }, { id: 'p2', assignedAccountIds: [] }], ['acc_cue_t3_1', 'acc_cue_t3_2'])
     expect(plan.assigned).toHaveLength(2)
     await saveProxyConfig('acc_cue_t3_1', { mode: 'http', host: '127.0.0.1', port: 8001 })
     await saveProxyConfig('acc_cue_t3_2', { mode: 'socks5', host: '127.0.0.1', port: 8002 })

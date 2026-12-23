@@ -50,7 +50,7 @@ export function useProxyPool(
 
   const refresh = useCallback(async () => {
     const { settingsOpen, settingsTab, accounts } = useBotStore.getState()
-    if (cleaning.current || !settingsOpen || !['overview', 'muse-accounts', 'proxy-pool'].includes(settingsTab)) return
+    if (cleaning.current || !settingsOpen || !['overview', 'bot-connections', 'muse-accounts', 'proxy-pool'].includes(settingsTab)) return
     const muse = getBridge()?.muse
     if (!muse) return
     const request = ++requestId.current
@@ -149,12 +149,14 @@ export function ProxyPoolSection({
     if (!active || !pool.some((p) => p.sub?.group)) return
     void getBridge()?.goxfProxySubs?.poolCurrent().then(setGroupNow, () => undefined)
   }, [active, pool])
+  const mutating = useRef(false)
 
   useLayoutEffect(() => {
     setRawProxyText('')
     setTestResults({})
     setTestingIds(new Set())
     setTestingAll(false)
+    mutating.current = false
   }, [credentialRevision])
 
   // GOXF fix: every hook must run before the early return (React #310).
@@ -289,26 +291,47 @@ export function ProxyPoolSection({
 
   const handleRemovePoolItem = async (id: string) => {
     const muse = getBridge()?.muse
-    if (!muse?.removeProxyPoolItem) return
-    const next = await muse.removeProxyPoolItem(id)
-    setPool(next)
-    setTestResults((prev) => {
-      if (!(id in prev)) return prev
-      const copy = { ...prev }
-      delete copy[id]
-      return copy
-    })
-    await refresh()
+    if (!muse?.removeProxyPoolItem || busy || testingAll || mutating.current) return
+    mutating.current = true
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await muse.removeProxyPoolItem(id)
+      setPool(next)
+      setTestResults((prev) => {
+        if (!(id in prev)) return prev
+        const copy = { ...prev }
+        delete copy[id]
+        return copy
+      })
+      await refresh() // GOXF: account bindings changed with the pool
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      mutating.current = false
+      setBusy(false)
+    }
   }
 
   const handleClearPool = async () => {
     const muse = getBridge()?.muse
-    if (!muse?.clearProxyPool) return
-    const next = await muse.clearProxyPool()
-    setPool(next)
-    setTestResults({})
-    setHint('已清空代理池，用过池中代理的账号已改回跟随系统')
-    await refresh()
+    if (!muse?.clearProxyPool || busy || testingAll || mutating.current) return
+    mutating.current = true
+    setBusy(true)
+    setError(undefined)
+    setHint(undefined)
+    try {
+      const next = await muse.clearProxyPool()
+      setPool(next)
+      setTestResults({})
+      setHint(desktopCopy('已清空代理池，用过池中代理的账号已改回跟随系统', 'Cleared the proxy pool. Accounts that used a pool proxy now follow the system proxy.'))
+      await refresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      mutating.current = false
+      setBusy(false)
+    }
   }
 
   const step = (n: number, title: string, right?: ReactNode) => (
@@ -538,8 +561,8 @@ export function ProxyPoolSection({
                     {getBridge()?.muse?.testProxyPool && (
                       <IconButton
                         size="sm"
-                        label="测试可用性与延迟"
-                        disabled={isTestingItem || testingAll}
+                        label={desktopCopy('测试可用性与延迟', 'Test availability and latency')}
+                        disabled={busy || isTestingItem || testingAll}
                         onClick={() => void handleTestPool([item.id])}
                       >
                         <Activity className="size-3.5" />
@@ -547,8 +570,9 @@ export function ProxyPoolSection({
                     )}
                     <IconButton
                       size="sm"
-                      label="移除代理"
+                      label={desktopCopy('移除代理', 'Remove Proxy')}
                       className="hover:text-status-error-ink"
+                      disabled={busy || testingAll || isTestingItem}
                       onClick={() => (n > 0 ? setConfirmRemoveId(item.id) : void handleRemovePoolItem(item.id))}
                     >
                       <Trash2 className="size-3.5" />

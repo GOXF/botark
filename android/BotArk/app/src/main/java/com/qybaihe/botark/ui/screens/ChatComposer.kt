@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.MobileOutboundAttachment
 import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.SyncedBot
+import com.qybaihe.botark.tr
 import com.qybaihe.botark.ui.components.AttachPickerMenu
 import com.qybaihe.botark.ui.components.DraftFileCard
 import com.qybaihe.botark.ui.components.ReplyQuoteBar
@@ -62,7 +64,9 @@ internal fun ChatComposer(
     onPickMedia: () -> Unit,
     onPickFile: () -> Unit,
     onStop: () -> Unit,
-    onSend: () -> Unit
+    onSend: () -> Unit,
+    /** Upstream #202: system speech recognizer appends to the draft; null hides the mic. */
+    onVoice: (() -> Unit)? = null
 ) {
     val palette = ArkColors.current
     Column {
@@ -124,7 +128,7 @@ internal fun ChatComposer(
             ) {
                 Icon(
                     imageVector = if (attachMenuOpen) Icons.Rounded.Close else Icons.Rounded.Add,
-                    contentDescription = "添加附件",
+                    contentDescription = tr("添加附件"),
                     tint = when {
                         attachMenuOpen -> palette.accent
                         canAttach -> palette.textPrimary
@@ -132,6 +136,24 @@ internal fun ChatComposer(
                     },
                     modifier = Modifier.size(18.dp)
                 )
+            }
+
+            if (onVoice != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(palette.subtleFill)
+                        .clickable(enabled = canSend, onClick = onVoice)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = tr("语音输入"),
+                        tint = if (canSend) palette.textPrimary else palette.textTertiary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
 
             Box(
@@ -142,7 +164,7 @@ internal fun ChatComposer(
             ) {
                 if (draft.isEmpty()) {
                     Text(
-                        text = if (canSend) "给 ${bot.name} 发消息..." else "离线只读",
+                        text = if (canSend) tr("给 ${bot.name} 发消息...") else tr("离线只读"),
                         fontSize = 14.sp,
                         color = palette.textTertiary
                     )
@@ -172,7 +194,7 @@ internal fun ChatComposer(
                         .background(palette.rose)
                         .clickable(onClick = onStop)
                 ) {
-                    Icon(Icons.Rounded.Stop, contentDescription = "停止", tint = Color.White, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Rounded.Stop, contentDescription = tr("停止"), tint = Color.White, modifier = Modifier.size(15.dp))
                 }
             } else {
                 val ready = canSend && (draft.trim().isNotEmpty() || pendingAttachments.isNotEmpty())
@@ -186,7 +208,7 @@ internal fun ChatComposer(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = "发送",
+                        contentDescription = tr("发送"),
                         tint = if (ready) palette.onInk else palette.textTertiary,
                         modifier = Modifier.size(16.dp)
                     )

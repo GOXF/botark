@@ -50,21 +50,27 @@ module.exports = {
   ],
   // No production dependency needs a native rebuild (see the files note above).
   npmRebuild: false,
+  // Ship the window icon at resources/icon.png so BrowserWindows resolve it in
+  // packaged builds (including Linux AppImages launched without desktop integration).
   // cloudflared publishes the workspace portal on a public https URL so a
   // member that refuses BotArk's `[TOOL]` protocol can still reach the local
   // workspace with its own web tools. Ship unpacked when present locally/in CI
   // (skipped gracefully on clean checkouts without resources/bin).
-  ...(hasBundledTunnelBin
-    ? {
-        extraResources: [
+  extraResources: [
+    {
+      from: 'build/icon.png',
+      to: 'icon.png'
+    },
+    ...(hasBundledTunnelBin
+      ? [
           {
             from: 'resources/bin',
             to: 'bin',
             filter: ['**/*']
           }
         ]
-      }
-    : {}),
+      : [])
+  ],
   asar: true,
   // GOXF: ship only Chinese + English Chromium locale packs (~47MB of 55 languages otherwise).
   electronLanguages: ['zh-CN', 'en-US'],
@@ -72,6 +78,10 @@ module.exports = {
     {
       name: 'Cue Desktop OAuth Callback',
       schemes: ['cuedev']
+    },
+    {
+      name: 'Today Connector OAuth Callback',
+      schemes: ['today-connector']
     }
   ],
   mac: {
@@ -119,6 +129,18 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     // Keep the user's data (accounts, sessions) on uninstall.
     deleteAppDataOnUninstall: false
+  },
+  linux: {
+    target: [
+      { target: 'AppImage', arch: ['x64'] },
+      { target: 'deb', arch: ['x64'] }
+    ],
+    icon: 'build/icon.png',
+    category: 'Development',
+    maintainer: 'BotArk contributors <botark@users.noreply.github.com>',
+    executableName: 'botark',
+    synopsis: 'All your personal AI agents in one native desktop workspace',
+    artifactName: '${productName}-${version}-linux-${arch}.${ext}'
   },
   publish: [
     {

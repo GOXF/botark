@@ -1,11 +1,14 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, type WebContents } from 'electron'
 import {
   MOBILE_SYNC_CHANNELS,
   type DirectHermesCredential,
   type MobileBridgeLiveEvent,
+  type MobileDecisionDecideCommand,
+  type MobileDecisionDecideResult,
   type MobileRelayCommand,
   type MobileRoomCreateCommand,
   type MobileRoomCreateResult,
@@ -20,6 +23,7 @@ import { getHermesAccount, listHermesAccountRecords } from '../hermes/hermesStor
 import {
   defaultMobileSyncDevicesPath,
   discoverReachableHostEntries,
+  MOBILE_DECISION_DECIDE_UNCONFIRMED,
   MOBILE_ROOM_CREATE_UNCONFIRMED,
   MOBILE_SEND_UNCONFIRMED,
   MobileSyncServer,
@@ -38,6 +42,66 @@ const pendingSends = new Map<string, { contents: WebContents; finish: (result: M
 const pendingQueries = new Map<string, { contents: WebContents; finish: (result: MobileQueryResult) => void }>()
 const QUERY_TIMEOUT_MS = 15_000
 const pendingRoomCreates = new Map<string, { contents: WebContents; finish: (result: MobileRoomCreateResult) => void }>()
+const pendingDecisionDecides = new Map<
+  string,
+  { contents: WebContents; decisionId: string; optionId: string; finish: (result: MobileDecisionDecideResult) => void }
+>()
+
+const ALLOWED_DECISION_ERROR_STATUSES = new Set([400, 401, 404, 409, 410, 503])
+const ALLOWED_DECISION_ERROR_CODES = new Set([
+  'invalid_request',
+  'invalid_option',
+  'unknown_decision',
+  'already_resolved',
+  'decision_expired',
+  'duplicate_request',
+  'unavailable',
+  'failed'
+])
+
+export function validateDecisionDecideCommandResult(
+  raw: unknown,
+  expected: { decisionId: string; optionId: string }
+): MobileDecisionDecideResult | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (typeof rec['ok'] !== 'boolean') return null
+  if (rec['ok'] === true) {
+    if (
+      rec['decisionId'] !== expected.decisionId ||
+      rec['optionId'] !== expected.optionId ||
+      rec['status'] !== 'resolved' ||
+      (rec['alreadyResolved'] !== undefined && typeof rec['alreadyResolved'] !== 'boolean')
+    ) {
+      return null
+    }
+    return {
+      ok: true,
+      decisionId: expected.decisionId,
+      optionId: expected.optionId,
+      status: 'resolved',
+      ...(rec['alreadyResolved'] === true ? { alreadyResolved: true } : {})
+    }
+  }
+  const status = rec['status']
+  const code = rec['code']
+  const message = rec['message']
+  if (
+    typeof status !== 'number' ||
+    !ALLOWED_DECISION_ERROR_STATUSES.has(status) ||
+    typeof code !== 'string' ||
+    !ALLOWED_DECISION_ERROR_CODES.has(code) ||
+    typeof message !== 'string'
+  ) {
+    return null
+  }
+  return {
+    ok: false,
+    status: status as 400 | 401 | 404 | 409 | 410 | 503,
+    code: code as Extract<MobileDecisionDecideResult, { ok: false }>['code'],
+    message
+  }
+}
 const pendingSnapshots = new Map<WebContents, { id: string; promise: Promise<void>; finish: () => void }>()
 
 /** #95 方案 B: frpc follows the server (on while it listens), and its status rides on the state. */
@@ -156,6 +220,41 @@ function queryRenderer(query: MobileQuery): Promise<MobileQueryResult> {
   })
 }
 
+function dispatchDecideDecisionToRenderer(command: MobileDecisionDecideCommand): Promise<MobileDecisionDecideResult> {
+  const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && !w.webContents.isDestroyed())
+  const unavailable: MobileDecisionDecideResult = {
+    ok: false,
+    status: 503,
+    code: 'unavailable',
+    message: 'Desktop renderer is unavailable'
+  }
+  if (!win) return Promise.resolve(unavailable)
+  const contents = win.webContents
+  const id = randomUUID()
+  return new Promise((resolve) => {
+    const onDestroyed = () => finish(MOBILE_DECISION_DECIDE_UNCONFIRMED)
+    const timer = setTimeout(onDestroyed, SEND_RETRY_TTL_MS).unref()
+    const finish = (result: MobileDecisionDecideResult) => {
+      clearTimeout(timer)
+      pendingDecisionDecides.delete(id)
+      contents.removeListener('destroyed', onDestroyed)
+      resolve(result)
+    }
+    pendingDecisionDecides.set(id, {
+      contents,
+      decisionId: command.decisionId,
+      optionId: command.optionId,
+      finish
+    })
+    contents.once('destroyed', onDestroyed)
+    try {
+      contents.send(MOBILE_SYNC_CHANNELS.decideDecisionCommand, id, command)
+    } catch {
+      finish(unavailable)
+    }
+  })
+}
+
 function requestRendererSnapshot(preferred?: WebContents): Promise<void> {
   const contents = preferred ?? BrowserWindow.getAllWindows()
     .find((win) => !win.isDestroyed() && !win.webContents.isDestroyed())?.webContents
@@ -220,6 +319,7 @@ function ensureServer(): MobileSyncServer {
       onSendRoomMessage: (command) => dispatchSendToRenderer(MOBILE_SYNC_CHANNELS.sendRoomCommand, command),
       onQuery: queryRenderer,
       onCreateRoom: dispatchCreateRoomToRenderer,
+      onDecideDecision: dispatchDecideDecisionToRenderer,
       refreshSnapshot: requestRendererSnapshot,
       onStateChange: onServerState,
       discoverHosts: () => [...discoverReachableHostEntries(), ...ensureRelay().hostEntries()],
@@ -228,6 +328,36 @@ function ensureServer(): MobileSyncServer {
     })
   }
   return syncServer
+}
+
+
+const MOBILE_SYNC_ENABLED_FILE = 'mobile-sync-enabled.json'
+
+function rememberEnabled(enabled: boolean): void {
+  try {
+    writeFileSync(join(app.getPath('userData'), MOBILE_SYNC_ENABLED_FILE), `${JSON.stringify({ enabled })}\n`, { mode: 0o600 })
+  } catch {
+    /* best effort */
+  }
+}
+
+function rememberedEnabled(): boolean {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(join(app.getPath('userData'), MOBILE_SYNC_ENABLED_FILE), 'utf8'))
+    return Boolean(raw && typeof raw === 'object' && (raw as { enabled?: boolean }).enabled)
+  } catch {
+    return false
+  }
+}
+
+/** Restart the mobile sync server the user left running before the app quit. */
+export async function autoStartMobileSyncServer(): Promise<void> {
+  if (!rememberedEnabled()) return
+  try {
+    await ensureServer().start()
+  } catch (error) {
+    console.error('[mobile-sync] auto start failed', error)
+  }
 }
 
 export async function stopMobileSyncServer(): Promise<void> {
@@ -276,9 +406,27 @@ export function registerMobileSyncIpc(): void {
     if (pending?.contents === event.sender) pending.finish(result)
   })
 
+  ipcMain.on(MOBILE_SYNC_CHANNELS.decideDecisionCommandResult, (event, requestId: string, result: unknown) => {
+    if (typeof requestId !== 'string') return
+    const pending = pendingDecisionDecides.get(requestId)
+    if (pending?.contents !== event.sender) return
+    const validated = validateDecisionDecideCommandResult(result, {
+      decisionId: pending.decisionId,
+      optionId: pending.optionId
+    })
+    pending.finish(validated ?? MOBILE_DECISION_DECIDE_UNCONFIRMED)
+  })
+
   ipcMain.handle(MOBILE_SYNC_CHANNELS.getState, () => ensureServer().getState())
-  ipcMain.handle(MOBILE_SYNC_CHANNELS.start, () => ensureServer().start())
-  ipcMain.handle(MOBILE_SYNC_CHANNELS.stop, stopServer)
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.start, async () => {
+    const next = await ensureServer().start()
+    rememberEnabled(true)
+    return next
+  })
+  ipcMain.handle(MOBILE_SYNC_CHANNELS.stop, async () => {
+    rememberEnabled(false)
+    return stopServer()
+  })
   ipcMain.handle(MOBILE_SYNC_CHANNELS.rotatePairing, () => ensureServer().rotatePairing())
 
   ipcMain.handle(MOBILE_SYNC_CHANNELS.setIncludeDirectCredentials, (_event, enabled: unknown) => {
@@ -335,9 +483,9 @@ export function registerMobileSyncIpc(): void {
     }
     if (snapshotRequestId) {
       const pending = pendingSnapshots.get(event.sender)
-      if (!pending || pending.id !== snapshotRequestId) return
-      ensureServer().updateSnapshot(workspace, Boolean(publishSnapshot), sync)
-      pending.finish()
+      if (pending && pending.id !== snapshotRequestId) return
+      ensureServer().updateSnapshot(workspace, pending ? Boolean(publishSnapshot) : true, sync)
+      pending?.finish()
     } else {
       ensureServer().updateSnapshot(workspace, true, sync)
     }

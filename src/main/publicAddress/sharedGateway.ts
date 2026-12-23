@@ -108,12 +108,12 @@ export function modeLabel(mode: PublicAddressMode): { zh: string; en: string } {
 export function sharedGateway(): PublicGateway {
   if (!gateway) {
     gateway = new PublicGateway({
-      startTunnel: async (localUrl): Promise<TunnelHandle | null> => {
+      startTunnel: async (localUrl, signal): Promise<TunnelHandle | null> => {
         if (!tunnelEnabled) return null
         const addr = loadPublicAddress()
         const problem = await publicAddressProblem(addr)
         if (problem) throw new Error(problem)
-        return startTunnel(await tunnelOptionsFor(addr, localUrl))
+        return startTunnel(await tunnelOptionsFor(addr, localUrl), signal)
       },
       port: () => {
         const addr = loadPublicAddress()

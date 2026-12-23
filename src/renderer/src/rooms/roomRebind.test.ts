@@ -53,7 +53,7 @@ describe('GOXF #84 换人接手', () => {
     expect(pack).toContain('帮我查 A、B、C')
     expect(pack).toContain('B 家 129 元')
     expect(handoffPack(res.room, { ...res.room.members[0]!, takeover: { fromBotId: 'muse', fromName: 'Muse', pack: false } })).toBe('')
-    const long = room({ messages: [{ id: 'u', author: 'User', text: 'x'.repeat(20000) }], memory: { state: { text: 'y'.repeat(20000), updatedAt: 1 } } })
+    const long = room({ messages: [{ id: 'u', author: 'User', text: 'x'.repeat(20000) }], memory: { state: { text: 'y'.repeat(20000), updatedAt: 1 } } as CollabRoom['memory'] })
     const r2 = rebindMember(long, 'muse', grok)
     expect(r2.ok && handoffPack(r2.room, r2.room.members[0]!).length).toBeLessThanOrEqual(HANDOFF_PACK_MAX)
   })

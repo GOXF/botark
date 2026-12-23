@@ -85,13 +85,13 @@ export function decisionLine(d: Pick<RoomDecision, 'text' | 'at' | 'by'>): strin
 }
 
 /** 最近决定，新的在前。 */
-export function recentDecisions(memory: RoomMemory | undefined, limit = 5): RoomDecision[] {
-  return [...(memory?.decisions ?? [])].reverse().slice(0, limit)
+export function recentDecisions(memory: Pick<RoomMemory, 'recordedDecisions'> | undefined, limit = 5): RoomDecision[] {
+  return [...(memory?.recordedDecisions ?? [])].reverse().slice(0, limit)
 }
 
 /** 群记忆最后一次改动的时间（状态卡或决定），没有则 0。 */
-export function memoryUpdatedAt(memory: RoomMemory | undefined): number {
-  return Math.max(memory?.state?.updatedAt ?? 0, ...(memory?.decisions ?? []).map((d) => d.at))
+export function memoryUpdatedAt(memory: Pick<RoomMemory, 'state' | 'recordedDecisions'> | undefined): number {
+  return Math.max(memory?.state?.updatedAt ?? 0, ...(memory?.recordedDecisions ?? []).map((d) => d.at))
 }
 
 /** 「已更新 14:52」；不是今天时带日期「已更新 12-04 14:52」。 */

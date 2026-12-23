@@ -72,7 +72,7 @@ describe('Tier 4: Real-World End-to-End Application Workflows', () => {
     >
     const cancelCueLogin = cue.loginMod.cancelCueLogin as (id: string) => Promise<void>
 
-    const slots = planPoolAssignment([{ id: 's1' }, { id: 's2' }], ['acc_t4_cue_1', 'acc_t4_cue_2'])
+    const slots = /* GOXF 代理池夹具需带 assignedAccountIds（N 账号/代理） */ planPoolAssignment([{ id: 's1', assignedAccountIds: [] }, { id: 's2', assignedAccountIds: [] }], ['acc_t4_cue_1', 'acc_t4_cue_2'])
     expect(slots.assigned).toHaveLength(2)
 
     await electronHarness.invokeIpc(CUE_CHANNELS.importCredentials, {

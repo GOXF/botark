@@ -6,6 +6,8 @@ import { memo, useCallback, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { copyImageSrc } from '@/lib/goxfCopyImage'
 import { AlertCircle, Check, Clock3, Copy, CornerDownRight, Download, ExternalLink, FileText, Globe, KeyRound, Loader2, Maximize2, RotateCw, Undo2, Wrench } from 'lucide-react'
+import type { DsBotSecretRequestView } from '@shared/ipc'
+import { DsBotSecretRequestCard } from '@/components/dsbot/DsBotSecretCard'
 import { cn } from '@/lib/cn'
 import { scrollRowToCenter } from '@/lib/transcriptFocus'
 import { formatClock } from '@/lib/format'
@@ -46,6 +48,7 @@ interface MessageBubbleProps {
   isLastInRun: boolean
   /** Shown in the meta line when a bot has several accounts. */
   accountLabel?: string
+  secretByToolCallId?: ReadonlyMap<string, DsBotSecretRequestView>
   onRetry?: (messageId: string) => void
 }
 
@@ -103,6 +106,8 @@ function DeliveryState({ message, onRetry }: Pick<MessageBubbleProps, 'message' 
       )
     case 'sent':
       return <Check className="size-3 shrink-0" aria-label={t('Sent')} />
+    case 'superseded':
+      return null
     default:
       return null
   }
@@ -1028,12 +1033,21 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
   isFirstInRun: _isFirstInRun,
   isLastInRun,
   accountLabel,
+  secretByToolCallId,
   onRetry
 }: MessageBubbleProps) {
   useDesktopLocale()
   const mine = message.role === 'user'
   const optionWidgets = (!mine && message.widgets?.filter((w) => w.kind === 'option')) || []
-  const tools = (!mine && message.tools) || []
+  const allTools = (!mine && message.tools) || []
+  const secretRequests = !mine && secretByToolCallId
+    ? allTools.flatMap((tool) => {
+        if (tool.name !== 'request_secret') return []
+        const req = secretByToolCallId.get(tool.id)
+        return req ? [req] : []
+      })
+    : []
+  const tools = secretRequests.length > 0 ? allTools.filter((tool) => tool.name !== 'request_secret') : allTools
   // A user message shows Hark's copy of its pictures only when the local attachments are gone (history reload).
   const media = useMemo(() => getMessageMedia(message), [message])
   const rich = (!mine && message.richWidgets) || []
@@ -1042,6 +1056,9 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
   const openWebSessionAt = useBotStore((s) => s.openWebSessionAt)
   const fallbackBot = useBotStore((s) => (bot ? undefined : s.bots.find((b) => b.id === message.botId)))
   const botMeta = bot ?? fallbackBot
+  const mediaAgentId = message.agentId ?? botMeta?.selectedAgentId
+  const mediaSessionId = botMeta?.activeSessionId
+  const mediaScope = useMemo(() => ({ agentId: mediaAgentId, sessionId: mediaSessionId }), [mediaAgentId, mediaSessionId])
   const [articleExpanded, setArticleExpanded] = useState(false)
   const [copiedMsg, setCopiedMsg] = useState(false)
   const [reactedEmoji, setReactedEmoji] = useState<string | null>(null)
@@ -1304,6 +1321,13 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
       )}
 
       {/* 1. Tool execution trace / thinking status above the assistant reply */}
+      {!mine && secretRequests.length > 0 && (
+        <div className="mb-1.5 flex w-full max-w-[560px] flex-col gap-2">
+          {secretRequests.map((req) => (
+            <DsBotSecretRequestCard key={req.id} request={req} />
+          ))}
+        </div>
+      )}
       {!mine && tools.length > 0 && <ToolChips tools={tools} />}
 
       {/* 2. User uploaded attachment chips / image & video previews */}
@@ -1480,7 +1504,12 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
       {/* 4. Media / File / Artifact cards below message text */}
       {!mine && media.length > 0 && (
         <div className={cn('w-full', message.text && 'mt-2')}>
-          <MediaPreview parts={media} accountId={message.accountId} onOpenDoc={openDocument} />
+          <MediaPreview
+            parts={media}
+            accountId={message.accountId}
+            scope={mediaScope}
+            onOpenDoc={openDocument}
+          />
         </div>
       )}
 
@@ -1502,7 +1531,7 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
         <OptionChips key={w.widgetId || w.options.join('|')} message={message} widget={w} />
       ))}
 
-      {(isLastInRun || message.delivery === 'failed' || message.delivery === 'no-reply' || !mine) && (
+      {(isLastInRun || message.delivery === 'failed' || message.delivery === 'no-reply' || Boolean(message.scheduleId) || !mine) && (
         <div
           className={cn(
             'mt-1 flex h-5 items-center gap-2 px-1.5 text-[11px] whitespace-nowrap text-ink-muted transition-opacity duration-150',
@@ -1511,6 +1540,14 @@ const MessageBubbleBody = memo(function MessageBubbleBody({
               : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100'
           )}
         >
+          {message.scheduleId && (
+            <span
+              className="shrink-0 whitespace-nowrap rounded-full bg-sunken px-1.5 py-0.5 text-[10.5px] text-ink-secondary"
+              title={message.scheduleId}
+            >
+              {t('Scheduled')}
+            </span>
+          )}
           {accountLabel && <span className="shrink-0 whitespace-nowrap text-ink-secondary">{accountLabel}</span>}
           {accountLabel && <span className="shrink-0" aria-hidden>·</span>}
           <time dateTime={new Date(message.createdAt).toISOString()} className="shrink-0 whitespace-nowrap tabular-nums">

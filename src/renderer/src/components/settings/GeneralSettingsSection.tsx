@@ -4,6 +4,7 @@ import { Download, FolderPlus, RefreshCw, ShieldAlert, Sparkles, Trash2 } from '
 import { listGrokAuthAccountIds } from '@adapters/grokbot/tokenStore'
 import { adapterRegistry } from '@adapters/registry'
 import { SecurityVaultCenter } from '@/components/info/SecurityVaultCard'
+import { NotificationSettingsCard } from '@/components/settings/NotificationSettingsCard'
 import { Button } from '@/components/ui/Button'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { GoxfChannelRow } from '@/components/update/GoxfChannelRow'
@@ -22,7 +23,18 @@ import { errorMessage, PLATFORM_LABELS } from './PlatformAccountsSection'
 import type { SettingsActivity } from './SettingsView'
 
 const PURGED_VAULT_STORES = new Set([
-  'proxy', 'proxy-pool', 'grok-tokens', 'dot-tokens', 'cue-tokens', 'hermes-accounts', 'dsbot-accounts', 'secrets-vault'
+  'proxy',
+  'proxy-pool',
+  'grok-tokens',
+  'dot-tokens',
+  'cue-tokens',
+  'hermes-accounts',
+  'dsbot-accounts',
+  'secrets-vault',
+  'credential-vault',
+  'credential-bitwarden',
+  'credential-policies',
+  'credential-audit'
 ])
 
 async function purgeCredentials() {
@@ -77,6 +89,8 @@ async function purgeCredentials() {
     dot: bridge?.dot,
     hark: bridge?.hark,
     gemini: bridge?.gemini,
+    qwen: bridge?.qwen,
+    doubao: bridge?.doubao,
     'gemini-web': bridge?.geminiWeb,
     hermes: bridge?.hermes,
     antigravity: bridge?.antigravity,
@@ -89,7 +103,8 @@ async function purgeCredentials() {
         return { signedIn: false as const }
       }
     },
-    orca: bridge?.orca
+    orca: bridge?.orca,
+    today: bridge?.today
   }
   const grokSessionIds = listGrokAuthAccountIds()
   for (const id of grokSessionIds) {
@@ -134,7 +149,7 @@ async function purgeCredentials() {
       await bridge.webViews.clearPartition(id)
     })))
     // Include retained pool assignments and platform records outside the current Bot list.
-    await Promise.all((['dot', 'grok', 'cue', 'gemini', 'gemini-web', 'hermes', 'ds-bot', 'orca'] as const).map(async (platform) => {
+    await Promise.all((['dot', 'grok', 'cue', 'gemini', 'qwen', 'doubao', 'gemini-web', 'hermes', 'ds-bot', 'orca', 'today'] as const).map(async (platform) => {
       const auth = authBridges[platform]
       if (!auth?.clearAuth) return
       await attempt(PLATFORM_LABELS[platform], async () => {
@@ -153,6 +168,17 @@ async function purgeCredentials() {
     })
   }
 
+  await attempt(t('Password Vault'), async () => {
+    const credentialVault = bridge?.credentialVault
+    if (!credentialVault) return
+    const result = await credentialVault.request({ op: 'purge' })
+    if (!result.operationResult?.ok) {
+      throw new Error(result.operationResult?.message || t('Could not clear the security vault'))
+    }
+    if (result.lockState !== 'unconfigured' || result.entries.length > 0 || result.bitwarden.configured) {
+      throw new Error(t('Could not clear the security vault'))
+    }
+  })
   await attempt(t('Security vault'), clearVaultCredentials)
   const vault = bridge?.vault
   if (vault?.status) {
@@ -208,6 +234,8 @@ export function GeneralSettingsSection({
   const [newGroupName, setNewGroupName] = useState('')
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
   const [editingGroupName, setEditingGroupName] = useState('')
+  const cancelGroupRename = useRef(false)
+  const composingGroupRename = useRef(false)
 
   const [confirmWipeCreds, setConfirmWipeCreds] = useState(false)
   const [confirmResetAll, setConfirmResetAll] = useState(false)
@@ -356,7 +384,7 @@ export function GeneralSettingsSection({
           />
         </div>
 
-        <div className="flex items-center justify-between px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div>
             <p className="text-[14px] font-medium text-ink">{tr('Language')}</p>
             <p className="text-[12px] text-ink-muted">{tr('Choose the display language')}</p>
@@ -367,7 +395,11 @@ export function GeneralSettingsSection({
             onValueChange={setLocale}
             options={[
               { value: 'zh', label: '简体中文' },
-              { value: 'en', label: 'English' }
+              { value: 'en', label: 'English' },
+              { value: 'ja', label: '日本語' },
+              { value: 'es', label: 'Español' },
+              { value: 'ko', label: '한국어' },
+              { value: 'ca', label: 'Català' }
             ]}
           />
         </div>
@@ -428,6 +460,8 @@ export function GeneralSettingsSection({
         </div>
       </div>
 
+      <NotificationSettingsCard />
+
       {/* Sidebar Section / Group Management */}
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
         <div className="flex items-center justify-between border-b border-line bg-sunken/40 px-4 py-2.5">
@@ -464,11 +498,20 @@ export function GeneralSettingsSection({
                       autoFocus
                       value={editingGroupName}
                       onChange={(e) => setEditingGroupName(e.target.value)}
+                      onCompositionStart={() => { composingGroupRename.current = true }}
+                      onCompositionEnd={() => { composingGroupRename.current = false }}
                       onBlur={() => {
-                        if (editingGroupName.trim()) renameGroup(g.id, editingGroupName.trim())
+                        if (!cancelGroupRename.current && editingGroupName.trim()) renameGroup(g.id, editingGroupName.trim())
                         setEditingGroupId(null)
                       }}
                       onKeyDown={(e) => {
+                        if (composingGroupRename.current || e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          cancelGroupRename.current = true
+                          setEditingGroupId(null)
+                          return
+                        }
                         if (e.key === 'Enter') {
                           if (editingGroupName.trim()) renameGroup(g.id, editingGroupName.trim())
                           setEditingGroupId(null)
@@ -488,6 +531,8 @@ export function GeneralSettingsSection({
                     size="sm"
                     variant="ghost"
                     onClick={() => {
+                      cancelGroupRename.current = false
+                      composingGroupRename.current = false
                       setEditingGroupId(g.id)
                       setEditingGroupName(g.name)
                     }}

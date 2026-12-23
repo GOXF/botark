@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DispatchMcpRequest, DispatchMcpStateView } from '@shared/dispatchMcp'
+import { DEFAULT_DISPATCH_CATEGORY_POLICIES } from '@shared/dispatchMcp'
 import type { WorkspaceView } from '@shared/workspace'
 import { DispatchMcpSettingsPanel } from '@/components/settings/DispatchMcpSettingsPanel'
 import { McpSettingsSection } from '@/components/settings/McpSettingsSection'
@@ -36,7 +37,7 @@ const agents = [
 
 function dispatchState(on: boolean): DispatchMcpStateView {
   return {
-    config: { allowedTargets: [{ accountId: 'a1', agentId: 'g1' }, { accountId: 'a1', agentId: 'g2' }], confirmEachTask: true, hasToken: true, tokenCreatedAtMs: Date.now() },
+    config: { allowedTargets: [{ accountId: 'a1', agentId: 'g1' }, { accountId: 'a1', agentId: 'g2' }], confirmEachTask: true, hasToken: true, tokenCreatedAtMs: Date.now(), categoryPolicies: { ...DEFAULT_DISPATCH_CATEGORY_POLICIES }, tokens: [] },
     runtime: on
       ? { running: true, mcpUrl: 'https://bright-river-ocean-tail.trycloudflare.com/mcp', expiresAt: Date.now() + 25 * 60_000 }
       : { running: false },

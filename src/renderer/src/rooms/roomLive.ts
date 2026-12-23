@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { AdapterEvent, PlatformAdapter } from '@adapters/types'
 import { getBridge } from '@/lib/bridge'
-import { stripFinalPrefix } from './model'
+import { cleanRoomReplyText, stripFinalPrefix } from './model'
 
 /**
  * GOXF: what the member answering in a group chat is doing right now, like its
@@ -103,7 +103,8 @@ export function trackRoomTurn(
       const m = event.type === 'message' ? event.message : event
       if (m.conversationId !== conversationId || m.accountId !== accountId) return
       const id = event.type === 'message' ? event.message.id : event.messageId
-      patch(roomId, { text: mergePart(parts, id, m.text ?? '') || undefined }, memberId)
+      // Upstream #254 / #270: the live bubble hides protocol-only tags too (fast path for plain text).
+      patch(roomId, { text: cleanRoomReplyText(mergePart(parts, id, m.text ?? '')) || undefined }, memberId)
     } else if (event.type === 'activity' && event.accountId === accountId) {
       const own = sessionId()
       if (event.sessionId && own && event.sessionId !== own) return
@@ -133,6 +134,6 @@ export function trackGrokRoomStream(
     const text = stripFinalPrefix(event.text)
     if (text.trim()) parts.set(event.messageId, text)
     else parts.delete(event.messageId)
-    patch(roomId, { text: [...parts.values()].join('\n\n') || undefined }, memberId)
+    patch(roomId, { text: [...parts.values()].map(cleanRoomReplyText).filter(Boolean).join('\n\n') || undefined }, memberId)
   }) ?? (() => {})
 }

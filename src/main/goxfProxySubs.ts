@@ -83,7 +83,9 @@ function readStore(): StoreFile {
   return { autoRefresh: raw.autoRefresh === true, sources: Array.isArray(raw.sources) ? raw.sources : [] }
 }
 
-const writeStore = (s: StoreFile): void => writeJsonAtomic(storePath(), s)
+const writeStore = (s: StoreFile): void => {
+  writeJsonAtomic(storePath(), s)
+}
 
 async function requireEncryption(): Promise<void> {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error('系统钥匙串不可用，无法加密保存订阅')

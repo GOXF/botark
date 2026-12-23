@@ -1,13 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+import * as electron from 'electron'
 import type { DotAuthStatus } from '@shared/ipc'
 import { asObj } from '@shared/parse'
 import { readJsonFile } from '../jsonFile'
 import { applyProxyToPartition, loadAccountProxyUrl, loadAccountTransportProxyUrl, ProxyConfigUnreadableError } from '../muse/accountProxy'
 import { DIRECT_PROXY_URL, proxyFetch } from '../proxyTransport'
 import { requireValidProxyUrl } from '../proxyUrl'
+import {
+  isLinuxBasicTextBackend,
+  linuxBasicTextUnavailableMessage,
+  rejectLinuxBasicTextBackend
+} from '../safeStorageGuard'
+import { partitionForAccount } from '../webContentsViewManager'
 
 export const DOT_ORIGIN = 'https://chatgpt.com'
 export const DOT_OAUTH_TOKEN_URL = 'https://auth.openai.com/oauth/token'
@@ -65,16 +72,88 @@ export function setDotAccountLifecycle(lifecycle: DotAccountLifecycle): void {
   accountLifecycle = lifecycle
 }
 
-function resolveStorePath(): string {
+export class DotTestStoreIsolationError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'DotTestStoreIsolationError'
+  }
+}
+
+function loadElectron(): typeof import('electron') | null {
+  return electron
+}
+
+function isVitestRuntime(): boolean {
+  return Boolean(process.env['VITEST'])
+}
+
+function canonicalPath(path: string): string {
+  const resolved = resolve(path)
   try {
-    // Allow running in both Electron main process and standalone Node tests
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as typeof import('electron')
-    if (electron?.app?.getPath) {
-      return join(electron.app.getPath('userData'), 'dot-accounts.json')
-    }
+    return realpathSync(resolved)
   } catch {
-    /* standalone node */
+    const parent = dirname(resolved)
+    return parent === resolved ? resolved : join(canonicalPath(parent), basename(resolved))
+  }
+}
+
+function realOsStoreFiles(): string[] {
+  const home = homedir()
+  return [
+    join(home, 'Library', 'Application Support', 'botark', 'dot-accounts.json'),
+    join(home, 'Library', 'Application Support', 'bothub', 'dot-accounts.json'),
+    join(home, '.botark', 'dot-accounts.json'),
+    join(home, '.bothub', 'dot-accounts.json'),
+    join(home, '.config', 'botark', 'dot-accounts.json'),
+    join(home, '.config', 'bothub', 'dot-accounts.json'),
+    ...(process.env['APPDATA']
+      ? [
+          join(process.env['APPDATA'], 'botark', 'dot-accounts.json'),
+          join(process.env['APPDATA'], 'bothub', 'dot-accounts.json')
+        ]
+      : [])
+  ].map(canonicalPath)
+}
+
+function assertIsolatedTestStorePath(file: string): void {
+  if (!isVitestRuntime()) return
+  const canonicalFile = canonicalPath(file)
+  if (realOsStoreFiles().includes(canonicalFile)) {
+    throw new DotTestStoreIsolationError(
+      `[dot] Refusing to access the real OS Dot account store under Vitest: ${canonicalFile}`
+    )
+  }
+  const explicitTestDir = process.env['BOTARK_TEST_USER_DATA']?.trim()
+  const allowedRoots = [tmpdir(), ...(explicitTestDir ? [explicitTestDir] : [])].map(canonicalPath)
+  if (!allowedRoots.some((root) => canonicalFile.startsWith(`${root}${sep}`))) {
+    throw new DotTestStoreIsolationError(
+      `[dot] Dot account store must resolve inside an isolated test directory under Vitest (got ${canonicalFile}). ` +
+      'Mock electron.app.getPath("userData") to return a mkdtemp directory or set BOTARK_TEST_USER_DATA.'
+    )
+  }
+}
+
+function resolveStorePath(): string {
+  const explicitTestDir = process.env['BOTARK_TEST_USER_DATA']?.trim()
+  if (isVitestRuntime() && explicitTestDir) {
+    const file = join(explicitTestDir, 'dot-accounts.json')
+    assertIsolatedTestStorePath(file)
+    return file
+  }
+  const electron = loadElectron()
+  if (electron?.app?.getPath) {
+    const userDataDir = electron.app.getPath('userData')
+    if (userDataDir) {
+      const file = join(userDataDir, 'dot-accounts.json')
+      assertIsolatedTestStorePath(file)
+      return file
+    }
+  }
+  if (isVitestRuntime()) {
+    throw new DotTestStoreIsolationError(
+      '[dot] Refusing to fall back to the real OS Dot account store under Vitest. ' +
+      'Mock electron.app.getPath("userData") to return a mkdtemp directory or set BOTARK_TEST_USER_DATA.'
+    )
   }
   if (process.platform === 'darwin') {
     const legacy = join(homedir(), 'Library', 'Application Support', 'bothub', 'dot-accounts.json')
@@ -111,18 +190,12 @@ function getSafeStorage(): {
   ss: typeof import('electron').safeStorage | null
   inElectron: boolean
 } {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as typeof import('electron')
-    const inElectron = Boolean(electron?.app?.getPath)
-    if (electron?.safeStorage?.isEncryptionAvailable?.()) {
-      return { ss: electron.safeStorage, inElectron }
-    }
-    return { ss: null, inElectron }
-  } catch {
-    /* standalone node */
+  const electron = loadElectron()
+  const inElectron = Boolean(electron?.app?.getPath)
+  if (inElectron && electron?.safeStorage?.isEncryptionAvailable?.()) {
+    return { ss: electron.safeStorage, inElectron }
   }
-  return { ss: null, inElectron: false }
+  return { ss: null, inElectron }
 }
 
 export async function resolveDotProxyUrl(accountId: string): Promise<string | undefined> {
@@ -237,6 +310,10 @@ function ensureStoreLoaded(): void {
       }
     }
   } catch (err) {
+    if (err instanceof DotTestStoreIsolationError) {
+      storeLoaded = false
+      throw err
+    }
     storeLoadFailed = true
     storeLoaded = false
     console.warn('[dot] failed to read dot-accounts.json', err)
@@ -253,8 +330,12 @@ function saveStore(): void {
     const file = resolveStorePath()
     mkdirSync(dirname(file), { recursive: true })
     const { ss, inElectron } = getSafeStorage()
-    if (inElectron && !ss) {
-      console.warn('[dot] safeStorage encryption unavailable; refusing to persist Dot tokens in plaintext')
+    if (inElectron && accountStore.size > 0 && (!ss || isLinuxBasicTextBackend(ss))) {
+      console.warn(
+        isLinuxBasicTextBackend(ss)
+          ? `[dot] ${linuxBasicTextUnavailableMessage()}`
+          : '[dot] safeStorage encryption unavailable; refusing to persist Dot tokens in plaintext'
+      )
       return
     }
     const out: Record<string, PersistedDotAccount> = {}
@@ -285,6 +366,7 @@ function saveStore(): void {
     chmodSync(tmp, 0o600)
     renameSync(tmp, file)
   } catch (err) {
+    if (err instanceof DotTestStoreIsolationError) throw err
     console.warn('[dot] failed to write dot-accounts.json', err)
   }
 }
@@ -428,6 +510,10 @@ export function upsertDotCredentials(
 ): DotStoredAccount {
   ensureStoreLoaded()
   if (revision !== undefined) requireCredentialRevision(accountId, revision)
+  const electron = loadElectron()
+  if (electron?.app?.getPath) {
+    rejectLinuxBasicTextBackend(electron.safeStorage)
+  }
   const prev = accountStore.get(accountId)
   const decoded = decodeChatGptJwt(input.accessToken)
   const chatgptAccountId =
@@ -761,8 +847,8 @@ export async function refreshDotAccessToken(accountId: string): Promise<DotStore
 }
 
 /**
- * Try to extract a ChatGPT web session from the Electron partition `persist:bothub-account-${accountId}`
- * if the user signed in via the interactive login window.
+ * Try to extract a ChatGPT web session from the Electron partition returned by
+ * `partitionForAccount(accountId)` if the user signed in via the interactive login window.
  */
 export async function trySyncFromElectronPartition(
   accountId: string,
@@ -771,12 +857,11 @@ export async function trySyncFromElectronPartition(
 ): Promise<DotStoredAccount | undefined> {
   const revision = getDotCredentialRevision(accountId)
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as typeof import('electron')
+    const electron = loadElectron()
     if (!electron?.session?.fromPartition) return undefined
     await applyProxyToPartition(accountId)
     if (!ownsLoginAttempt() || revision !== getDotCredentialRevision(accountId)) return undefined
-    const ses = electron.session.fromPartition(`persist:bothub-account-${accountId}`)
+    const ses = electron.session.fromPartition(partitionForAccount(accountId))
     const res = await ses.fetch('https://chatgpt.com/api/auth/session', {
       headers: {
         Accept: 'application/json',

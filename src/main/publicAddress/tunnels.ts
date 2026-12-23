@@ -97,6 +97,21 @@ export function parseNgrokLogLine(line: string): NgrokLogEvent {
   return null
 }
 
+/** 取消时结束一个还在启动的隧道进程（它的 exit 会让启动流程按失败收尾）。 */
+function killOnAbort(proc: ChildProcess, signal: AbortSignal | undefined): () => void {
+  if (!signal) return () => undefined
+  const onAbort = (): void => {
+    try {
+      proc.kill()
+    } catch {
+      /* ignore */
+    }
+  }
+  if (signal.aborted) onAbort()
+  else signal.addEventListener('abort', onAbort, { once: true })
+  return () => signal.removeEventListener('abort', onAbort)
+}
+
 /** 把常见 ngrok 错误码翻成一句人话；其余截短原样返回（authtoken 不会出现在 ngrok 的错误里）。 */
 export function ngrokErrorHint(err: string): string {
   if (/ERR_NGROK_105|ERR_NGROK_107|authtoken/i.test(err)) return 'ngrok authtoken 无效，请到 ngrok 后台重新复制'
@@ -107,7 +122,10 @@ export function ngrokErrorHint(err: string): string {
   return `ngrok 启动失败：${err.slice(0, 200)}`
 }
 
-export async function startNgrokTunnel(opts: { localUrl: string; authtoken: string; domain?: string }): Promise<TunnelHandle> {
+export async function startNgrokTunnel(
+  opts: { localUrl: string; authtoken: string; domain?: string },
+  signal?: AbortSignal
+): Promise<TunnelHandle> {
   const binary = ngrokBinary()
   if (!binary) throw new Error('未找到 ngrok。请安装 ngrok（ngrok.com/download），或把 ngrok 放到 BotArk 数据目录的 bin 文件夹')
   const args = ['http', opts.localUrl, '--log', 'stdout', '--log-format', 'json']
@@ -118,6 +136,7 @@ export async function startNgrokTunnel(opts: { localUrl: string; authtoken: stri
     windowsHide: true,
     env: { ...process.env, NGROK_AUTHTOKEN: opts.authtoken }
   })
+  const unlisten = killOnAbort(proc, signal)
   const result = await new Promise<{ url?: string; error?: string }>((resolve) => {
     let settled = false
     let buffer = ''
@@ -149,13 +168,14 @@ export async function startNgrokTunnel(opts: { localUrl: string; authtoken: stri
     proc.on('exit', onExit)
     proc.on('error', onError)
   })
-  if (!result.url) {
+  unlisten()
+  if (!result.url || signal?.aborted) {
     try {
       proc.kill()
     } catch {
       /* ignore */
     }
-    throw new Error(result.error ?? 'ngrok 启动失败')
+    throw new Error(signal?.aborted ? 'ngrok 启动已取消' : result.error ?? 'ngrok 启动失败')
   }
   return procHandle('ngrok', result.url, proc)
 }
@@ -191,11 +211,12 @@ export function splitCommandLine(line: string): string[] {
   return out
 }
 
-export async function startCustomTunnel(opts: { baseUrl: string; command?: string }): Promise<TunnelHandle> {
+export async function startCustomTunnel(opts: { baseUrl: string; command?: string }, signal?: AbortSignal): Promise<TunnelHandle> {
   if (!opts.command) return procHandle('custom', opts.baseUrl, null)
   const [cmd, ...args] = splitCommandLine(opts.command)
   if (!cmd) return procHandle('custom', opts.baseUrl, null)
   const proc = spawn(cmd, args, { stdio: 'ignore', windowsHide: true })
+  const unlisten = killOnAbort(proc, signal)
   const failed = await new Promise<string | null>((resolve) => {
     const timer = setTimeout(() => {
       proc.off('exit', onExit)
@@ -213,26 +234,28 @@ export async function startCustomTunnel(opts: { baseUrl: string; command?: strin
     proc.once('exit', onExit)
     proc.once('error', onError)
   })
-  if (failed) {
+  unlisten()
+  if (failed || signal?.aborted) {
     try {
       proc.kill()
     } catch {
       /* ignore */
     }
-    throw new Error(failed)
+    throw new Error(signal?.aborted ? '启动命令已取消' : failed ?? '启动命令失败')
   }
   return procHandle('custom', opts.baseUrl, proc)
 }
 
-export async function startTunnel(opts: TunnelOptions): Promise<TunnelHandle> {
+/** signal：中途取消（停止调度连接器、切换方式、清除账号）时立刻结束还在启动的隧道进程。 */
+export async function startTunnel(opts: TunnelOptions, signal?: AbortSignal): Promise<TunnelHandle> {
   if (opts.mode === 'ngrok') {
     if (!opts.ngrokAuthtoken) throw new Error('还没有填 ngrok authtoken')
-    return startNgrokTunnel({ localUrl: opts.localUrl, authtoken: opts.ngrokAuthtoken, ...(opts.ngrokDomain ? { domain: opts.ngrokDomain } : {}) })
+    return startNgrokTunnel({ localUrl: opts.localUrl, authtoken: opts.ngrokAuthtoken, ...(opts.ngrokDomain ? { domain: opts.ngrokDomain } : {}) }, signal)
   }
   if (opts.mode === 'custom') {
     if (!opts.customBaseUrl) throw new Error('自定义方式需要填写公网基地址')
-    return startCustomTunnel({ baseUrl: opts.customBaseUrl, ...(opts.customCommand ? { command: opts.customCommand } : {}) })
+    return startCustomTunnel({ baseUrl: opts.customBaseUrl, ...(opts.customCommand ? { command: opts.customCommand } : {}) }, signal)
   }
-  const handle = await startCloudflaredQuickTunnel(opts.localUrl)
+  const handle = await startCloudflaredQuickTunnel(opts.localUrl, signal ? { signal } : {})
   return procHandle('temporary', handle.publicUrl, handle.proc)
 }

@@ -12,6 +12,7 @@ import { SocksProxyAgent } from "socks-proxy-agent"
 import type { Agent } from "node:https"
 import { partitionForAccount } from "../webContentsViewManager"
 import { readJsonFile, writeJsonAtomic } from "../jsonFile"
+import { rejectLinuxBasicTextBackend } from "../safeStorageGuard"
 import { ensureLocalProxyBridge } from "../localProxyBridge"
 import { remoteDnsProxyUrl } from "../proxyUrl"
 import { DIRECT_PROXY_URL } from "../proxyTransport"
@@ -353,6 +354,7 @@ async function saveProxyConfigUnlocked(accountId: string, input: MuseProxyConfig
     const prev = await loadProxyConfig(accountId).catch(() => null)
     if (prev?.password && proxyIdentity(prev) === proxyIdentity(next)) next.password = prev.password
   }
+  rejectLinuxBasicTextBackend(safeStorage)
   const available = await safeStorage.isAsyncEncryptionAvailable()
   if (!available) {
     throw new Error("safeStorage encryption unavailable; refusing to store proxy credentials in plaintext")
@@ -467,44 +469,51 @@ async function closePartitionConnections(ses: Electron.Session): Promise<void> {
   }
 }
 
+// GOXF: DIRECT_PROXY_URL means "no proxy, not even the system one" (mode direct).
 function sessionProxyConfig(rules: string | null): Electron.ProxyConfig {
   if (rules === null) return { mode: "system" }
   if (rules === DIRECT_PROXY_URL) return { mode: "direct" }
   return { mode: "fixed_servers", proxyRules: rules, proxyBypassRules: rules === BLOCKING_PROXY_RULE ? "" : "<local>" }
 }
 
-const partitionProxies = new WeakMap<Session, {
+interface PartitionProxyState {
   lock: ReturnType<typeof createMutex>
   applied?: string | null
-}>()
+}
 
-export async function applyProxyToPartition(accountId: string, cfg?: MuseProxyConfig): Promise<void> {
-  const ses = electronSession.fromPartition(partitionForAccount(accountId))
+const partitionProxies = new WeakMap<Session, PartitionProxyState>()
+
+function partitionProxyState(ses: Session): PartitionProxyState {
   let state = partitionProxies.get(ses)
   if (!state) {
     state = { lock: createMutex() }
     partitionProxies.set(ses, state)
   }
-  const proxyState = state
-  await proxyState.lock(async () => {
-    const applyRules = async (rules: string | null): Promise<void> => {
-      // Setting unchanged rules and closing the session would abort concurrent
-      // requests and Hark's live response stream on this same partition.
-      if (proxyState.applied === rules) return
-      await ses.setProxy(sessionProxyConfig(rules))
-      await closePartitionConnections(ses)
-      proxyState.applied = rules
-    }
+  return state
+}
 
+async function setPartitionProxyRules(ses: Session, proxyState: PartitionProxyState, rules: string | null): Promise<void> {
+  // Setting unchanged rules and closing the session would abort concurrent
+  // requests and Hark's live response stream on this same partition.
+  if (proxyState.applied === rules) return
+  await ses.setProxy(sessionProxyConfig(rules))
+  await closePartitionConnections(ses)
+  proxyState.applied = rules
+}
+
+export async function applyProxyToPartition(accountId: string, cfg?: MuseProxyConfig): Promise<void> {
+  const ses = electronSession.fromPartition(partitionForAccount(accountId))
+  const proxyState = partitionProxyState(ses)
+  await proxyState.lock(async () => {
     let rules: string | null
     try {
       rules = await resolvePartitionProxyRules(await withDefault(cfg ?? await loadProxyConfig(accountId), accountId))
     } catch (error) {
       // An unreadable or unusable configured proxy must not fall back to direct.
-      await applyRules(BLOCKING_PROXY_RULE)
+      await setPartitionProxyRules(ses, proxyState, BLOCKING_PROXY_RULE)
       throw error
     }
-    await applyRules(rules)
+    await setPartitionProxyRules(ses, proxyState, rules)
   })
 }
 
@@ -801,6 +810,7 @@ export async function importProxyPool(
   rawText: string,
   defaultMode: ProxyScheme = "socks5"
 ): Promise<{ added: number; total: number; items: MuseProxyPoolItemView[] }> {
+  rejectLinuxBasicTextBackend(safeStorage)
   const available = await safeStorage.isAsyncEncryptionAvailable()
   if (!available) {
     throw new Error("safeStorage encryption unavailable")
@@ -1120,12 +1130,13 @@ export async function applyAllStoredProxies(log: (msg: string, err: unknown) => 
   // Fail closed first (no decryption needed), so a slow keychain prompt
   // never lets the first requests out with the real IP.
   await Promise.all(
-    ids.map((id) =>
-      electronSession
-        .fromPartition(partitionForAccount(id))
-        .setProxy({ proxyRules: BLOCKING_PROXY_RULE, proxyBypassRules: "" })
+    ids.map((id) => {
+      const ses = electronSession.fromPartition(partitionForAccount(id))
+      const proxyState = partitionProxyState(ses)
+      return proxyState
+        .lock(() => setPartitionProxyRules(ses, proxyState, BLOCKING_PROXY_RULE))
         .catch((err: unknown) => log(`[proxy] ${id} not blocked`, err))
-    )
+    })
   )
   // GOXF: Mihomo entries whose saved local port got taken move to a free one first.
   if (mihomoPortCheck) await movePortsOfBusyMihomoEntries(...mihomoPortCheck).catch((err) => log("[proxy] mihomo ports not checked", err))
