@@ -175,8 +175,8 @@ describe('room memory store & sharded persistence integration', () => {
     expect(compacted.messages.length).toBeLessThan(messages.length)
     expect(compacted.memory?.decisions.map((d) => d.text)).toContain('Use per-room sharded keys.')
     expect(compacted.memory?.artifacts.map((a) => a.ref)).toContain('docs/sharding-spec.md')
-    // GOXF 默认只给记忆索引行，不注入正文（含置顶笔记）；
-    expect(turnPrompt(compacted, { ...roster[2]!, cursor: 0 })).not.toContain('Keep pinned rule across reloads')
+    // GOXF 默认注入置顶笔记（用户 2026-12-23 同意），其余记忆正文不注入；
+    expect(turnPrompt(compacted, { ...roster[2]!, cursor: 0 })).toContain('Keep pinned rule across reloads')
     // 设了 promptBudget 时按上游 #238 注入。
     const prompt = turnPrompt({ ...compacted, promptBudget: { preset: 'default' } }, { ...roster[2]!, cursor: 0 })
     expect(prompt).toContain('Use per-room sharded keys.')

@@ -17,6 +17,7 @@ import { QUIET_LINE } from './quietReply'
 import {
   DEFAULT_MEMORY_MAX_CHARS,
   PROMPT_HISTORY_BUDGET,
+  MAX_MEMORY_NOTES_CHARS,
   PROMPT_HISTORY_MAX,
   budgetStart,
   effectiveMemoryPromptChars,
@@ -716,12 +717,22 @@ export function turnPrompt(
         plainAssistant
       })
     })()
+    // GOXF (user 2026-12-23「按推荐来」): the room's hand-written pinned notes reach members by default too;
+    // under a prompt budget they already ride inside the auto memory block above.
+    const pinnedNotes = (() => {
+      if (custom) return ''
+      const raw = room.memory?.notes?.trim()
+      if (!raw) return ''
+      const clipped = raw.length > MAX_MEMORY_NOTES_CHARS ? `${sliceSafe(raw, 0, MAX_MEMORY_NOTES_CHARS - 1).trimEnd()}…` : raw
+      return `Pinned notes:\n${clipped}`
+    })()
     if (plainAssistant) {
       return [
         task,
         'Please help with the user’s request using the discussion and references below.',
         `${briefLabel}${brief}`,
         missedTrigger && `Earlier message relevant to this request:\n${formatPost(missedTrigger)}`,
+        pinnedNotes,
         autoMemory,
         context && `Recent discussion:\n${context}`
       ].filter(Boolean).join('\n\n')
@@ -756,6 +767,7 @@ export function turnPrompt(
       missedTrigger && `Message that assigned this turn: ${formatPost(missedTrigger)}`,
       canDelegate && assignerCheckSection(room, member, trigger),
       memoryIndex,
+      pinnedNotes,
       autoMemory,
       context
     ].filter(Boolean).join('\n\n')
