@@ -23,6 +23,8 @@ export type PlatformId =
   | 'gemini'
   | 'external'
   | 'gemini-web'
+  | 'qwen'
+  | 'doubao'
   | 'orca'
   | 'today'
 

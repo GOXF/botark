@@ -25,9 +25,9 @@ import org.junit.Test
 class DesktopBridgeClientTest {
     @Test
     fun advertisesOrcaPlatformAndRoomCreateCapabilities() {
-        // The desktop only syncs Orca entries and advertises room creation / decisions to capable clients;
+        // The desktop only syncs Orca entries and advertises room creation / decisions / secret input to capable clients;
         // GOXF caps (open-platforms, sessions-widgets, mcp-control) come first.
-        val expectedCaps = "caps=open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1,decisions-v1"
+        val expectedCaps = "caps=open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1,decisions-v1,secret-input-v1"
         assertEquals(expectedCaps, DesktopBridgeClient.CAPS_QUERY)
         val bridge = bridgeResponding(status = { 200 })
         assertEquals(

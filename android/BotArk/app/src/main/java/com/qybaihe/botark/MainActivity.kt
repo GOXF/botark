@@ -254,7 +254,8 @@ private fun BotArkRoot(
                 MainTab.APPROVALS -> ApprovalsScreen(
                     state = state,
                     onDecide = { item, dec -> viewModel.decideApproval(item, dec) },
-                    onDecideDecision = { decision, option -> viewModel.decideDecision(decision, option) }
+                    onDecideDecision = { decision, option -> viewModel.decideDecision(decision, option) },
+                    onSubmitSecret = { decision, option, value, scope -> viewModel.decideDecision(decision, option, value, scope) }
                 )
                 MainTab.SYNC -> if (showMcp) McpRoute(viewModel, state, mcpUi) { showMcp = false } else SyncSettingsScreen(
                     state = state,

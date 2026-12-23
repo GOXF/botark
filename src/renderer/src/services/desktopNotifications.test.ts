@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopNotificationClick, NotificationState, NotificationsRequest, NotificationsView } from '@shared/notifications'
 import type { DispatchMcpBridge, DispatchMcpStateView } from '@shared/dispatchMcp'
+import type { PeerRoomView as PeerSyncRoom, PeerSyncStateView } from '@shared/peerSync'
 import { useRooms } from '@/rooms/roomStore'
+import { usePeerSelection } from '@/services/peerSelection'
+import { usePeerRoomPrefs } from '@/components/peers/peerRoomPrefs'
+import { usePeerSyncState } from '@/services/peerSyncBridge'
 import { useBotStore } from '@/store/botStore'
 import { usePrefsStore } from '@/store/prefsStore'
 import type { Bot } from '@/types'
@@ -37,6 +41,39 @@ function notificationView(request: NotificationsRequest): NotificationsView {
   }
 }
 
+function makePeerSyncState(roomIds: readonly string[]): PeerSyncStateView {
+  const rooms: PeerSyncRoom[] = roomIds.map((roomId) => ({
+    roomId,
+    title: roomId,
+    epoch: 1,
+    joinedEpoch: 1,
+    role: 'admin',
+    muted: false,
+    archived: false,
+    left: false,
+    adminRevoked: false,
+    conflict: null,
+    members: [],
+    bots: []
+  }))
+  return {
+    running: true,
+    disabledReason: null,
+    port: 1,
+    hosts: [],
+    inviteToken: null,
+    inviteExpiresAt: null,
+    peers: [],
+    transcripts: {},
+    rooms,
+    roomTranscripts: {},
+    localBots: [],
+    pendingBots: [],
+    botApprovals: [],
+    relay: { enabled: false, url: null, status: 'off', error: null }
+  }
+}
+
 describe('desktop notification service', () => {
   const notificationRequests: NotificationsRequest[] = []
   const clickListeners = new Set<(payload: DesktopNotificationClick) => void>()
@@ -56,6 +93,9 @@ describe('desktop notification service', () => {
     focusState = { visibilityState: 'hidden', focused: false }
     usePrefsStore.setState({ locale: 'en' })
     useRooms.setState({ rooms: [], errors: {} })
+    usePeerSelection.getState().clear()
+    usePeerSyncState.setState({ state: null })
+    usePeerRoomPrefs.setState({ pinned: {}, lastRead: {}, appearance: {} })
     useBotStore.setState({
       bots: [],
       accounts: {},
@@ -143,6 +183,9 @@ describe('desktop notification service', () => {
     unsubscribe?.()
     unsubscribe = undefined
     useRooms.setState({ rooms: originalRooms.rooms, errors: originalRooms.errors })
+    usePeerSelection.getState().clear()
+    usePeerSyncState.setState({ state: null })
+    usePeerRoomPrefs.setState({ pinned: {}, lastRead: {}, appearance: {} })
     useBotStore.setState({
       bots: originalBots,
       accounts: originalAccounts,
@@ -229,6 +272,63 @@ describe('desktop notification service', () => {
     expect(useBotStore.getState().selectedBotId).toBe('bot-1')
     for (const listener of clickListeners) listener({ kind: 'approval' })
     expect(useBotStore.getState().canvasOpen).toBe(true)
+    usePeerSyncState.setState({ state: makePeerSyncState(['peer-room-1']) })
+    for (const listener of clickListeners) {
+      listener({ kind: 'approval', roomId: 'peer-room-1', decisionId: 'peersync:approval-1' })
+    }
+    expect(usePeerSelection.getState().selectedRoomId).toBe('peer-room-1')
+    expect(useBotStore.getState().canvasOpen).toBe(false)
+  })
+
+  it('routes local credential approvals in a collaboration room to the Decision Inbox', () => {
+    useRooms.setState({
+      rooms: [
+        { id: 'collab-room-1', title: 'Launch room', members: [], messages: [], mode: 'auto', limit: 8, brief: '' }
+      ],
+      errors: {}
+    })
+    unsubscribe = startDesktopNotifications()
+
+    for (const listener of clickListeners) {
+      listener({ kind: 'approval', roomId: 'collab-room-1', decisionId: 'credential:cred-1' })
+    }
+    expect(useBotStore.getState().canvasOpen).toBe(true)
+    expect(usePeerSelection.getState().selectedRoomId).toBeNull()
+
+    useBotStore.setState({ canvasOpen: false })
+    usePeerSyncState.setState({ state: makePeerSyncState(['peer-room-1']) })
+    for (const listener of clickListeners) {
+      listener({ kind: 'approval', roomId: 'left-peer-room', decisionId: 'peersync:stale' })
+    }
+    expect(useBotStore.getState().canvasOpen).toBe(true)
+    expect(usePeerSelection.getState().selectedRoomId).toBeNull()
+  })
+
+  it('routes non-approval room clicks to local collaboration rooms or known PeerSync rooms', () => {
+    useRooms.setState({
+      rooms: [
+        { id: 'collab-room-1', title: 'Launch room', members: [], messages: [], mode: 'auto', limit: 8, brief: '' }
+      ],
+      errors: {}
+    })
+    usePeerSyncState.setState({ state: makePeerSyncState(['peer-room-1']) })
+    unsubscribe = startDesktopNotifications()
+
+    for (const listener of clickListeners) listener({ kind: 'room-final', roomId: 'collab-room-1' })
+    expect(useBotStore.getState().selectedBotId).toBe('collab-room-1')
+    expect(usePeerSelection.getState().selectedRoomId).toBeNull()
+
+    useBotStore.setState({ canvasOpen: true, webSessionOpen: true, webSessionTargetUrl: 'https://example.test' })
+    for (const listener of clickListeners) listener({ kind: 'reply', roomId: 'peer-room-1' })
+    expect(usePeerSelection.getState().selectedRoomId).toBe('peer-room-1')
+    expect(useBotStore.getState().selectedBotId).toBeNull()
+    expect(useBotStore.getState().canvasOpen).toBe(false)
+    expect(useBotStore.getState().webSessionOpen).toBe(false)
+    expect(useBotStore.getState().webSessionTargetUrl).toBeNull()
+
+    for (const listener of clickListeners) listener({ kind: 'reply', roomId: 'missing-room' })
+    expect(usePeerSelection.getState().selectedRoomId).toBe('peer-room-1')
+    expect(useBotStore.getState().selectedBotId).toBeNull()
   })
 
   it('retries rate-limited sends and only consumes renderer dedupe keys after shown or foreground-suppressed', async () => {
@@ -318,6 +418,52 @@ describe('desktop notification service', () => {
     expect(
       notificationRequests.some((r) => r.op === 'send' && r.payload.key === 'approval:dispatch:overview')
     ).toBe(false)
+  })
+
+  it('includes local collaboration room and PeerSync room unread counts in the app badge', async () => {
+    useBotStore.setState({ bots: [makeBot('bot-badge', 'Muse', 2)] })
+    useRooms.setState({
+      rooms: [
+        { id: 'local-1', title: 'Local', members: [], messages: [], mode: 'auto', limit: 8, brief: '', unread: 3 }
+      ],
+      errors: {}
+    })
+    const peerState = makePeerSyncState(['peer-room-1', 'peer-room-2'])
+    usePeerSyncState.setState({
+      state: {
+        ...peerState,
+        roomTranscripts: {
+          'peer-room-1': [
+            { id: 'p1', roomId: 'peer-room-1', epoch: 1, lamport: 1, from: 'p2', body: 'old', at: 40, direction: 'in' },
+            { id: 'p2', roomId: 'peer-room-1', epoch: 1, lamport: 2, from: 'p2', body: 'new', at: 100, direction: 'in' },
+            { id: 'p3', roomId: 'peer-room-1', epoch: 1, lamport: 3, from: 'me', body: 'mine', at: 110, direction: 'out' }
+          ],
+          'peer-room-2': [
+            { id: 'p4', roomId: 'peer-room-2', epoch: 1, lamport: 1, from: 'p3', body: 'one', at: 120, direction: 'in' },
+            { id: 'p5', roomId: 'peer-room-2', epoch: 1, lamport: 2, from: 'p3', body: 'two', at: 130, direction: 'in' }
+          ]
+        }
+      }
+    })
+    usePeerRoomPrefs.setState({ pinned: {}, lastRead: { 'peer-room-1': 50 }, appearance: {} })
+    unsubscribe = startDesktopNotifications()
+    await vi.waitFor(() => {
+      expect(notificationRequests.some((r) => r.op === 'setBadgeCount' && r.count === 8)).toBe(true)
+    })
+
+    usePeerRoomPrefs.getState().markRead('peer-room-1', 100)
+    await vi.waitFor(() => {
+      expect(notificationRequests.some((r) => r.op === 'setBadgeCount' && r.count === 7)).toBe(true)
+    })
+
+    useRooms.setState({
+      rooms: [
+        { id: 'local-1', title: 'Local', members: [], messages: [], mode: 'auto', limit: 8, brief: '' }
+      ]
+    })
+    await vi.waitFor(() => {
+      expect(notificationRequests.some((r) => r.op === 'setBadgeCount' && r.count === 4)).toBe(true)
+    })
   })
 
   it('recomputes the app badge when notifications are toggled and unread counts change', async () => {

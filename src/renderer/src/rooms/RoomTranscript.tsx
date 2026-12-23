@@ -2,6 +2,7 @@ import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { Fragment, memo, useState } from 'react'
 import {
   ArrowRight,
+  CalendarClock,
   Check,
   Copy,
   CornerDownRight,
@@ -92,21 +93,22 @@ function FinalActions({ roomId, message, copied, onCopy }: {
 
 const metaButton = 'press inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11.5px] text-ink-muted hover:bg-hover hover:text-ink'
 
-const RoomMessageRow = memo(function RoomMessageRow({
-  roomId,
+/** Exported for upstream #243's provenance test (re-exported from RoomView); roomId / recallable default when omitted. */
+export const RoomMessageRow = memo(function RoomMessageRow({
+  roomId = '',
   members,
   message,
   finalDeliverable,
-  recallable,
+  recallable = false,
   onMentionReply,
   onExport
 }: {
-  roomId: string
+  roomId?: string
   members: RoomMember[]
   message: RoomMessage
   finalDeliverable: boolean
   /** The newest human message: it can still be taken back. */
-  recallable: boolean
+  recallable?: boolean
   onMentionReply: (memberName: string) => void
   onExport: (messageId: string) => void
 }) {
@@ -138,6 +140,12 @@ const RoomMessageRow = memo(function RoomMessageRow({
         {fromSlack && (
           <span className="inline-flex items-center gap-1 px-1 text-[11px] text-ink-muted">
             <ArkSlackWeaveSvg className="size-3" /> {message.author.replace(/^Slack\s+/, '')}
+          </span>
+        )}
+        {/* Upstream #243: a brief a scheduled prompt posted. */}
+        {message.scheduleId && (
+          <span className="inline-flex items-center gap-1 px-1 text-[11px] text-ink-muted" title={message.scheduleId}>
+            <CalendarClock className="size-3" aria-hidden /> {desktopCopy("定时任务", "Scheduled")}
           </span>
         )}
         <div className="max-w-[76%] rounded-[20px] bg-bubble-user px-4 py-2.5 text-[14px] leading-[22px] whitespace-pre-wrap break-words text-main">

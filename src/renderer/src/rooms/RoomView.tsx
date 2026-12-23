@@ -10,6 +10,8 @@ import { RoomJumpToLatest, RoomLoadEarlier } from './RoomScrollControls'
 import { useRoomScroll } from './useRoomScroll'
 import { useCallback, useEffect } from 'react'
 import {
+  Bell,
+  BellRing,
   ChevronRight,
   Pin,
   PinOff
@@ -17,6 +19,7 @@ import {
 import { TranscriptSearchBar, TranscriptSearchButton } from '@/components/chat/TranscriptSearchBar'
 import { focusRoomMessage } from './roomFocus'
 import { RoomMemberDock } from './RoomMemberDock'
+import { RoomOutboxPanel } from '@/components/outbox/OutboxPanel'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkComposeNewSvg,
@@ -33,12 +36,15 @@ import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
+import { selectIsWatched, useWatchStore } from '@/store/watchStore'
+import { toggleRoomWatch } from '@/services/turnWatch'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { RoomGoalStrip } from './RoomGoalStrip'
 import { RoomDispatchLine } from './RoomDispatchLine'
 import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
   continueRoom,
+  markRoomReadIfViewing,
   roomSlackDestination,
   stopRoom,
   togglePinRoom,
@@ -56,6 +62,8 @@ import { isGlobalAdmin, type RoomMessage } from './model'
 import { insertRoomMention, openRoomShare, setRoomDraft } from './roomComposerEvents'
 
 export { NEW_ROOM_ID, PinnedRoomsList, RoomList } from './RoomSidebarList'
+// Upstream #243: its provenance test renders a room row from here.
+export { RoomMessageRow } from './RoomTranscript'
 
 const NO_MESSAGES: RoomMessage[] = []
 
@@ -114,6 +122,8 @@ function RoomConversation({ id }: { id: string }) {
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
 
+  // Upstream #244: 「完成时通知我」 for the round that is running.
+  const roomWatched = useWatchStore(selectIsWatched(`room:${id}`))
   const infoOpen = useBotStore((s) => s.infoPanelOpen)
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const selectBot = useBotStore((s) => s.selectBot)
@@ -121,6 +131,18 @@ function RoomConversation({ id }: { id: string }) {
   const scroll = useRoomScroll(id, room?.messages ?? NO_MESSAGES)
 
   const insertMention = useCallback((memberName: string) => insertRoomMention(id, memberName), [id])
+
+  // Upstream #265: a room that is on screen (focused, visible) keeps no unread count.
+  useEffect(() => {
+    const markVisible = () => markRoomReadIfViewing(id)
+    markVisible()
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', markVisible)
+    if (typeof window !== 'undefined') window.addEventListener('focus', markVisible)
+    return () => {
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', markVisible)
+      if (typeof window !== 'undefined') window.removeEventListener('focus', markVisible)
+    }
+  }, [id, room?.messages.length])
 
   const exportMessage = useCallback((messageId: string) => {
     const current = useRooms.getState().rooms.find((r) => r.id === id)
@@ -135,6 +157,11 @@ function RoomConversation({ id }: { id: string }) {
 
   const slackDestination = roomSlackDestination(room)
   const slackLabel = (slackDestination?.channel ?? room.slackChannel ?? audience?.replace(/^Slack\s+/, ''))?.trim()
+  const roomStatusLine = speaker
+    ? `@${speaker} ${desktopCopy("正在回复…", "Replying…")}`
+    : room.finalId
+      ? desktopCopy("已定稿", "Finalized")
+      : desktopCopy("{0} 位成员", "{0} Members", [room.members.length])
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -165,8 +192,10 @@ function RoomConversation({ id }: { id: string }) {
           <button
             type="button"
             data-capsule
+            data-room-header-capsule
             onClick={toggleInfoPanel}
             aria-expanded={infoOpen}
+            aria-label={`${roomDisplayTitle(room)} · ${roomStatusLine}`}
             title={`${roomDisplayTitle(room)} · ${room.members.map((m) => m.name).join(' · ')}`}
             className={cn(
               'no-drag group press flex h-10 max-w-[420px] min-w-0 items-center gap-2 rounded-full pr-3.5 pl-2',
@@ -178,10 +207,26 @@ function RoomConversation({ id }: { id: string }) {
               speakingName={speaker}
               size="xs"
               ringClassName="ring-main"
+              seed={room.id}
+              avatar={room.avatar}
+              avatarShape={room.avatarShape}
+              avatarColor={room.avatarColor}
             />
-            <h1 className="min-w-0 truncate text-[14px] leading-[18px] font-medium text-ink">
-              {roomDisplayTitle(room)}
-            </h1>
+            {/* Upstream #265: title with the room's status line under it (Grok Bot capsule). */}
+            <span className="flex min-w-0 flex-col items-start">
+              <h1 className="max-w-full min-w-0 truncate text-[14px] leading-[18px] font-medium text-ink">
+                {roomDisplayTitle(room)}
+              </h1>
+              <span
+                className={cn(
+                  '-mt-0.5 max-w-full truncate text-[10.5px] leading-[13px]',
+                  speaker ? 'shimmer-text font-medium text-ink-secondary' : 'text-ink-muted'
+                )}
+                data-capsule-status
+              >
+                {roomStatusLine}
+              </span>
+            </span>
             <ChevronRight
               aria-hidden
               className={cn(
@@ -199,6 +244,14 @@ function RoomConversation({ id }: { id: string }) {
           {/* GOXF #75: 「停止」拆成「暂停 / 继续」和「停止」 */}
           <RoomRunButtons roomId={room.id} />
           {!isGlobalAdmin(room) && <NewTopicButton roomId={room.id} disabled={room.messages.length === 0} />}
+          <IconButton
+            label={roomWatched ? t('Watching this turn') : t('Notify when finished')}
+            active={roomWatched}
+            disabled={!speaker && !roomWatched}
+            onClick={() => toggleRoomWatch(room)}
+          >
+            {roomWatched ? <BellRing aria-hidden /> : <Bell aria-hidden />}
+          </IconButton>
           <TranscriptSearchButton />
           {room.messages.length > 0 && (
             <Menu>
@@ -262,7 +315,15 @@ function RoomConversation({ id }: { id: string }) {
       {room.messages.length === 0 && !speaker ? (
         <div className="flex min-h-0 flex-1 animate-veil-in flex-col items-center justify-center gap-5 px-8 pb-6 text-center">
           <div className="flex flex-col items-center gap-3">
-            <RoomAvatarCluster members={room.members} size="lg" ringClassName="ring-main" />
+            <RoomAvatarCluster
+              members={room.members}
+              size="lg"
+              ringClassName="ring-main"
+              seed={room.id}
+              avatar={room.avatar}
+              avatarShape={room.avatarShape}
+              avatarColor={room.avatarColor}
+            />
             <h2 className="text-[17px] leading-6 font-medium tracking-tight text-ink">
               {roomDisplayTitle(room)}
             </h2>
@@ -318,6 +379,8 @@ function RoomConversation({ id }: { id: string }) {
       {/* GOXF v25: members' browsers and the cards that need you, over the composer. */}
       <RoomMemberDock room={room} speaker={speaker} />
 
+      {/* Upstream #244: follow-ups waiting for busy / offline members. */}
+      <RoomOutboxPanel roomId={id} />
       <RoomComposer key={id} room={room} speaker={speaker} audience={audience} />
       <RoomShareDialog room={room} />
     </div>

@@ -1,9 +1,12 @@
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ChevronUp } from 'lucide-react'
+import { DsBotSecretRequestCard } from '@/components/dsbot/DsBotSecretCard'
+import { planDsBotSecretPlacements } from '@/components/dsbot/dsBotSecretPlacement'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { revealTranscriptRow } from '@/lib/transcriptFocus'
 import { cn } from '@/lib/cn'
 import { formatDayLabel, startOfDay } from '@/lib/format'
+import { useDsBotSecretsStore } from '@/store/dsBotSecretsStore'
 import type { Bot, BotAccount, ChatMessage } from '@/types'
 import { MessageBubble } from './MessageBubble'
 import { useBotStore } from '@/store/botStore'
@@ -100,6 +103,18 @@ function Transcript({ bot, messages, accounts, typing, onRetry }: MessageListPro
   const hiddenCount = Math.max(0, messages.length - Math.max(visibleCount, focusCount))
   const visibleMessages = useMemo(() => messages.slice(hiddenCount), [messages, hiddenCount])
   const layout = useMemo(() => layoutRows(visibleMessages), [visibleMessages])
+  // Upstream #271: DS Bot request_secret cards sit after the message that asked (or at the tail).
+  const secretsView = useDsBotSecretsStore((s) =>
+    bot.platformId === 'ds-bot' && bot.activeAccountId ? s.byAccount[bot.activeAccountId] : undefined
+  )
+  useEffect(() => {
+    if (bot.platformId !== 'ds-bot' || !bot.activeAccountId) return
+    void useDsBotSecretsStore.getState().refresh(bot.activeAccountId).catch(() => undefined)
+  }, [bot.platformId, bot.activeAccountId])
+  const secretPlacements = useMemo(
+    () => planDsBotSecretPlacements(bot, visibleMessages, secretsView?.requests),
+    [bot, visibleMessages, secretsView?.requests]
+  )
   const previous = useRef({ lastMessage, count: messages.length })
   const unseenLabel = plural(t, unseen, 'New message', '{n} new messages')
 
@@ -275,6 +290,7 @@ function Transcript({ bot, messages, accounts, typing, onRetry }: MessageListPro
           {visibleMessages.map((message, index) => {
             const { newDay, isFirstInRun, isLastInRun } = layout.rows[index]
             const isBot = message.role === 'bot'
+            const secretCards = secretPlacements.afterMessageId.get(message.id)
 
             return (
               <Fragment key={message.id}>
@@ -312,14 +328,32 @@ function Transcript({ bot, messages, accounts, typing, onRetry }: MessageListPro
                         isFirstInRun={isFirstInRun}
                         isLastInRun={isLastInRun}
                         accountLabel={showAccount ? accountNames.get(message.accountId) : undefined}
+                        secretByToolCallId={secretPlacements.byToolCallId.size > 0 ? secretPlacements.byToolCallId : undefined}
                         onRetry={onRetry}
                       />
+                      {secretCards && secretCards.length > 0 && (
+                        <div className="mt-2 flex max-w-[560px] flex-col gap-2">
+                          {secretCards.map((req) => (
+                            <DsBotSecretRequestCard key={req.id} request={req} />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </li>
               </Fragment>
             )
           })}
+          {secretPlacements.tail.map((req) => (
+            <li key={req.id} className="mt-3 flex items-start gap-2.5" data-dsbot-secret-tail={req.id}>
+              <span className="mt-0.5 w-7 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="max-w-[560px]">
+                  <DsBotSecretRequestCard request={req} />
+                </div>
+              </div>
+            </li>
+          ))}
           {typing && (
             <li className="mt-4">
               <TypingIndicator bot={bot} />

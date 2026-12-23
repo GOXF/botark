@@ -38,11 +38,11 @@ const MAX_MOBILE_VIDEO_BYTES = 8 * 1024 * 1024
  * Version 1 companion clients decode platform IDs as closed enums.
  * GOXF: gemini and external go to phones too; the server hides them from closed-enum clients
  * (legacyMobileSnapshot). Orca syncs as upstream does now: the server strips it for clients
- * without `orca-platform-v1` (stripOrcaFromMobileSnapshot). Gemini Web and Today (upstream #208,
- * not in MobilePlatformId) stay desktop-only.
+ * without `orca-platform-v1` (stripOrcaFromMobileSnapshot). Gemini Web, Today (upstream #208) and
+ * Qwen / Doubao (upstream #275 #281) are not in MobilePlatformId and stay desktop-only.
  */
-export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini-web' | 'today' {
-  return platformId === 'gemini-web' || platformId === 'today'
+export function isDesktopOnlyMobilePlatform(platformId: PlatformId): platformId is 'gemini-web' | 'qwen' | 'doubao' | 'today' {
+  return platformId === 'gemini-web' || platformId === 'qwen' || platformId === 'doubao' || platformId === 'today'
 }
 
 const resolvedMediaCache = new Map<string, MuseMediaPartView>()

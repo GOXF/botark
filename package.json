@@ -1,6 +1,6 @@
 {
   "name": "botark",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "goxfBuild": 15,
   "private": false,
   "description": "BotArk — all your personal AI agents in one native desktop workspace",
@@ -24,6 +24,7 @@
     "test": "vitest run",
     "fixture": "node scripts/goxf-fixture.mjs",
     "design:check": "node scripts/goxf-design-check.mjs && node scripts/goxf-contrast-check.mjs",
+    "peer-sync-relay": "node scripts/peer-sync-relay.mjs",
     "test:e2e": "vitest run --config vitest.e2e.config.mts",
     "postinstall": "install-electron",
     "dist": "npm run build && electron-builder --config electron-builder.config.cjs",
@@ -50,7 +51,7 @@
     "electron": "45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "lucide-react": "^1.83.0",
+    "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.0",
@@ -63,7 +64,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@slack/socket-mode": "^3.2.0",
-    "@slack/web-api": "^8.8.0",
+    "@slack/web-api": "^8.10.0",
     "@types/ws": "^8.18.2",
     "electron-updater": "^6.8.11",
     "hash-wasm": "^4.13.0",

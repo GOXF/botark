@@ -12,8 +12,8 @@ plugins {
 // test channel with 1000 + run_number); local builds use the defaults in defaultConfig below.
 // Upstream derives it from package.json and checks -PbotarkVersion*; not used here because it
 // would fight our dev/test version numbers (user decision 2026-12-22).
-val goxfVersionCode: Int = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 24
-val goxfVersionName: String = (findProperty("goxfVersionName") as String?) ?: "0.24.0"
+val goxfVersionCode: Int = (findProperty("goxfVersionCode") as String?)?.toInt() ?: 25
+val goxfVersionName: String = (findProperty("goxfVersionName") as String?) ?: "0.25.0"
 
 // Release APKs are signed with a persistent upload keystore supplied at build time.
 // Never fall back to the ephemeral debug keystore: every runner's debug key is

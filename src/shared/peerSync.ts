@@ -15,6 +15,16 @@ export const PEER_SYNC_CHANNELS = {
   sendRoom: 'bothub:peer-sync:send-room',
   setRoomMuted: 'bothub:peer-sync:set-room-muted',
   setRoomArchived: 'bothub:peer-sync:set-room-archived',
+  attachBot: 'bothub:peer-sync:attach-bot',
+  admitBot: 'bothub:peer-sync:admit-bot',
+  dispatchBot: 'bothub:peer-sync:dispatch-bot',
+  approveBot: 'bothub:peer-sync:approve-bot',
+  denyBot: 'bothub:peer-sync:deny-bot',
+  recallBot: 'bothub:peer-sync:recall-bot',
+  revokeBotCert: 'bothub:peer-sync:revoke-bot-cert',
+  listIsolatedBots: 'bothub:peer-sync:list-isolated-bots',
+  setRelay: 'bothub:peer-sync:set-relay',
+  clearRelay: 'bothub:peer-sync:clear-relay',
   stateChanged: 'bothub:peer-sync:state-changed',
   inbound: 'bothub:peer-sync:inbound'
 } as const
@@ -65,6 +75,34 @@ export interface PeerRoomMessageView {
   body: string
   at: number
   direction: 'in' | 'out'
+  certId?: string
+  botName?: string
+}
+
+export interface PeerLocalBotView {
+  certId: string
+  roomId: string
+  botRef: string
+  displayName: string
+}
+
+export interface PeerPendingBotView {
+  certId: string
+  roomId: string
+  ownerPeerId: string
+  displayName: string
+}
+
+/** Local Decision Inbox card. The body is the exact text an approval may send. */
+export interface PeerBotApprovalView {
+  approvalId: string
+  nonce: string
+  roomId: string
+  rosterEpoch: number
+  certId: string
+  displayName: string
+  body: string
+  expiresAt: number
 }
 
 export interface PeerRoomView {
@@ -94,6 +132,15 @@ export interface PeerSyncStateView {
   transcripts: Readonly<Record<string, readonly PeerTranscriptEntry[]>>
   rooms: readonly PeerRoomView[]
   roomTranscripts: Readonly<Record<string, readonly PeerRoomMessageView[]>>
+  localBots: readonly PeerLocalBotView[]
+  pendingBots: readonly PeerPendingBotView[]
+  botApprovals: readonly PeerBotApprovalView[]
+  relay: {
+    enabled: boolean
+    url: string | null
+    status: 'off' | 'connecting' | 'registered' | 'error'
+    error: string | null
+  }
 }
 
 export interface PeerInbound {
@@ -102,6 +149,19 @@ export interface PeerInbound {
   from: string
   body: string
   at: number
+}
+
+export interface PeerIsolatedBotCatalog {
+  supported: ReadonlyArray<{
+    platformId: string
+    name: string
+    accounts: ReadonlyArray<{ id: string; label: string }>
+  }>
+  unsupported: ReadonlyArray<{
+    platformId: string
+    name: string
+    reason: string
+  }>
 }
 
 export interface PeerSyncBridge {
@@ -121,6 +181,16 @@ export interface PeerSyncBridge {
   sendRoom(roomId: string, body: string): Promise<{ id: string }>
   setRoomMuted(roomId: string, muted: boolean): Promise<PeerSyncStateView>
   setRoomArchived(roomId: string, archived: boolean): Promise<PeerSyncStateView>
+  attachBot(roomId: string, displayName: string, accountId: string, platformId?: string): Promise<{ certId: string; botRef: string; admitted: boolean }>
+  listIsolatedBots(): Promise<PeerIsolatedBotCatalog>
+  admitBot(roomId: string, certId: string): Promise<PeerSyncStateView>
+  dispatchBot(roomId: string, certId: string): Promise<{ approvalId: string }>
+  approveBot(approvalId: string, nonce: string, roomId: string, rosterEpoch: number, certId: string, body: string): Promise<{ id: string }>
+  denyBot(approvalId: string): Promise<PeerSyncStateView>
+  recallBot(roomId: string, certId: string): Promise<PeerSyncStateView>
+  revokeBotCert(roomId: string, certId: string): Promise<PeerSyncStateView>
+  setRelay(enabled: boolean, url: string | null): Promise<PeerSyncStateView>
+  clearRelay(): Promise<PeerSyncStateView>
   onStateChanged(listener: (state: PeerSyncStateView) => void): () => void
   onInbound(listener: (message: PeerInbound) => void): () => void
 }

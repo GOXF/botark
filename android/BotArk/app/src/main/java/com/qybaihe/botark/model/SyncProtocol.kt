@@ -305,6 +305,28 @@ data class SyncedDecisionOption(
         }
 }
 
+/** Metadata only — describes a DS Bot `request_secret` card; never carries a value. */
+@Serializable
+data class SyncedDecisionSecretInput(
+    val requestId: String,
+    val name: String,
+    val kind: String,
+    val delivery: String,
+    val botName: String,
+    val purpose: String? = null,
+    val minLength: Int = 4,
+    val allowsScope: Boolean = false,
+    val locked: Boolean? = null,
+    val readOnly: Boolean? = null
+) {
+    /** Locked vaults still allow Cancel; only fill/allow/replace require an unlocked writable store. */
+    val canFillOrAllow: Boolean
+        get() = locked != true && readOnly != true
+
+    val canCancel: Boolean
+        get() = readOnly != true
+}
+
 @Serializable
 data class SyncedDecision(
     val id: String,
@@ -321,7 +343,8 @@ data class SyncedDecision(
     val expiresAt: Double? = null,
     val status: String = "pending",
     val resolvedOptionId: String? = null,
-    val options: List<SyncedDecisionOption> = emptyList()
+    val options: List<SyncedDecisionOption> = emptyList(),
+    val secretInput: SyncedDecisionSecretInput? = null
 ) {
     val platform: PlatformId?
         get() = PlatformId.entries.firstOrNull { it.wireId == platformId }
@@ -330,6 +353,7 @@ data class SyncedDecision(
         get() = when (source) {
             "hermes" -> "Hermes"
             "muse-sentinel" -> "Muse Sentinel"
+            "ds-bot-secret" -> "DS Bot"
             else -> "BotArk"
         }
 
@@ -488,6 +512,7 @@ data class DirectHermesCredential(
 
 const val MOBILE_CAP_ROOM_CREATE = "room-create-v1"
 const val MOBILE_CAP_DECISIONS = "decisions-v1"
+const val MOBILE_CAP_SECRET_INPUT = "secret-input-v1"
 
 @Serializable
 data class CreateRoomRequest(
@@ -558,7 +583,10 @@ data class CreateRoomApiResponse(
 @Serializable
 data class DecideDecisionRequest(
     val optionId: String,
-    val clientRequestId: String
+    val clientRequestId: String,
+    /** Write-only DS Bot secret value; never persisted on device. */
+    val secretValue: String? = null,
+    val secretScope: String? = null
 )
 
 @Serializable

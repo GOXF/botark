@@ -251,7 +251,7 @@ vi.hoisted(() => {
 })
 
 function poolItem(id: string): MuseProxyPoolItemView {
-  return { id, mode: 'socks5', host: '127.0.0.1', port: 1080, hasPassword: false }
+  return { id, mode: 'socks5', host: '127.0.0.1', port: 1080, hasPassword: false, assignedAccountIds: [] }
 }
 
 describe('ProxyPoolSection destructive actions', () => {

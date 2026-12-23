@@ -3,6 +3,8 @@ import { ArrowLeft, LogOut, MoreHorizontal, Pencil, Pin, PinOff, Plus, RefreshCw
 import type { PlatformId } from '@adapters/types'
 import { DsBotAccountsSettingsPanel } from '@/components/dsbot/DsBotAccountsSettingsPanel'
 import { GeminiAccountsSettingsPanel } from '@/components/gemini/GeminiAccountsSettingsPanel'
+import { QwenAccountsSettingsPanel } from '@/components/qwen/QwenAccountsSettingsPanel'
+import { DoubaoAccountsSettingsPanel } from '@/components/doubao/DoubaoAccountsSettingsPanel'
 import { HermesAccountsSettingsPanel } from '@/components/hermes/HermesAccountsSettingsPanel'
 import { OrcaAccountsSettingsPanel } from '@/components/orca/OrcaAccountsSettingsPanel'
 import { TodayAccountsSettingsPanel } from '@/components/today/TodayAccountsSettingsPanel'
@@ -205,6 +207,8 @@ export function BotConnectionsSection({
                       { value: 'antigravity', label: `Antigravity (${botCounts.get('antigravity') ?? 0})` },
                       { value: 'cue', label: `Cue (${botCounts.get('cue') ?? 0})` },
                       { value: 'gemini', label: `Gemini API Key (${botCounts.get('gemini') ?? 0})` },
+                      { value: 'qwen', label: `Qwen API Key (${botCounts.get('qwen') ?? 0})` },
+                      { value: 'doubao', label: `Doubao API Key (${botCounts.get('doubao') ?? 0})` },
                       { value: 'gemini-web', label: `Gemini Web (${botCounts.get('gemini-web') ?? 0})` },
                       { value: 'ds-bot', label: `DS Bot (${botCounts.get('ds-bot') ?? 0})` },
                       { value: 'orca', label: `Orca (${botCounts.get('orca') ?? 0})` },
@@ -503,6 +507,8 @@ export function BotConnectionsSection({
         dot={dot}
       />
       {tab === 'gemini-accounts' && <GeminiAccountsSettingsPanel />}
+      {tab === 'qwen-accounts' && <QwenAccountsSettingsPanel />}
+      {tab === 'doubao-accounts' && <DoubaoAccountsSettingsPanel />}
       {tab === 'hermes-accounts' && <HermesAccountsSettingsPanel />}
       {tab === 'ds-bot-accounts' && <DsBotAccountsSettingsPanel />}
       {tab === 'orca-accounts' && <OrcaAccountsSettingsPanel />}

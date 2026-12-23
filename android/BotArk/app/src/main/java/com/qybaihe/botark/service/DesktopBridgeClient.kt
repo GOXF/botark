@@ -88,10 +88,11 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
          * - upstream `orca-platform-v1`: decodes Orca bots/accounts/room members;
          *   `room-create-v1`: can create collaboration rooms when the desktop echoes it back;
          *   `decisions-v1` (#216): renders Decision Inbox quick replies when the desktop echoes it;
-         *   older desktops keep using legacy approvals.
+         *   older desktops keep using legacy approvals;
+         *   `secret-input-v1` (#271): can answer a DS Bot `request_secret` card from the phone.
          */
         const val CAPS_HEADER = "X-BotArk-Caps"
-        const val CAPS = "open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1,decisions-v1"
+        const val CAPS = "open-platforms,sessions-widgets,mcp-control,orca-platform-v1,room-create-v1,decisions-v1,secret-input-v1"
         const val CAPS_QUERY = "caps=$CAPS"
     }
 
@@ -389,9 +390,11 @@ class DesktopBridgeClient internal constructor(private val client: OkHttpClient)
         desktop: PairedDesktopInfo,
         decisionId: String,
         optionId: String,
-        clientRequestId: String
+        clientRequestId: String,
+        secretValue: String? = null,
+        secretScope: String? = null
     ): DecideDecisionApiResponse = withContext(Dispatchers.IO) {
-        val body = json.encodeToString(DecideDecisionRequest(optionId, clientRequestId))
+        val body = json.encodeToString(DecideDecisionRequest(optionId, clientRequestId, secretValue, secretScope))
             .toRequestBody(jsonMedia)
         val req = Request.Builder()
             .url(decisionUrl(desktop, decisionId))

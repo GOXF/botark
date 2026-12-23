@@ -17,9 +17,11 @@ export interface Hello {
 }
 
 /** Capabilities this build can speak. Unknown names are ignored, never applied. */
-export const KNOWN_CAPS = ['dm.v1', 'room.v1'] as const
+export const KNOWN_CAPS = ['dm.v1', 'room.v1', 'bot.v1', 'relay.v1'] as const
+/** Shared by the wire decoder and roster validation. A longer list is rejected before it is sealed. */
+export const MAX_REVOKED_CERT_IDS = 1024
 
-export const LOCAL_HELLO: Hello = { caps: ['dm.v1', 'room.v1'], minVersion: 1, maxVersion: 1 }
+export const LOCAL_HELLO: Hello = { caps: ['dm.v1', 'room.v1', 'bot.v1', 'relay.v1'], minVersion: 1, maxVersion: 1 }
 
 const PEER_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
@@ -53,6 +55,8 @@ export interface RoomRosterWire {
   prevHash: string
   members: RoomMemberWire[]
   bots: RoomBotWire[]
+  /** Absent when empty so a PR 3a roster frame stays byte-compatible. */
+  revokedCertIds?: string[]
 }
 
 export type PeerFrame =
@@ -61,6 +65,7 @@ export type PeerFrame =
   | { v: 1; type: 'pair.accept' }
   | { v: 1; type: 'pair.revoke' }
   | { v: 1; type: 'error'; message: string }
+  | { v: 1; type: 'relay.hint'; url: string }
   | {
     v: 1
     type: 'room.msg'
@@ -72,6 +77,7 @@ export type PeerFrame =
     body: string
     sig: string
     certId?: string
+    hop?: number
     directTo?: string
   }
   | ({
@@ -89,6 +95,21 @@ export type PeerFrame =
     epoch: number
     from: string
     sig: string
+  }
+  | {
+    v: 1
+    type: 'bot.cert'
+    id: string
+    certId: string
+    roomId: string
+    ownerPeerId: string
+    botPubKey: string
+    displayName: string
+    label: string
+    iat: number
+    exp: number
+    sig: string
+    directTo?: string
   }
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
@@ -188,6 +209,7 @@ export function encodeFrame(frame: PeerFrame): Uint8Array {
       sig: frame.sig
     }
     if (frame.certId !== undefined) payload.certId = frame.certId
+    if (frame.hop !== undefined) payload.hop = frame.hop
     if (frame.directTo !== undefined) payload.directTo = frame.directTo
     return encodeUtf8(payload)
   }
@@ -214,6 +236,25 @@ export function encodeFrame(frame: PeerFrame): Uint8Array {
       })),
       sig: frame.sig
     }
+    if (frame.revokedCertIds && frame.revokedCertIds.length > 0) payload.revokedCertIds = [...frame.revokedCertIds]
+    if (frame.directTo !== undefined) payload.directTo = frame.directTo
+    return encodeUtf8(payload)
+  }
+  if (frame.type === 'bot.cert') {
+    const payload: Record<string, unknown> = {
+      v: 1,
+      type: 'bot.cert',
+      id: frame.id,
+      certId: frame.certId,
+      roomId: frame.roomId,
+      ownerPeerId: frame.ownerPeerId,
+      botPubKey: frame.botPubKey,
+      displayName: frame.displayName,
+      label: frame.label,
+      iat: frame.iat,
+      exp: frame.exp,
+      sig: frame.sig
+    }
     if (frame.directTo !== undefined) payload.directTo = frame.directTo
     return encodeUtf8(payload)
   }
@@ -228,6 +269,7 @@ export function encodeFrame(frame: PeerFrame): Uint8Array {
       sig: frame.sig
     })
   }
+  if (frame.type === 'relay.hint') return encodeUtf8({ v: 1, type: 'relay.hint', url: frame.url })
   return encodeUtf8({ v: 1, type: frame.type })
 }
 
@@ -242,10 +284,17 @@ export function decodeFrame(bytes: Uint8Array): PeerFrame {
   if (type === 'pair.accept') return parseEmpty(raw, 'pair.accept', ['v', 'type'])
   if (type === 'pair.revoke') return parseEmpty(raw, 'pair.revoke', ['v', 'type'])
   if (type === 'error') return parseError(raw)
+  if (type === 'relay.hint') return parseRelayHint(raw)
   if (type === 'room.msg') return parseRoomMsg(raw)
   if (type === 'room.roster') return parseRoomRoster(raw)
   if (type === 'room.leave') return parseRoomLeave(raw)
+  if (type === 'bot.cert') return parseBotCert(raw)
   throw new PeerSyncError('unsupported', 'unsupported message type')
+}
+
+export function isBotFrame(frame: PeerFrame): boolean {
+  if (frame.type === 'bot.cert') return true
+  return frame.type === 'room.msg' && frame.certId !== undefined
 }
 
 export function parseHello(raw: unknown): Hello {
@@ -301,13 +350,21 @@ function parseError(raw: Record<string, unknown>): PeerFrame {
   return { v: 1, type: 'error', message: raw.message }
 }
 
+function parseRelayHint(raw: Record<string, unknown>): PeerFrame {
+  assertKeys(raw, ['v', 'type', 'url'])
+  if (typeof raw.url !== 'string' || raw.url.length === 0 || raw.url.length > 300 || hasLoneSurrogate(raw.url)) {
+    throw new PeerSyncError('handshake', 'Relay hint is invalid')
+  }
+  return { v: 1, type: 'relay.hint', url: raw.url }
+}
+
 function parseEmpty(raw: Record<string, unknown>, type: 'pair.accept' | 'pair.revoke', keys: string[]): PeerFrame {
   assertKeys(raw, keys)
   return { v: 1, type }
 }
 
 function parseRoomMsg(raw: Record<string, unknown>): PeerFrame {
-  const allowed = ['v', 'type', 'id', 'roomId', 'epoch', 'lamport', 'from', 'body', 'sig', 'certId', 'directTo']
+  const allowed = ['v', 'type', 'id', 'roomId', 'epoch', 'lamport', 'from', 'body', 'sig', 'certId', 'hop', 'directTo']
   assertAllowed(raw, allowed)
   for (const key of ['id', 'roomId', 'epoch', 'lamport', 'from', 'body', 'sig']) {
     if (!Object.hasOwn(raw, key)) throw new PeerSyncError('room-invalid', 'Room message is missing a field')
@@ -321,6 +378,8 @@ function parseRoomMsg(raw: Record<string, unknown>): PeerFrame {
   const lamport = requireLamport(raw.lamport)
   let certId: string | undefined
   if (Object.hasOwn(raw, 'certId')) certId = requireId(raw.certId, 'Room cert id')
+  let hop: number | undefined
+  if (Object.hasOwn(raw, 'hop')) hop = requireHop(raw.hop)
   let directTo: string | undefined
   if (Object.hasOwn(raw, 'directTo')) directTo = requirePeerId(raw.directTo, 'Room direct recipient')
   return {
@@ -334,12 +393,13 @@ function parseRoomMsg(raw: Record<string, unknown>): PeerFrame {
     body,
     sig,
     ...(certId !== undefined ? { certId } : {}),
+    ...(hop !== undefined ? { hop } : {}),
     ...(directTo !== undefined ? { directTo } : {})
   }
 }
 
 function parseRoomRoster(raw: Record<string, unknown>): PeerFrame {
-  const allowed = ['v', 'type', 'id', 'roomId', 'title', 'epoch', 'prevHash', 'members', 'bots', 'sig', 'directTo']
+  const allowed = ['v', 'type', 'id', 'roomId', 'title', 'epoch', 'prevHash', 'members', 'bots', 'sig', 'revokedCertIds', 'directTo']
   assertAllowed(raw, allowed)
   for (const key of ['id', 'roomId', 'title', 'epoch', 'prevHash', 'members', 'bots', 'sig']) {
     if (!Object.hasOwn(raw, key)) throw new PeerSyncError('room-invalid', 'Room roster is missing a field')
@@ -353,6 +413,8 @@ function parseRoomRoster(raw: Record<string, unknown>): PeerFrame {
   const members = parseMembers(raw.members, epoch)
   const bots = parseBots(raw.bots)
   if (members.length + bots.length > 16) throw new PeerSyncError('room-full', 'Room roster is over the participant cap')
+  let revokedCertIds: string[] | undefined
+  if (Object.hasOwn(raw, 'revokedCertIds')) revokedCertIds = parseRevoked(raw.revokedCertIds)
   let directTo: string | undefined
   if (Object.hasOwn(raw, 'directTo')) directTo = requirePeerId(raw.directTo, 'Room direct recipient')
   return {
@@ -366,6 +428,42 @@ function parseRoomRoster(raw: Record<string, unknown>): PeerFrame {
     members,
     bots,
     sig,
+    ...(revokedCertIds && revokedCertIds.length > 0 ? { revokedCertIds } : {}),
+    ...(directTo !== undefined ? { directTo } : {})
+  }
+}
+
+function parseBotCert(raw: Record<string, unknown>): PeerFrame {
+  const forbidden = ['botId', 'accountId', 'sessionId', 'hermesSessionKey', 'seed']
+  if (forbidden.some((key) => Object.hasOwn(raw, key))) {
+    throw new PeerSyncError('room-invalid', 'Bot certificate carries a forbidden field')
+  }
+  const allowed = ['v', 'type', 'id', 'certId', 'roomId', 'ownerPeerId', 'botPubKey', 'displayName', 'label', 'iat', 'exp', 'sig', 'directTo']
+  assertAllowed(raw, allowed)
+  for (const key of ['id', 'certId', 'roomId', 'ownerPeerId', 'botPubKey', 'displayName', 'label', 'iat', 'exp', 'sig']) {
+    if (!Object.hasOwn(raw, key)) throw new PeerSyncError('room-invalid', 'Bot certificate is missing a field')
+  }
+  const botPubKey = requireSignPub(raw.botPubKey)
+  const iat = requireCertTime(raw.iat)
+  const exp = requireCertTime(raw.exp)
+  if (exp <= iat || exp - iat > 30 * 24 * 60 * 60 * 1000) {
+    throw new PeerSyncError('room-invalid', 'Bot certificate lifetime is invalid')
+  }
+  let directTo: string | undefined
+  if (Object.hasOwn(raw, 'directTo')) directTo = requirePeerId(raw.directTo, 'Bot certificate recipient')
+  return {
+    v: 1,
+    type: 'bot.cert',
+    id: requireId(raw.id, 'Bot certificate id'),
+    certId: requireId(raw.certId, 'Room cert id'),
+    roomId: requireId(raw.roomId, 'Room id'),
+    ownerPeerId: requirePeerId(raw.ownerPeerId, 'Bot owner'),
+    botPubKey,
+    displayName: requireTitle(raw.displayName),
+    label: requireTitle(raw.label),
+    iat,
+    exp,
+    sig: requireSignature(raw.sig),
     ...(directTo !== undefined ? { directTo } : {})
   }
 }
@@ -415,7 +513,7 @@ function parseBots(value: unknown): RoomBotWire[] {
   const seen = new Set<string>()
   for (const item of value) {
     if (!isRecord(item)) throw new PeerSyncError('room-invalid', 'Room bot is invalid')
-    const forbidden = ['sessionId', 'hermesSessionKey', 'accountId', 'account', 'token']
+    const forbidden = ['sessionId', 'hermesSessionKey', 'accountId', 'account', 'token', 'botId']
     if (forbidden.some((key) => Object.hasOwn(item, key))) {
       throw new PeerSyncError('room-invalid', 'Room bot carries a forbidden field')
     }
@@ -475,6 +573,33 @@ function requireHash(value: unknown): string {
   if (typeof value !== 'string') throw new PeerSyncError('room-invalid', 'Room previous hash is invalid')
   const decoded = decodeBase64Url(value, 32)
   if (!decoded) throw new PeerSyncError('room-invalid', 'Room previous hash is invalid')
+  return value
+}
+
+function parseRevoked(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_REVOKED_CERT_IDS) throw new PeerSyncError('room-invalid', 'Room revoked certs are invalid')
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    const id = requireId(item, 'Room cert id')
+    if (seen.has(id)) throw new PeerSyncError('room-invalid', 'Room revoked cert is duplicated')
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids
+}
+
+function requireHop(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 10_000) {
+    throw new PeerSyncError('room-invalid', 'Bot hop is invalid')
+  }
+  return value
+}
+
+function requireCertTime(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 10_000_000_000_000) {
+    throw new PeerSyncError('room-invalid', 'Bot certificate lifetime is invalid')
+  }
   return value
 }
 

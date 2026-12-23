@@ -257,7 +257,7 @@ export function TodayConnectorsSection({ accountId }: { accountId: string }) {
               {f.description && <span className="text-[10.5px] text-ink-muted">{f.description}</span>}
             </label>
           ))}
-          {vaultError && <div className="text-[11px] text-red-500">{vaultError}</div>}
+          {vaultError && <div className="text-[11px] text-status-error">{vaultError}</div>}
           <div className="flex gap-2">
             <button type="button" disabled={vaultBusy} onClick={() => void submitVault()} className="rounded-md bg-accent-600 px-2 py-1 text-[11.5px] text-white disabled:opacity-50">
               {vault.submitLabel ?? desktopCopy('连接', 'Connect')}

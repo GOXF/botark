@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeJsonAtomic } from '../jsonFile'
 import { PeerSyncError } from './errors'
+import { quarantineCorruptFile } from './quarantine'
 import { ROSTER_OUTBOX_PER_PEER } from './limits'
 import type { PeerTranscriptEntry } from '@shared/peerSync'
 
@@ -52,6 +53,8 @@ export class PeerFiles {
   private legacySeen: string[] = []
   private outbox: OutboxItem[] = []
   private readonly inflight = new Set<string>()
+  /** Sent once without an ack. Skipped until everything sendable behind it has had a turn. */
+  private readonly deferred = new Set<string>()
   private sessions: Record<string, SessionNote> = {}
   private readonly transcripts = new Map<string, PeerTranscriptEntry[]>()
   private readonly dirtyTranscripts = new Set<string>()
@@ -163,8 +166,49 @@ export class PeerFiles {
     this.persistOutbox()
   }
 
+  /**
+   * The next frame to send. A frame that timed out is skipped so it cannot hold
+   * up unrelated traffic, but it still blocks later frames that depend on it:
+   * DMs stay in order, and so do rosters and human messages of one room.
+   */
   nextOutbox(peerId: string): OutboxItem | null {
-    return this.outbox.find((item) => item.peerId === peerId && !this.inflight.has(this.inflightKey(peerId, item.id))) ?? null
+    const queued = this.outbox.filter((item) => item.peerId === peerId)
+    const next = this.pickOutbox(queued)
+    if (next) return next
+    // Everything left has already timed out once. Start over from the oldest.
+    if (queued.some((item) => this.inflight.has(this.inflightKey(peerId, item.id)))) return null
+    this.clearDeferred(peerId)
+    return this.pickOutbox(queued)
+  }
+
+  private pickOutbox(queued: readonly OutboxItem[]): OutboxItem | null {
+    const blocked = new Set<string>()
+    for (const item of queued) {
+      const key = this.inflightKey(item.peerId, item.id)
+      if (this.inflight.has(key)) continue
+      if (this.deferred.has(key)) {
+        const lane = laneOf(item)
+        if (lane.ordered) blocked.add(lane.name)
+        continue
+      }
+      if (blocked.size > 0 && blocked.has(laneOf(item).name)) continue
+      return item
+    }
+    return null
+  }
+
+  /** A sent frame got no ack in time. It stays queued and lets other lanes go first. */
+  deferInflight(peerId: string, id: string): void {
+    const key = this.inflightKey(peerId, id)
+    this.inflight.delete(key)
+    this.deferred.add(key)
+  }
+
+  private clearDeferred(peerId: string): void {
+    const prefix = `${peerId}\0`
+    for (const key of this.deferred) {
+      if (key.startsWith(prefix)) this.deferred.delete(key)
+    }
   }
 
   markInflight(peerId: string, id: string): void {
@@ -174,8 +218,10 @@ export class PeerFiles {
   clearInflight(peerId?: string): void {
     if (!peerId) {
       this.inflight.clear()
+      this.deferred.clear()
       return
     }
+    this.clearDeferred(peerId)
     const prefix = `${peerId}\0`
     for (const key of this.inflight) {
       if (key.startsWith(prefix)) this.inflight.delete(key)
@@ -185,6 +231,7 @@ export class PeerFiles {
   /** Remove one queued frame only when both the peer and the id match. */
   acknowledge(peerId: string, id: string): OutboxItem | null {
     this.inflight.delete(this.inflightKey(peerId, id))
+    this.deferred.delete(this.inflightKey(peerId, id))
     const found = this.outbox.find((item) => item.peerId === peerId && item.id === id) ?? null
     if (!found) return null
     this.outbox = this.outbox.filter((item) => item !== found)
@@ -237,6 +284,14 @@ export class PeerFiles {
 
   listOutbox(): readonly OutboxItem[] {
     return this.outbox.map((item) => ({ ...item }))
+  }
+
+  hasInflight(peerId: string): boolean {
+    const prefix = `${peerId}\0`
+    for (const key of this.inflight) {
+      if (key.startsWith(prefix)) return true
+    }
+    return false
   }
 
   setSas(peerId: string, sas: string): void {
@@ -304,21 +359,33 @@ export class PeerFiles {
   }
 
   private loadSeen(): void {
-    const raw = readJson(this.seenPath)
-    if (raw === null) return
-    if (!isRecord(raw)) throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
-    if (raw.version === 1 && Array.isArray(raw.ids) && raw.ids.every((item) => typeof item === 'string')) {
-      this.legacySeen = [...raw.ids]
+    let raw: unknown
+    try {
+      raw = readJson(this.seenPath)
+    } catch (error) {
+      quarantineCorruptFile(this.seenPath, error)
       return
     }
-    if (raw.version !== 2 || !isRecord(raw.peers)) {
-      throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
-    }
-    for (const [peerId, ids] of Object.entries(raw.peers)) {
-      if (!Array.isArray(ids) || ids.some((item) => typeof item !== 'string')) {
+    if (raw === null) return
+    try {
+      if (!isRecord(raw)) throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
+      if (raw.version === 1 && Array.isArray(raw.ids) && raw.ids.every((item) => typeof item === 'string')) {
+        this.legacySeen = [...raw.ids]
+        return
+      }
+      if (raw.version !== 2 || !isRecord(raw.peers)) {
         throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
       }
-      this.seenByPeer.set(peerId, [...ids])
+      for (const [peerId, ids] of Object.entries(raw.peers)) {
+        if (!Array.isArray(ids) || ids.some((item) => typeof item !== 'string')) {
+          throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
+        }
+        this.seenByPeer.set(peerId, [...ids])
+      }
+    } catch (error) {
+      this.seenByPeer = new Map()
+      this.legacySeen = []
+      quarantineCorruptFile(this.seenPath, error)
     }
   }
 
@@ -334,7 +401,14 @@ export class PeerFiles {
       if (!name.endsWith('.json')) continue
       const peerId = name.slice(0, -'.json'.length)
       if (!/^[A-Za-z0-9_-]{43}$/.test(peerId)) continue
-      const messages = readTranscript(join(this.transcriptDir, name), peerId)
+      const path = join(this.transcriptDir, name)
+      let messages: PeerTranscriptEntry[]
+      try {
+        messages = readTranscript(path, peerId)
+      } catch (error) {
+        quarantineCorruptFile(path, error)
+        continue
+      }
       this.transcripts.set(peerId, messages)
       for (const message of messages) {
         if (message.direction !== 'in') continue
@@ -351,6 +425,7 @@ export class PeerFiles {
       this.transcriptTimer = null
       this.flush()
     }, this.flushDelayMs)
+    this.transcriptTimer.unref?.()
   }
 
   private writeTranscript(peerId: string): void {
@@ -384,53 +459,65 @@ function readJson(path: string): unknown {
 }
 
 function readOutbox(path: string): OutboxItem[] {
-  const raw = readJson(path)
-  if (raw === null) return []
-  if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.items)) {
-    throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
+  try {
+    const raw = readJson(path)
+    if (raw === null) return []
+    if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.items)) {
+      throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
+    }
+    return raw.items.map((item) => {
+      if (!isRecord(item) || typeof item.id !== 'string' || typeof item.peerId !== 'string' || typeof item.body !== 'string' || typeof item.createdAt !== 'number') {
+        throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
+      }
+      const channel = item.channel === 'room' || item.channel === 'room-roster' ? item.channel : undefined
+      if (item.channel !== undefined && channel === undefined) {
+        throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
+      }
+      return {
+        id: item.id,
+        peerId: item.peerId,
+        body: item.body,
+        createdAt: item.createdAt,
+        ...(channel ? { channel } : {})
+      }
+    })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    quarantineCorruptFile(path, error)
+    return []
   }
-  return raw.items.map((item) => {
-    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.peerId !== 'string' || typeof item.body !== 'string' || typeof item.createdAt !== 'number') {
-      throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
-    }
-    const channel = item.channel === 'room' || item.channel === 'room-roster' ? item.channel : undefined
-    if (item.channel !== undefined && channel === undefined) {
-      throw new PeerSyncError('store-corrupt', 'PeerSync outbox file is invalid')
-    }
-    return {
-      id: item.id,
-      peerId: item.peerId,
-      body: item.body,
-      createdAt: item.createdAt,
-      ...(channel ? { channel } : {})
-    }
-  })
 }
 
 function readSessions(path: string): Record<string, SessionNote> {
-  const raw = readJson(path)
-  if (raw === null) return {}
-  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.peers)) {
-    throw new PeerSyncError('store-corrupt', 'PeerSync session file is invalid')
-  }
-  const peers: Record<string, SessionNote> = {}
-  for (const [peerId, note] of Object.entries(raw.peers)) {
-    if (!isRecord(note) || typeof note.remoteAccepted !== 'boolean') {
+  try {
+    const raw = readJson(path)
+    if (raw === null) return {}
+    if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.peers)) {
       throw new PeerSyncError('store-corrupt', 'PeerSync session file is invalid')
     }
-    const caps = Array.isArray(note.caps) && note.caps.every((cap) => typeof cap === 'string' && cap.length > 0 && cap.length <= 32)
-      ? [...note.caps]
-      : undefined
-    if (note.caps !== undefined && !caps) {
-      throw new PeerSyncError('store-corrupt', 'PeerSync session file is invalid')
+    const peers: Record<string, SessionNote> = {}
+    for (const [peerId, note] of Object.entries(raw.peers)) {
+      if (!isRecord(note) || typeof note.remoteAccepted !== 'boolean') {
+        throw new PeerSyncError('store-corrupt', 'PeerSync session file is invalid')
+      }
+      const caps = Array.isArray(note.caps) && note.caps.every((cap) => typeof cap === 'string' && cap.length > 0 && cap.length <= 32)
+        ? [...note.caps]
+        : undefined
+      if (note.caps !== undefined && !caps) {
+        throw new PeerSyncError('store-corrupt', 'PeerSync session file is invalid')
+      }
+      peers[peerId] = {
+        remoteAccepted: note.remoteAccepted,
+        ...(typeof note.sas === 'string' ? { sas: note.sas } : {}),
+        ...(caps ? { caps } : {})
+      }
     }
-    peers[peerId] = {
-      remoteAccepted: note.remoteAccepted,
-      ...(typeof note.sas === 'string' ? { sas: note.sas } : {}),
-      ...(caps ? { caps } : {})
-    }
+    return peers
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    quarantineCorruptFile(path, error)
+    return {}
   }
-  return peers
 }
 
 function readTranscript(path: string, peerId: string): PeerTranscriptEntry[] {
@@ -472,5 +559,19 @@ function roomRef(body: string): { roomId: string; epoch: number } | null {
     return { roomId: parsed.roomId, epoch: parsed.epoch }
   } catch {
     return null
+  }
+}
+
+/**
+ * Frames in one lane are sent in order. Bot frames belong to their room but
+ * nothing depends on them, so an unacked one does not block the lane.
+ */
+function laneOf(item: OutboxItem): { name: string; ordered: boolean } {
+  if (item.channel === undefined) return { name: 'dm', ordered: true }
+  try {
+    const parsed = JSON.parse(item.body) as { type?: unknown; roomId?: unknown; certId?: unknown }
+    return { name: `room:${String(parsed.roomId)}`, ordered: parsed.type !== 'bot.cert' && parsed.certId === undefined }
+  } catch {
+    return { name: 'room:', ordered: false }
   }
 }

@@ -16,12 +16,16 @@ import { adapterRegistry } from '@adapters/registry'
 import { AdapterError, type AttachmentMeta, type ConnectionStatus, type MuseMediaPart, type MuseToolCall, type IncomingMessage, type SendReceipt } from '@adapters/types'
 import { createId } from '@shared/id'
 import { handoffPack, rebindMember } from './roomRebind'
+import { classifyOutboxSendError, type OutboxItem } from '@shared/outbox'
 import { getBridge } from '@/lib/bridge'
-import { cancelPlatformTurn, useBotStore } from '@/store/botStore'
+import { cancelPlatformTurn, useBotStore, type DeliverOutcome } from '@/store/botStore'
+import { useOutboxStore } from '@/store/outboxStore'
 import { createSafeStorage, isSupersededTurnError, SEND_HARD_TIMEOUT_MS, SEND_TIMEOUT_TEXT, SendTimeoutError, withTimeout } from '@/store/delivery'
+import { registerLocalRoomsProvider } from '@/lib/workspaceNavigation'
 import type { Bot } from '@/types'
 import {
   classifyRoomReply,
+  cleanRoomReplyText,
   freshRoomSession,
   isGlobalAdmin,
   DEFAULT_ROOM_LIMIT,
@@ -267,6 +271,11 @@ export const useRooms = create<RoomState>()(
                 id: String(r.id),
                 title: typeof r.title === 'string' && r.title.trim() ? r.title : '协作讨论',
                 pinned: typeof r.pinned === 'boolean' ? r.pinned : undefined,
+                // Upstream #265: unread badge and the room's own appearance.
+                unread: typeof r.unread === 'number' && Number.isFinite(r.unread) && r.unread > 0 ? Math.floor(r.unread) : undefined,
+                avatar: typeof r.avatar === 'string' ? r.avatar : undefined,
+                avatarShape: typeof r.avatarShape === 'string' ? r.avatarShape : undefined,
+                avatarColor: typeof r.avatarColor === 'string' ? r.avatarColor : undefined,
                 members: Array.isArray(r.members) ? (r.members as RoomMember[]).map((m) => ({
                   ...m,
                   cursor: typeof m.cursor === 'number' && Number.isFinite(m.cursor) ? Math.max(0, Math.floor(m.cursor)) : 0,
@@ -310,6 +319,8 @@ export const useRooms = create<RoomState>()(
   )
 )
 
+registerLocalRoomsProvider(() => useRooms.getState().rooms)
+
 const isConnectedStatus = (status?: ConnectionStatus) =>
   status === 'online' || status === 'attention' || status === 'busy'
 
@@ -345,6 +356,8 @@ function showRoundCap(id: string, room: CollabRoom, queue: RoomQueueItem[], slac
       }))
     } }
   }))
+  // Upstream #244: follow-ups queued in the outbox for this room wait for the card too.
+  pauseRoomOutboxForRoundLimit(id)
 }
 
 /** GOXF #77: count one member turn in the room's usage (saved) and the current round (memory). */
@@ -377,8 +390,10 @@ export async function continueRoundCap(id: string, capId: string, raiseTo?: numb
     updateRoomConfig(id, cap.kind === 'daily' ? { dailyCap: raiseTo } : cap.kind === 'minutes' ? { roundMinutes: raiseTo } : { limit: raiseTo })
   }
   const anchor = room.messages.at(-1)!
+  // Upstream #244: follow-ups the outbox holds for this room (busy / offline members) join the resumed round.
+  const resumeQueue = await withDeferredOutboxTurns(room, pending.queue)
   await submitBrief(id, anchor.text || '…', {
-    author: anchor.author, messageId: anchor.id, resumeQueue: pending.queue, slackDestination: pending.slackDestination,
+    author: anchor.author, messageId: anchor.id, resumeQueue, slackDestination: pending.slackDestination,
     // GOXF #77 「放行这一次」: the waiting member gets one turn past the budget, then it stops again.
     ...(cap.kind && raiseTo === undefined ? { budgetPass: 1 } : {}),
     ...(!cap.kind && raiseTo === undefined && limitOverride !== undefined ? { limitOverride } : {})
@@ -393,11 +408,172 @@ export async function continueRoundCap(id: string, capId: string, raiseTo?: numb
  */
 export async function continueRoom(id: string, extraRounds?: number): Promise<void> {
   const cap = useRooms.getState().roundCaps?.[id]
-  if (!cap || cap.expired) return
   const limitOverride = typeof extraRounds === 'number' && Number.isFinite(extraRounds)
     ? Math.max(1, Math.min(MAX_ROOM_LIMIT, Math.round(extraRounds)))
     : undefined
-  await continueRoundCap(id, cap.id, undefined, limitOverride)
+  if (cap && !cap.expired) {
+    await continueRoundCap(id, cap.id, undefined, limitOverride)
+    return
+  }
+  // Upstream #244: no live limit card, but follow-ups for busy / offline members wait in the outbox
+  // (round-limit or not paused): run them now; manual / room-stopped / auth holds stay held.
+  if (runs.has(id)) return
+  reconcileRooms(id)
+  const room = roomById(id)
+  const anchor = room?.messages.at(-1)
+  if (!room || !anchor) return
+  // Upstream #249: a round-limit pause recorded without a card (no GOXF card for it) resumes its waiting turns too.
+  const pause = useRooms.getState().roundLimitPauses[id]
+  const byId = new Map(room.messages.map((m) => [m.id, m]))
+  const waiting: RoomQueueItem[] = (pause?.pending ?? []).flatMap((ref) => {
+    const member = room.members.find((m) => m.botId === ref.botId)
+    const trigger = byId.get(ref.triggerId) ?? anchor
+    const handoff = ref.handoffId ? byId.get(ref.handoffId) : undefined
+    return member ? [{ member, trigger, ...(handoff ? { handoff } : {}) }] : []
+  })
+  if (pause) useRooms.setState((s) => ({ roundLimitPauses: { ...s.roundLimitPauses, [id]: undefined } }))
+  const resumeQueue = await withDeferredOutboxTurns(room, waiting)
+  if (!resumeQueue.length) return
+  await submitBrief(id, anchor.text || '…', {
+    author: anchor.author, messageId: anchor.id, resumeQueue,
+    ...(limitOverride !== undefined ? { limitOverride } : {})
+  })
+}
+
+const turnRefKey = (botId: string, triggerId: string, handoffId?: string) => JSON.stringify([botId, triggerId, handoffId ?? null])
+
+/**
+ * Upstream #244 in GOXF terms: the room's queued outbox follow-ups (queues not paused, or paused only by
+ * the round limit) as round turns. A waiting turn that matches an outbox item takes its id (claimed just
+ * before it is sent, so it is never sent twice); the rest are appended. Round-limit holds are lifted.
+ */
+async function withDeferredOutboxTurns(room: CollabRoom, waiting: readonly RoomQueueItem[]): Promise<RoomQueueItem[]> {
+  const outbox = useOutboxStore.getState()
+  const deferredQueues = Object.values(outbox.queues).filter((q) =>
+    q.target.kind === 'room-member' && q.target.roomId === room.id && q.items.length > 0 &&
+    (!q.paused || q.paused.reason === 'round-limit'))
+  if (!deferredQueues.length) return [...waiting]
+  const byId = new Map(room.messages.map((m) => [m.id, m]))
+  const fallbackTrigger = room.messages.at(-1)
+  const outboxByRef = new Map<string, string>()
+  for (const deferred of deferredQueues) {
+    for (const item of deferred.items) {
+      if (item.status === 'sending' || item.target.kind !== 'room-member' || !item.roomTriggerId) continue
+      const ref = turnRefKey(item.target.memberBotId, item.roomTriggerId, item.roomHandoffId)
+      if (!outboxByRef.has(ref)) outboxByRef.set(ref, item.id)
+    }
+  }
+  const paired = new Set<string>()
+  const queue: RoomQueueItem[] = waiting.map((item) => {
+    if (item.outboxItemId) return item
+    const pairedId = outboxByRef.get(turnRefKey(item.member.botId, item.trigger.id, item.handoff?.id))
+    if (!pairedId || paired.has(pairedId)) return item
+    paired.add(pairedId)
+    return { ...item, outboxItemId: pairedId }
+  })
+  for (const deferred of deferredQueues) {
+    const deferredTarget = deferred.target
+    if (deferredTarget.kind !== 'room-member') continue
+    const member = room.members.find((m) => m.botId === deferredTarget.memberBotId)
+    if (!member) continue
+    if (deferred.paused?.reason === 'round-limit') await outbox.resume(deferred.key).catch(() => undefined)
+    for (const item of deferred.items) {
+      if (item.status === 'sending' || paired.has(item.id)) continue
+      const baseTrigger = (item.roomTriggerId ? byId.get(item.roomTriggerId) : undefined) ?? fallbackTrigger
+      const trigger: RoomMessage = baseTrigger && item.text.trim() && item.text.trim() !== baseTrigger.text
+        ? { ...baseTrigger, text: item.text.trim() }
+        : baseTrigger ?? { id: item.id, author: 'User', text: item.text, createdAt: Date.now() }
+      const handoff = item.roomHandoffId ? byId.get(item.roomHandoffId) : undefined
+      queue.push({ member, trigger, ...(handoff ? { handoff } : {}), outboxItemId: item.id })
+    }
+  }
+  return queue
+}
+
+/** Upstream #244: a turn for a busy / disconnected member waits in the outbox with the round budget it had left. */
+async function enqueueDeferredRoomTurn(roomId: string, member: RoomMember, turn: RoomQueueItem, roundBudget: number): Promise<void> {
+  const text = (turn.handoff?.text ?? turn.trigger.text).trim() || `@${member.name}`
+  // Awaited (unlike upstream's fire-and-forget) so the item is queued before the round moves on.
+  await useOutboxStore
+    .getState()
+    .enqueue({
+      id: createId('out'),
+      target: { kind: 'room-member', roomId, memberBotId: member.botId, accountId: member.accountId },
+      text,
+      roomTriggerId: turn.trigger.id,
+      ...(turn.handoff ? { roomHandoffId: turn.handoff.id } : {}),
+      roomRoundBudget: roundBudget
+    })
+    .catch(() => undefined)
+}
+
+/**
+ * Upstream #244: deliver the head queued follow-up for a room member (called by the outbox dispatcher)
+ * through the normal GOXF round, within the round budget it had left. A live limit card (GOXF #69) holds
+ * it: the turn joins the card's waiting list and goes out with 「继续」.
+ */
+export async function deliverQueuedRoomMemberTurn(
+  item: OutboxItem,
+  hooks?: { onAccepted?: () => void }
+): Promise<DeliverOutcome> {
+  const target = item.target
+  if (target.kind !== 'room-member') {
+    return { ok: false, accepted: false, error: 'Invalid room outbox target', failureKind: 'adapter-error' }
+  }
+  const roomId = target.roomId
+  if (runs.has(roomId)) return { ok: false, accepted: false, failureKind: 'busy-offline' }
+  const room = roomById(roomId)
+  if (!room) return { ok: false, accepted: false, error: 'Room no longer exists', failureKind: 'adapter-error' }
+  const member = room.members.find((m) => m.botId === target.memberBotId)
+  if (!member) return { ok: false, accepted: false, error: 'Room member no longer exists', failureKind: 'adapter-error' }
+  if (isRoomMemberUnavailable(member)) {
+    return { ok: false, accepted: false, error: `@${member.name} 正忙或已断开连接`, failureKind: 'busy-offline' }
+  }
+  const byId = new Map(room.messages.map((m) => [m.id, m]))
+  const baseTrigger = (item.roomTriggerId ? byId.get(item.roomTriggerId) : undefined) ?? room.messages.at(-1)
+  const trigger: RoomMessage = baseTrigger && item.text.trim() && item.text.trim() !== baseTrigger.text
+    ? { ...baseTrigger, text: item.text.trim() }
+    : baseTrigger ?? { id: item.id, author: 'User', text: item.text, createdAt: Date.now() }
+  const handoff = item.roomHandoffId ? byId.get(item.roomHandoffId) : undefined
+  const turn: RoomQueueItem = { member, trigger, ...(handoff ? { handoff } : {}) }
+  const cap = useRooms.getState().roundCaps?.[roomId]
+  const budget = item.roomRoundBudget ?? room.limit
+  if (cap && !cap.expired && roundCapLive(cap, room.messages, false)) {
+    const held = capQueues.get(roomId)
+    if (held && held.capId === cap.id && !held.queue.some((q) => q.member.botId === member.botId && q.trigger.id === trigger.id)) {
+      held.queue.push(turn)
+      const ref: RoomQueuedTurnRef = { botId: member.botId, triggerId: trigger.id, ...(handoff ? { handoffId: handoff.id } : {}) }
+      useRooms.setState((s) => {
+        const mirror = s.roundLimitPauses[roomId]
+        return {
+          roundCaps: { ...s.roundCaps, [roomId]: { ...cap, waiting: cap.waiting.includes(member.name) ? cap.waiting : [...cap.waiting, member.name] } },
+          // Upstream #249 mirror of the card's waiting list.
+          ...(mirror ? { roundLimitPauses: { ...s.roundLimitPauses, [roomId]: { ...mirror, pending: [...mirror.pending, ref] } } } : {})
+        }
+      })
+    }
+    pauseRoomOutboxForRoundLimit(roomId)
+    return { ok: false, accepted: false, error: 'Room round limit reached', failureKind: 'adapter-error' }
+  }
+  // No budget left: held for the limit card (upstream holds it for continueRoom), never sent as a paid turn.
+  if (budget <= 0) {
+    showRoundCap(roomId, room, [turn], roomSlackDestination(room), undefined, room.limit)
+    setError(roomId, formatRoundLimitError(roomId, room.limit, [{ botId: member.botId, triggerId: trigger.id, ...(handoff ? { handoffId: handoff.id } : {}) }]))
+    return { ok: false, accepted: false, error: 'Room round limit reached', failureKind: 'adapter-error' }
+  }
+  let settled: DeliverOutcome | undefined
+  // The round resumes from a message already in the room (the trigger, else the latest one).
+  const anchor = byId.has(trigger.id) ? trigger : room.messages.at(-1) ?? trigger
+  await submitBrief(roomId, anchor.text || '…', {
+    author: anchor.author, messageId: anchor.id, resumeQueue: [turn],
+    limitOverride: budget,
+    tracked: {
+      botId: member.botId,
+      ...(hooks?.onAccepted ? { onAccepted: hooks.onAccepted } : {}),
+      onSettled: (outcome) => { settled = outcome }
+    }
+  })
+  return settled ?? { ok: false, accepted: false, failureKind: 'stopped' }
 }
 
 function turnLockKey(member: Pick<RoomMember, 'accountId' | 'agentId'>): string {
@@ -613,11 +789,36 @@ type RoomRun = {
   pause?: { promise: Promise<void>; release: () => void; at: number; posts: RoomMessage[] }
 }
 /** GOXF: seat = this turn answers as the 总控 / 备用总控 (roomCoordinator.ts); why = its reason. */
-type RoomQueueItem = { member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string }
+type RoomQueueItem = {
+  member: RoomMember; trigger: RoomMessage; handoff?: RoomMessage; seat?: SeatTurn['seat']; why?: string
+  /** Upstream #244: present when a queued outbox follow-up was folded in; released only once actually dispatched. */
+  outboxItemId?: string
+}
 const runs = new Map<string, RoomRun>()
 /** GOXF #69: who was still waiting when a round stopped at the limit, keyed by room; only the card with this id may resume it. */
 const capQueues = new Map<string, { capId: string; queue: RoomQueueItem[]; slackDestination?: SlackDestination }>()
+
+/** True while a room loop is active (used by scheduled prompts to avoid interrupting a turn). */
+export function isRoomRunning(id: string): boolean {
+  return runs.has(id) || Boolean(useRooms.getState().speakers[id])
+}
 const activeAccounts = new Set<string>()
+
+export function getRoomBusyAccountKeys(): ReadonlySet<string> {
+  return activeAccounts
+}
+
+export function isRoomMemberUnavailable(member: RoomMember): boolean {
+  if (activeAccounts.has(turnLockKey(member)) || isAccountBusyInStore(member.accountId)) return true
+  const state = useBotStore.getState()
+  const account = state.accounts[member.accountId]
+  if (account?.pending) return true
+  const adapterStatus = adapterRegistry.get(member.platform)?.getStatus(member.accountId)
+  if (adapterStatus === 'busy' || account?.status === 'busy') return true
+  const adapterOffline = !adapterStatus || adapterStatus === 'offline' || adapterStatus === 'error'
+  const storeOffline = !account || account.status === 'offline' || account.status === 'error'
+  return adapterOffline && storeOffline
+}
 const roomById = (id: string) => useRooms.getState().rooms.find((r) => r.id === id)
 
 const forwardedSpontaneousRefs = new Set<string>()
@@ -660,8 +861,73 @@ export function roomSlackDestination(room: CollabRoom): SlackDestination | undef
   return binding
 }
 
+export function isViewingRoom(id: string): boolean {
+  const state = useBotStore.getState()
+  if (state.selectedBotId !== id || state.settingsOpen || state.canvasOpen || state.webSessionOpen) return false
+  if (typeof document === 'undefined') return true
+  if (document.visibilityState === 'hidden') return false
+  if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false
+  return true
+}
+
+function countNewBotMessages(prev: readonly RoomMessage[], next: readonly RoomMessage[]): number {
+  if (next.length <= prev.length) return 0
+  return next.slice(prev.length).filter((message) =>
+    !message.notice &&
+    message.author !== 'Tool' &&
+    !message.localOnly &&
+    !isHumanRoomMessage(message) &&
+    !message.author.startsWith('Slack ')
+  ).length
+}
+
+function withRoomUnread(prev: CollabRoom, next: CollabRoom): CollabRoom {
+  const added = countNewBotMessages(prev.messages, next.messages)
+  if (added <= 0 || isViewingRoom(prev.id)) return next
+  return { ...next, unread: (prev.unread ?? 0) + added }
+}
+
 function update(id: string, fn: (room: CollabRoom) => CollabRoom) {
-  useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? fn(r) : r)) }))
+  useRooms.setState((s) => ({
+    rooms: s.rooms.map((r) => (r.id === id ? withRoomUnread(r, fn(r)) : r))
+  }))
+}
+
+export function markRoomRead(id: string) {
+  const room = roomById(id)
+  if (!room || !room.unread) return
+  update(id, (r) => ({ ...r, unread: undefined }))
+}
+
+/** Clear unread only while the room is actually visible on screen. */
+export function markRoomReadIfViewing(id: string) {
+  if (!isViewingRoom(id)) return
+  markRoomRead(id)
+}
+
+export function setRoomAvatar(id: string, avatar: string | undefined) {
+  update(id, (r) => {
+    const { avatar: _drop, ...rest } = r
+    return avatar ? { ...rest, avatar } : rest
+  })
+}
+
+export function setRoomCharacter(id: string, character: { shape?: string; color?: string }) {
+  update(id, (r) => {
+    const { avatar: _drop, ...rest } = r
+    return {
+      ...rest,
+      avatarShape: character.shape ?? r.avatarShape,
+      avatarColor: character.color ?? r.avatarColor
+    }
+  })
+}
+
+export function resetRoomAppearance(id: string) {
+  update(id, (r) => {
+    const { avatar: _a, avatarShape: _s, avatarColor: _c, ...rest } = r
+    return rest
+  })
 }
 
 /** GOXF GX-021: a member reply that says it made a file but came without one may get it from the platform's web page. */
@@ -825,6 +1091,9 @@ export function stopRoom(id: string, keepRelay = false) {
   if (run?.pause) useRooms.setState((s) => ({ paused: { ...s.paused, [id]: undefined } }))
   run?.controller.abort()
   run?.finish()
+  // Upstream #244: a stopped room never fires its queued paid turns. GOXF: a round continued from a late
+  // reply / the limit card / the outbox (keepRelay) is not a stop, so its queued follow-ups stay live.
+  if (!keepRelay) void useOutboxStore.getState().pauseRoom(id, 'room-stopped').catch(() => undefined)
   useRooms.setState((s) => ({
     speakers: { ...s.speakers, [id]: undefined },
     turnProgress: { ...s.turnProgress, [id]: undefined },
@@ -834,6 +1103,33 @@ export function stopRoom(id: string, keepRelay = false) {
 
 function setError(id: string, error?: string) {
   useRooms.setState((s) => ({ errors: { ...s.errors, [id]: error } }))
+}
+
+function pauseRoomOutboxForRoundLimit(roomId: string): void {
+  const outbox = useOutboxStore.getState()
+  for (const queue of Object.values(outbox.queues)) {
+    if (queue.target.kind !== 'room-member' || queue.target.roomId !== roomId || queue.items.length === 0) continue
+    if (queue.paused && queue.paused.reason !== 'round-limit') continue
+    void outbox.pause(queue.key, 'round-limit').catch(() => undefined)
+  }
+}
+
+function formatRoundLimitError(roomId: string, limit: number, pending: readonly RoomQueuedTurnRef[]): string {
+  const room = roomById(roomId)
+  const names: string[] = []
+  const addName = (name?: string) => {
+    if (name && !names.includes(name)) names.push(name)
+  }
+  for (const item of pending) {
+    addName(room?.members.find((m) => m.botId === item.botId)?.name ?? item.botId)
+  }
+  for (const queue of Object.values(useOutboxStore.getState().queues)) {
+    const target = queue.target
+    if (target.kind !== 'room-member' || target.roomId !== roomId || queue.items.length === 0) continue
+    addName(room?.members.find((m) => m.botId === target.memberBotId)?.name)
+  }
+  const suffix = names.length ? `，待回复：${names.map((name) => '@' + name).join('、')}` : ''
+  return `已达 ${limit} 轮上限${suffix}`
 }
 
 function clearRoomSpeaker(state: RoomState, id: string, memberName: string) {
@@ -1323,6 +1619,14 @@ function continueWithLatePost(roomId: string, postId: string, targets: string[])
 
 type RoomIncomingReply = Pick<IncomingMessage, 'text' | 'media' | 'agentId' | 'sessionId'>
 
+/** Target member is busy or temporarily disconnected before send; safe to enqueue without double-sending. */
+export class RoomMemberUnavailableError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RoomMemberUnavailableError'
+  }
+}
+
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException('Aborted', 'AbortError')
 }
@@ -1399,7 +1703,9 @@ async function memberReply(
   signal: AbortSignal,
   seat?: SeatTurn,
   stage?: WorkflowTurn,
-  timeouts: RoomTurnTimeouts = DEFAULT_ROOM_TURN_TIMEOUTS
+  timeouts: RoomTurnTimeouts = DEFAULT_ROOM_TURN_TIMEOUTS,
+  /** Upstream #244: told once the platform took the message (outbox ack / scheduled run). */
+  hooks?: { onAccepted?: () => void }
 ) {
   signal.throwIfAborted()
   // GOXF #82: the room's generation when this turn went out; a late reply from an older one hands nothing on.
@@ -1413,8 +1719,11 @@ async function memberReply(
     .getState()
     .bots.find((b) => b.id === member.botId && b.accountIds.includes(member.accountId))
   const lockKey = turnLockKey(member)
-  if (!bot || !adapter || activeAccounts.has(lockKey)) {
+  if (!bot || !adapter) {
     throw new Error(`@${member.name} 正忙或已断开连接`)
+  }
+  if (activeAccounts.has(lockKey)) {
+    throw new RoomMemberUnavailableError(`@${member.name} 正忙或已断开连接`)
   }
   let status = adapter.getStatus(member.accountId)
   if (status !== 'online' && status !== 'attention') {
@@ -1438,7 +1747,7 @@ async function memberReply(
     }
   }
   if ((status !== 'online' && status !== 'attention') || activeAccounts.has(lockKey)) {
-    throw new Error(`@${member.name} 正忙或已断开连接`)
+    throw new RoomMemberUnavailableError(`@${member.name} 正忙或已断开连接`)
   }
   activeAccounts.add(lockKey)
   const conversationId = 'room-turn-' + createId('turn')
@@ -1498,7 +1807,9 @@ async function memberReply(
     // GOXF #67: placeholder bubbles (正在思考… / Thinking…) are not the reply; a reply that is only placeholders is unfinished.
     const parts = [...replies.values()]
     const settled = parts.filter((part) => !isTransientReply(part))
-    const joined = joinReplyParts(settled, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
+    // Upstream #254: each bubble loses its protocol-only tags (<event-ref>, <Elicitation…>) before joining.
+    const cleaned = settled.map(cleanRoomReplyText).filter((part) => part !== '')
+    const joined = joinReplyParts(cleaned, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
     // GOXF 静默：整条只有 [[NO_REPLY]] 不算「没收到回复」；夹带的标记去掉后照常发。
     const quiet = isQuietReply(joined) && !media.length && widgets.empty
     const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
@@ -1509,7 +1820,12 @@ async function memberReply(
       : undefined
     const finalSessionId = rotated || resolvedSessionId || sessionId
     // Upstream #89 / #237: a Grok or Muse [FINAL] in its own last bubble still ends the round, keeping the bubbles before it.
-    const tail = received.findLast((m) => m.text.trim())?.text
+    // Upstream #254: the last bubble that still has text once cleaned (a protocol-only bubble does not hide [FINAL]).
+    let tail: string | undefined
+    for (let idx = received.length - 1; idx >= 0 && tail === undefined; idx--) {
+      const bubble = cleanRoomReplyText(received[idx]!.text)
+      if (bubble) tail = bubble
+    }
     const finalBubble = (member.platform === 'grok' || member.platform === 'meta-muse') &&
       tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {
@@ -1652,14 +1968,21 @@ async function memberReply(
           workspaceScope: room.id,
           text: prompt,
           replyTimeoutMs: member.platform === 'hark' ? HARK_ROOM_REPLY_TIMEOUT_MS : ROOM_REPLY_TIMEOUT_MS,
-          onAccepted: () => { accepted = true; noteFiles() },
+          onAccepted: () => {
+            if (!accepted) hooks?.onAccepted?.()
+            accepted = true
+            noteFiles()
+          },
           // GOXF: only the files this platform takes; the rest reach it by name in the prompt (#83: plus 群文件).
           ...(outgoingFiles.length ? { attachments: outgoingFiles } : {}),
           signal
         })
         .then(
           (res) => {
-            accepted = true
+            if (!accepted) {
+              accepted = true
+              hooks?.onAccepted?.()
+            }
             noteFiles()
             signal.removeEventListener('abort', onAbort)
             resolve(res)
@@ -1858,7 +2181,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
         createdAt: Date.now()
       }
       useRooms.setState((s) => ({
-        rooms: s.rooms.map((room) => room.id === id ? {
+        rooms: s.rooms.map((room) => room.id === id ? withRoomUnread(room, {
           ...room,
           ...(final ? { finalId: post.id } : {}),
           messages: [...room.messages, post],
@@ -1866,7 +2189,7 @@ function workflowDeps(id: string, trigger: RoomMessage, signal: AbortSignal): Wo
             ...m, cursor: r.sessionId || r.hermesSessionKey ? room.messages.length + 1 : 0,
             sessionId: r.sessionId, hermesSessionKey: r.hermesSessionKey, ...takeoverTagged(m, tagOf)
           } : m)
-        } : room),
+        }) : room),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
       considerRoomWebFiles(id, member, post, r.sessionId)
@@ -1924,7 +2247,7 @@ export function retryRoomBrief(id: string, botId?: string): Promise<void> {
 export async function submitBrief(
   id: string,
   input: string,
-  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0, limitOverride, timeouts }: {
+  { author = 'User', messageId = createId('post'), references = [], attachments = [], carriedFiles = [], slackDestination, handoff, start = true, followUp = false, continueFrom, resumeQueue, budgetPass = 0, limitOverride, timeouts, scheduleId, onAccepted, tracked }: {
     author?: string
     messageId?: string
     references?: RoomReference[]
@@ -1947,8 +2270,20 @@ export async function submitBrief(
     limitOverride?: number
     /** Upstream #128: test hooks for the prep / send / predecessor bounds. */
     timeouts?: { prepMs?: number; turnMs?: number; predecessorGraceMs?: number }
+    /** Upstream #243: the scheduled prompt that posted this brief (shown as 「定时」). */
+    scheduleId?: string
+    /** Upstream #243: called once the brief is in the room and the round starts. */
+    onAccepted?: () => void
+    /** Upstream #244: an outbox delivery follows this member's turn (accepted / settled). */
+    tracked?: { botId: string; onAccepted?: () => void; onSettled?: (outcome: DeliverOutcome) => void }
   } = {}
 ) {
+  let trackedSettled = false
+  const settleTracked = (outcome: DeliverOutcome) => {
+    if (trackedSettled) return
+    trackedSettled = true
+    tracked?.onSettled?.(outcome)
+  }
   reconcileRooms(id)
   const room = roomById(id)
   const text = input.trim() || (attachments.length ? attachmentOnlyText(attachments) : references.length ? '请查看随附资料。' : '')
@@ -1958,7 +2293,8 @@ export async function submitBrief(
     ...(references.length ? { references } : {}),
     ...(attachments.length ? { attachments } : {}),
     ...(carriedFiles.length ? { carriedFiles } : {}),
-    ...(handoff ? { handoff } : {})
+    ...(handoff ? { handoff } : {}),
+    ...(scheduleId ? { scheduleId } : {})
   }
   if (!start) {
     expireRoundCap(id)
@@ -1967,7 +2303,7 @@ export async function submitBrief(
   }
   // GOXF #75: 「暂停」「继续」typed as the whole message control the round and reach no member.
   const running = runs.get(id)
-  const control = author === 'User' && !attachments.length && !references.length && !continueFrom ? parseChatControl(text) : undefined
+  const control = author === 'User' && !attachments.length && !references.length && !continueFrom && !resumeQueue?.length ? parseChatControl(text) : undefined
   if (control === 'pause' || (control === 'resume' && running?.pause)) {
     const done = control === 'pause' ? pauseRoom(id) : resumeRoom(id)
     const note = control === 'pause'
@@ -1997,7 +2333,10 @@ export async function submitBrief(
     live.queue.splice(0, live.queue.length, { member: target, trigger: message }, ...rest)
     return
   }
-  stopRoom(id, Boolean(continueFrom || resumeQueue?.length))
+  const continuing = Boolean(continueFrom || resumeQueue?.length)
+  stopRoom(id, continuing)
+  // Upstream #244: a new brief replaces what was queued for this room's members.
+  if (!continuing) void useOutboxStore.getState().clearRoom(id).catch(() => undefined)
   setError(id)
   const controller = new AbortController()
   let finish!: () => void
@@ -2014,7 +2353,10 @@ export async function submitBrief(
     // GOXF 工作流：并行 / 评审 / 接力接管本轮（有管理员的群、续接迟到回复仍走原调度）。
     if (!existing && !coordinator && !isGlobalAdmin(room) && workflowOf(room) !== 'default') {
       if (!room.members.length) setError(id, '群聊没有可对话的成员')
-      else await runRoomWorkflow(workflowDeps(id, message, signal))
+      else {
+        onAccepted?.()
+        await runRoomWorkflow(workflowDeps(id, message, signal))
+      }
       return
     }
     // GOXF「谁来答」: only for rooms without the older per-room / global administrator.
@@ -2059,6 +2401,7 @@ export async function submitBrief(
       )
       return
     }
+    onAccepted?.()
     const failed = new Set<string>()
     const toolRecovery = new Set<string>()
     const isQueued = (botId: string) => queue.some(({ member }) => member.botId === botId)
@@ -2112,6 +2455,8 @@ export async function submitBrief(
       let pending: ReturnType<typeof memberReply> | undefined
       let reply: Awaited<ReturnType<typeof memberReply>>
       const sentAt = Date.now()
+      let claimedOutboxId: string | undefined
+      let outboxItemSettled = false
       try {
         const previous = pendingTurns.get(pendingKey)
         if (previous) {
@@ -2129,17 +2474,59 @@ export async function submitBrief(
         if (!active) break
         const currentMember = active.members.find((m) => m.botId === member.botId)
         if (!currentMember) continue
+        // Upstream #244: a follow-up folded in from the outbox is claimed right before it goes out.
+        if (next.outboxItemId) {
+          const claimed = await useOutboxStore.getState().claim(next.outboxItemId).catch(() => null)
+          signal.throwIfAborted()
+          if (!claimed) continue
+          claimedOutboxId = next.outboxItemId
+        }
+        const onTurnAccepted = () => {
+          if (claimedOutboxId && !outboxItemSettled) {
+            outboxItemSettled = true
+            const idToRelease = claimedOutboxId
+            void useOutboxStore.getState().ack(idToRelease).catch(() => undefined)
+            void useOutboxStore.getState().release(idToRelease, 'delivered').catch(() => undefined)
+          }
+          if (tracked?.botId === member.botId) tracked.onAccepted?.()
+        }
         pending = memberReply(active, currentMember, next.trigger, signal, seatTurn, undefined, {
           prepMs: timeouts?.prepMs ?? ROOM_PREP_TIMEOUT_MS,
           turnMs: timeouts?.turnMs ?? ROOM_TURN_TIMEOUT_MS
-        })
+        }, claimedOutboxId || (tracked?.botId === member.botId && tracked.onAccepted) ? { onAccepted: onTurnAccepted } : undefined)
         pendingTurns.set(pendingKey, pending)
         reply = await pending
         noteUsage(id, member.botId, { waitMs: Date.now() - sentAt })
       } catch (error) {
-        signal.throwIfAborted()
+        if (signal.aborted) {
+          if (claimedOutboxId && !outboxItemSettled) {
+            outboxItemSettled = true
+            await useOutboxStore.getState().release(claimedOutboxId, 'stopped', { reason: 'room-stopped' }).catch(() => undefined)
+          }
+          signal.throwIfAborted()
+        }
+        // Upstream #244: busy or disconnected before anything was sent: the turn waits in the outbox
+        // (delivered once the member is free) instead of failing; nothing went out, so nothing is resent.
+        if (error instanceof RoomMemberUnavailableError) {
+          const isTracked = tracked?.botId === member.botId && !trackedSettled
+          if (claimedOutboxId && !outboxItemSettled) {
+            outboxItemSettled = true
+            await useOutboxStore.getState().release(claimedOutboxId, 'requeue').catch(() => undefined)
+          } else if (!next.outboxItemId && !isTracked) {
+            // Budget left for it, counting this turn (GOXF #69 counts only bot-to-bot auto turns).
+            const left = (limitOverride ?? current.limit) - auto + (isAutoTurn(next) ? 1 : 0)
+            await enqueueDeferredRoomTurn(id, member, next, Math.max(0, left))
+          }
+          if (isTracked) settleTracked({ ok: false, accepted: false, error: error.message, failureKind: 'busy-offline' })
+          useRooms.setState((s) => ({
+            speakers: clearRoomSpeaker(s, id, member.name),
+            liveReplies: { ...s.liveReplies, [id]: undefined }
+          }))
+          continue
+        }
         // Upstream #224 / #237: a newer send took this account's turn over; that is not a member failure.
         if (isSupersededTurnError(error)) {
+          if (tracked?.botId === member.botId) settleTracked({ ok: false, accepted: true, failureKind: 'superseded' })
           useRooms.setState((s) => ({
             speakers: clearRoomSpeaker(s, id, member.name),
             liveReplies: { ...s.liveReplies, [id]: undefined }
@@ -2162,6 +2549,15 @@ export async function submitBrief(
         const delivered = error instanceof RoomTurnError && error.delivered
         // GOXF #66: errors thrown before sending (busy, left the room) are the app's own.
         const kind: FailureKind = error instanceof RoomTurnError ? error.kind : 'app'
+        // Upstream #244: report the outcome to the outbox, and hold the room's queued follow-ups after a real failure.
+        const failureKind = classifyOutboxSendError(error)
+        if (tracked?.botId === member.botId) settleTracked({ ok: false, accepted: delivered, error: detail, failureKind })
+        if (failureKind !== 'busy-offline') {
+          void useOutboxStore
+            .getState()
+            .pauseRoom(id, failureKind === 'auth' ? 'auth' : 'adapter-error', detail)
+            .catch(() => undefined)
+        }
         const notice: RoomMessage = {
           id: createId('post'), author: 'BotArk', notice: true,
           text: roomFailureNotice(member.name, turnDelivery(error)), createdAt: Date.now()
@@ -2203,7 +2599,12 @@ export async function submitBrief(
         continue
       } finally {
         if (pending && pendingTurns.get(pendingKey) === pending) pendingTurns.delete(pendingKey)
+        if (claimedOutboxId && !outboxItemSettled) {
+          outboxItemSettled = true
+          await useOutboxStore.getState().release(claimedOutboxId, 'requeue').catch(() => undefined)
+        }
       }
+      if (tracked?.botId === member.botId) settleTracked({ ok: true, accepted: true })
       signal.throwIfAborted()
       // GOXF 静默：只回了 [[NO_REPLY]]，不发、不算失败，记在本轮「谁来答」那行。
       if (reply.quiet) {
@@ -2236,13 +2637,16 @@ export async function submitBrief(
       const latest = roomById(id)
       if (!latest) break
       // Use the roster from the prompt to resolve names, then deliver by current bot ID.
-      const classified = classifyRoomReply(reply.finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0 || hasWidgets(reply.widgets), Boolean(next.seat))
+      // Upstream #254: only slice by finalBubble when it is verifiably the tail of reply.text.
+      const finalBubble = reply.finalBubble && reply.text.endsWith(reply.finalBubble)
+        ? reply.finalBubble : undefined
+      const classified = classifyRoomReply(finalBubble ?? reply.text, member.botId, current.members, latest, reply.media.length > 0 || hasWidgets(reply.widgets), Boolean(next.seat))
       const currentMembers = new Map(latest.members.map((m) => [m.botId, m]))
       const targets = classified.kind === 'post' ? classified.botIds : []
       const done = classified.kind === 'final'
       const toolRequest = classified.kind === 'tool'
-      const postText = reply.finalBubble
-        ? [done ? '[FINAL]' : '', reply.text.slice(0, -reply.finalBubble.length).trimEnd(),
+      const postText = finalBubble
+        ? [done ? '[FINAL]' : '', reply.text.slice(0, -finalBubble.length).trimEnd(),
             done ? stripFinalPrefix(classified.text) : classified.text].filter(Boolean).join('\n\n')
         : classified.text
       const tagOf = toolRequest ? undefined : takeoverTag(latest, member.botId)
@@ -2280,12 +2684,12 @@ export async function submitBrief(
         } : m)
         : latest.members
       useRooms.setState((s) => ({
-        rooms: s.rooms.map((r) => r.id === id ? advanceRoomMemory({
+        rooms: s.rooms.map((r) => r.id === id ? withRoomUnread(r, advanceRoomMemory({
           ...r,
           finalId: done ? post.id : undefined,
           messages: appendPost ? [...r.messages, post] : r.messages,
           members
-        }) : r),
+        })) : r),
         speakers: clearRoomSpeaker(s, id, member.name),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))

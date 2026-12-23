@@ -1,7 +1,7 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import type { ReactNode } from 'react'
 import { HarkProjects } from '../hark/HarkProjects'
-import { ChevronRight, Globe, Pin, PinOff, RefreshCw } from 'lucide-react'
+import { Bell, BellRing, ChevronRight, Globe, Pin, PinOff, RefreshCw } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import { getPlatformInspector } from '@/components/info/platformInspector'
@@ -17,6 +17,8 @@ import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { usePanes } from '@/store/paneStore'
 import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
+import { selectIsWatched, useWatchStore } from '@/store/watchStore'
+import { toggleBotWatch } from '@/services/turnWatch'
 import { adapterRegistry } from '@adapters/registry'
 import type { Bot } from '@/types'
 import { t } from '@/lib/i18n'
@@ -86,6 +88,8 @@ export const ChatHeader = memo(function ChatHeader({ bot, showTranscriptSearch =
   const setView = usePanes((s) => s.setView)
   const startNewMuseSession = useBotStore((s) => s.startNewMuseSession)
   const startNewGeminiSession = useBotStore((s) => s.startNewGeminiSession)
+  const startNewQwenSession = useBotStore((s) => s.startNewQwenSession)
+  const startNewDoubaoSession = useBotStore((s) => s.startNewDoubaoSession)
   const startNewHermesSession = useBotStore((s) => s.startNewHermesSession)
   const startNewAntigravitySession = useBotStore((s) => s.startNewAntigravitySession)
   const startNewGrokSession = useBotStore((s) => s.startNewGrokSession)
@@ -109,6 +113,12 @@ export const ChatHeader = memo(function ChatHeader({ bot, showTranscriptSearch =
         case 'gemini':
           await startNewGeminiSession(bot.id)
           break
+        case 'qwen':
+          await startNewQwenSession(bot.id)
+          break
+        case 'doubao':
+          await startNewDoubaoSession(bot.id)
+          break
         case 'gemini-web':
           startNewGeminiWebSession(bot.id)
           break
@@ -131,6 +141,7 @@ export const ChatHeader = memo(function ChatHeader({ bot, showTranscriptSearch =
 
   const status = useBotStore((s) => getBotStatus(bot, s.accounts))
   const activity = useBotStore((s) => s.activity[bot.activeAccountId])
+  const watched = useWatchStore(selectIsWatched(`bot:${bot.id}`))
   useEnsureGrokAgentBound(bot)
 
   // The capsule: avatar + name; hovering reveals the way into details.
@@ -200,6 +211,14 @@ export const ChatHeader = memo(function ChatHeader({ bot, showTranscriptSearch =
       )}
 
       <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        <IconButton
+          label={watched ? t('Watching this turn') : t('Notify when finished')}
+          active={watched}
+          disabled={!typing && !activity?.busy && !watched}
+          onClick={() => toggleBotWatch(bot)}
+        >
+          {watched ? <BellRing /> : <Bell />}
+        </IconButton>
         {inspector.supportsQuickNewConversation && (
           <IconButton
             label={t('New conversation')}

@@ -1,6 +1,6 @@
 import { desktopNotice, useDesktopLocale } from '@/lib/desktopCopy'
 import { useMemo, useRef, useState } from 'react'
-import { Activity, ArrowLeft, Cable, Globe, KeyRound, LayoutDashboard, Server, Settings, Smartphone, Users, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowLeft, Cable, CalendarClock, Globe, KeyRound, LayoutDashboard, Server, Settings, Smartphone, Users, type LucideIcon } from 'lucide-react'
 import type { PlatformId } from '@adapters/types'
 import { PaneHeader } from '@/components/layout/PaneHeader'
 import { MobileSyncSettingsPanel } from '@/components/mobile-sync/MobileSyncSettingsPanel'
@@ -21,6 +21,7 @@ import { GeneralSettingsSection } from './GeneralSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
 import { BotConnectionsSection } from './BotConnectionsSection'
 import { OverviewSection } from './OverviewSection'
+import { SchedulesSettingsSection } from './SchedulesSettingsSection'
 import { indexBotsByAccount, useDotStoredMeta } from './PlatformAccountsSection'
 import { ProxyPoolSection, useProxyPool } from './ProxyPoolSection'
 import { isBotConnectionsTab } from './settingsTabs'
@@ -111,6 +112,7 @@ export function SettingsView() {
     { id: 'credential-vault', label: tr('Password Vault'), icon: KeyRound },
     { id: 'mobile-sync', label: tr('Mobile Sync'), icon: Smartphone },
     { id: 'peer-sync', label: tr('Peer Sync'), icon: Users },
+    { id: 'schedules', label: tr('Schedules'), icon: CalendarClock },
     { id: 'proxy-pool', label: tr('Proxy pool'), icon: Server, count: proxyPool.pool.length },
     { id: 'general', label: tr('General & Security'), icon: Settings }
   ]
@@ -227,6 +229,7 @@ export function SettingsView() {
             {settingsTab === 'credential-vault' && <CredentialVaultSettingsPanel />}
             {settingsTab === 'mobile-sync' && <MobileSyncSettingsPanel />}
             {settingsTab === 'peer-sync' && <PeerSyncSettingsPanel />}
+            {settingsTab === 'schedules' && <SchedulesSettingsSection />}
             <ProxyPoolSection
               active={settingsTab === 'proxy-pool'}
               credentialRevision={credentialRevision}

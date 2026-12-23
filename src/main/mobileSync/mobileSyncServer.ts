@@ -20,12 +20,16 @@ import {
   MOBILE_SYNC_DECISIONS_CAPABILITY,
   MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY,
   MOBILE_SYNC_ROOM_CREATE_CAPABILITY,
+  MOBILE_SYNC_SECRET_INPUT_CAPABILITY,
   MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY,
   serverCapabilitiesForMobileClient,
   stripDecisionsFromApprovalList,
   stripDecisionsFromMobileSnapshot,
   stripDecisionsFromMobileSnapshotPatch,
   stripOrcaFromMobileSnapshot,
+  stripSecretInputFromDecisionList,
+  stripSecretInputFromMobileSnapshot,
+  stripSecretInputFromMobileSnapshotPatch,
   validateMobileDecisionDecideInput,
   validateMobileRoomCreateInput,
   type DirectHermesCredential,
@@ -115,6 +119,8 @@ interface ClientSocket {
   supportsRoomCreate: boolean
   /** Advertised `decisions-v1`: receives unified decisions and enriched approval option metadata. */
   supportsDecisions: boolean
+  /** Advertised `secret-input-v1`: receives masked secret-input decision metadata. */
+  supportsSecretInput: boolean
 }
 
 /** Parses a `caps=a,b` query value into a capability set. */
@@ -130,7 +136,7 @@ function parseCapabilities(raw: string | null | undefined): Set<string> {
 /** What a client can decode; decides which snapshot it gets. */
 type ClientView = Pick<
   ClientSocket,
-  'openPlatforms' | 'sessions' | 'supportsOrcaPlatform' | 'supportsRoomCreate' | 'supportsDecisions'
+  'openPlatforms' | 'sessions' | 'supportsOrcaPlatform' | 'supportsRoomCreate' | 'supportsDecisions' | 'supportsSecretInput'
 >
 
 const LEGACY_CLIENT_VIEW: ClientView = {
@@ -138,14 +144,20 @@ const LEGACY_CLIENT_VIEW: ClientView = {
   sessions: false,
   supportsOrcaPlatform: false,
   supportsRoomCreate: false,
-  supportsDecisions: false
+  supportsDecisions: false,
+  supportsSecretInput: false
 }
 
-/** Capabilities from the `caps` query (upstream) plus the X-BotArk-Caps header (GOXF). */
+/**
+ * Capabilities from the `caps` query and the X-BotArk-Capabilities header (upstream) plus the
+ * X-BotArk-Caps header (GOXF).
+ */
 function requestCapabilities(req: IncomingMessage, query: string | null | undefined): Set<string> {
   const caps = parseCapabilities(query)
-  const header = req.headers[MOBILE_CAPS_HEADER]
-  for (const cap of parseCapabilities(Array.isArray(header) ? header.join(',') : header)) caps.add(cap)
+  for (const name of [MOBILE_CAPS_HEADER, 'x-botark-capabilities']) {
+    const header = req.headers[name]
+    for (const cap of parseCapabilities(Array.isArray(header) ? header.join(',') : header)) caps.add(cap)
+  }
   return caps
 }
 
@@ -157,14 +169,17 @@ function clientViewFromCaps(caps: Set<string>): ClientView & { supportsSnapshotP
     supportsSnapshotPatch: caps.has(MOBILE_SYNC_SNAPSHOT_PATCH_CAPABILITY),
     supportsOrcaPlatform: caps.has(MOBILE_SYNC_ORCA_PLATFORM_CAPABILITY),
     supportsRoomCreate: caps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY),
-    supportsDecisions: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY)
+    supportsDecisions: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY),
+    supportsSecretInput: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY) && caps.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
   }
 }
 
 function clientViewKey(view: ClientView): string {
   return `${view.supportsOrcaPlatform ? 'orca' : 'legacy'}:${view.openPlatforms ? 'open' : 'closed'}:${
     view.sessions ? 'sessions' : 'plain'
-  }:${view.supportsRoomCreate ? 'room-create' : 'base'}:${view.supportsDecisions ? 'decisions' : 'no-decisions'}`
+  }:${view.supportsRoomCreate ? 'room-create' : 'base'}:${
+    view.supportsDecisions ? (view.supportsSecretInput ? 'secrets' : 'decisions') : 'no-decisions'
+  }`
 }
 
 interface PendingSend {
@@ -320,10 +335,14 @@ export class MobileSyncServer {
   private readonly decisionRequests = new Map<string, PendingDecision>()
   private readonly inFlightDecisions = new Map<
     string,
-    { optionId: string; promise: Promise<MobileDecisionDecideResult> }
+    { optionId: string; submissionDigest?: string; promise: Promise<MobileDecisionDecideResult> }
   >()
+  /** In-memory negotiated capabilities per deviceId (from /pair, WS caps, or WS hello). */
+  private readonly deviceNegotiatedCaps = new Map<string, Set<string>>()
   private readonly resolvedDecisions = new Map<string, { optionId: string; expiresAt: number }>()
   private readonly knownDecisionIds = new Map<string, number>()
+  /** Metadata-only decisions recently pushed via live events, bridging the snapshot debounce window. */
+  private readonly liveDecisionsById = new Map<string, { decision: MobileSyncedDecision; expiresAt: number }>()
   private readonly options: MobileSyncServerOptions
   private readonly hostLabel: string
   private readonly appVersion: string
@@ -675,8 +694,10 @@ export class MobileSyncServer {
     const cleanId = (deviceId ?? '').trim()
     if (cleanId === '*') {
       this.devices.clear()
+      this.deviceNegotiatedCaps.clear()
     } else if (cleanId) {
       this.devices.delete(cleanId)
+      this.deviceNegotiatedCaps.delete(cleanId)
     }
     for (const [ws, client] of this.sockets) {
       if (cleanId !== '*' && client.deviceId !== cleanId) continue
@@ -764,6 +785,12 @@ export class MobileSyncServer {
     for (const decision of this.latestSnapshot.decisions ?? []) {
       this.knownDecisionIds.set(decision.id, expiresAt)
     }
+    this.rememberLiveDecisions(this.latestSnapshot.decisions ?? [])
+    for (const id of this.liveDecisionsById.keys()) {
+      if ((this.latestSnapshot.decisions ?? []).some((d) => d.id === id)) {
+        this.liveDecisionsById.delete(id)
+      }
+    }
     for (const [accountId, list] of Object.entries(this.latestSnapshot.approvals)) {
       const platformId = this.latestSnapshot.accounts[accountId]?.platformId ?? 'meta-muse'
       for (const approval of list) {
@@ -780,6 +807,26 @@ export class MobileSyncServer {
         this.knownDecisionIds.delete(id)
         if (++removed >= excess) break
       }
+    }
+  }
+
+  private rememberLiveDecisions(decisions: readonly MobileSyncedDecision[]): void {
+    const now = Date.now()
+    const incomingIds = new Set(decisions.map((d) => d.id))
+    for (const [id, entry] of this.liveDecisionsById) {
+      if (entry.expiresAt <= now || !incomingIds.has(id)) this.liveDecisionsById.delete(id)
+    }
+    for (const decision of decisions) {
+      if (decision.status !== 'pending' || this.resolvedDecisions.has(decision.id)) {
+        this.liveDecisionsById.delete(decision.id)
+        continue
+      }
+      this.liveDecisionsById.set(decision.id, { decision, expiresAt: now + RESOLVED_DECISION_TTL_MS })
+    }
+    while (this.liveDecisionsById.size > MAX_DECISION_RECORDS * 2) {
+      const oldest = this.liveDecisionsById.keys().next().value
+      if (oldest === undefined) break
+      this.liveDecisionsById.delete(oldest)
     }
   }
 
@@ -816,6 +863,11 @@ export class MobileSyncServer {
     }
 
     let decision = (this.latestSnapshot.decisions ?? []).find((item) => item.id === decisionId)
+    if (!decision) {
+      const live = this.liveDecisionsById.get(decisionId)
+      if (live && live.expiresAt > now) decision = live.decision
+      else if (live) this.liveDecisionsById.delete(decisionId)
+    }
     if (!decision && fallback?.accountId && fallback.approvalId) {
       const approval = this.latestSnapshot.approvals[fallback.accountId]?.find((a) => a.id === fallback.approvalId)
       if (approval) {
@@ -872,6 +924,20 @@ export class MobileSyncServer {
     return { ok: true, pending: decision }
   }
 
+  private recordDeviceCapabilities(
+    deviceId: string,
+    caps: { supportsDecisions?: boolean; supportsSecretInput?: boolean }
+  ): void {
+    if (!deviceId) return
+    let set = this.deviceNegotiatedCaps.get(deviceId)
+    if (!set) {
+      set = new Set()
+      this.deviceNegotiatedCaps.set(deviceId, set)
+    }
+    if (caps.supportsDecisions) set.add(MOBILE_SYNC_DECISIONS_CAPABILITY)
+    if (caps.supportsDecisions && caps.supportsSecretInput) set.add(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
+  }
+
   private async decideDecision(
     deviceId: string,
     decisionId: string,
@@ -882,12 +948,19 @@ export class MobileSyncServer {
     if (!parsed.ok) {
       return { ok: false, status: 400, code: parsed.code, message: parsed.message }
     }
-    const { optionId, clientRequestId } = parsed
+    const negotiated = this.deviceNegotiatedCaps.get(deviceId)
+    if (!negotiated?.has(MOBILE_SYNC_DECISIONS_CAPABILITY)) {
+      return { ok: false, status: 400, code: 'unavailable', message: 'This device has not negotiated decisions-v1' }
+    }
+    const { optionId, secretValue, secretScope, clientRequestId } = parsed
     const now = Date.now()
     for (const [id, entry] of this.decisionRequests) {
       if (entry.expiresAt <= now) this.decisionRequests.delete(id)
     }
-    const fingerprint = sha256Hex(JSON.stringify([decisionId, optionId]))
+    // Transient in-memory digest only: the plaintext value is never persisted or logged.
+    const submissionDigest =
+      secretValue !== undefined ? sha256Hex(JSON.stringify([optionId, secretValue, secretScope ?? null])) : undefined
+    const fingerprint = sha256Hex(JSON.stringify([decisionId, optionId, secretScope ?? null, submissionDigest ?? null]))
     const key = clientRequestId ? JSON.stringify([deviceId, clientRequestId]) : undefined
     if (key) {
       const previous = this.decisionRequests.get(key)
@@ -900,11 +973,43 @@ export class MobileSyncServer {
 
     const evaluated = this.evaluateDecisionRequest(decisionId, optionId, fallback)
     if (!('pending' in evaluated)) return evaluated
+    const pendingDecision = evaluated.pending
+    const input = pendingDecision.secretInput
+    const isSecretReplace = optionId === 'replace'
+    const isSecretFill = optionId === 'fill' || isSecretReplace
+    if (secretValue !== undefined || secretScope !== undefined || isSecretFill) {
+      if (!input) {
+        return { ok: false, status: 400, code: 'invalid_request', message: 'This decision does not accept a secret value' }
+      }
+      if (!negotiated.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)) {
+        return { ok: false, status: 400, code: 'unavailable', message: 'Update the mobile app to submit secrets securely' }
+      }
+      const validSecretOption = isSecretReplace
+        ? input.kind === 'allow' && input.delivery === 'vault'
+        : optionId === 'fill' && input.kind === 'fill'
+      if (!validSecretOption) {
+        return { ok: false, status: 400, code: 'invalid_request', message: 'Secret value is only valid for fill or replace submissions' }
+      }
+      if (secretValue === undefined) {
+        return { ok: false, status: 400, code: 'invalid_request', message: 'Secret value is required' }
+      }
+      if (secretScope !== undefined && (isSecretReplace || !input.allowsScope)) {
+        return { ok: false, status: 400, code: 'invalid_request', message: 'This secret request does not accept a scope' }
+      }
+    }
+    if (input && optionId !== 'cancel' && optionId !== input.kind && !(input.kind === 'allow' && isSecretReplace)) {
+      return { ok: false, status: 400, code: 'invalid_option', message: 'Option is not valid for this secret request' }
+    }
+    if (input?.locked && optionId !== 'cancel') {
+      return { ok: false, status: 503, code: 'unavailable', message: 'The DS Bot secrets store is locked' }
+    }
+    if (input?.readOnly) {
+      return { ok: false, status: 503, code: 'unavailable', message: 'DS Bot is currently read-only' }
+    }
     const dispatch = this.options.onDecideDecision
     if (!dispatch) {
       return { ok: false, status: 503, code: 'unavailable', message: 'Desktop is unavailable' }
     }
-    const pendingDecision = evaluated.pending
     const command: MobileDecisionDecideCommand = {
       deviceId,
       decisionId,
@@ -914,6 +1019,8 @@ export class MobileSyncServer {
         : {}),
       ...(pendingDecision.platformId ? { platformId: pendingDecision.platformId } : {}),
       optionId,
+      ...(isSecretFill && secretValue !== undefined ? { secretValue } : {}),
+      ...(isSecretFill && secretScope !== undefined ? { secretScope } : {}),
       ...(clientRequestId !== undefined ? { clientRequestId } : {})
     }
 
@@ -939,16 +1046,16 @@ export class MobileSyncServer {
       return created
     }
 
-    // Per-decision lock across devices and requestIds: coalesce same-option submissions
-    // onto the active dispatch, and reject conflicting options immediately with 409.
+    // Per-decision lock across devices and requestIds: coalesce identical submissions
+    // (same option and, for secret fills, same transient digest) and reject conflicts with 409.
     const inFlight = this.inFlightDecisions.get(decisionId)
     if (inFlight) {
-      if (inFlight.optionId !== optionId) {
+      if (inFlight.optionId !== optionId || inFlight.submissionDigest !== submissionDigest) {
         return {
           ok: false,
           status: 409,
           code: 'already_resolved',
-          message: 'Decision is already being resolved with another option'
+          message: 'Decision is already being resolved with another submission'
         }
       }
       if (!key) return inFlight.promise
@@ -966,7 +1073,11 @@ export class MobileSyncServer {
           if (result.ok) this.rememberResolvedDecision(decisionId, optionId)
           return result
         })
-      this.inFlightDecisions.set(decisionId, { optionId, promise })
+      this.inFlightDecisions.set(decisionId, {
+        optionId,
+        ...(submissionDigest !== undefined ? { submissionDigest } : {}),
+        promise
+      })
       const cleanup = () => {
         if (this.inFlightDecisions.get(decisionId)?.promise === promise) {
           this.inFlightDecisions.delete(decisionId)
@@ -1003,25 +1114,28 @@ export class MobileSyncServer {
   private filterSnapshotForClient(
     source: MobileWorkspaceSnapshot,
     supportsOrcaPlatform: boolean,
-    supportsDecisions: boolean
+    supportsDecisions: boolean,
+    supportsSecretInput = false
   ): MobileWorkspaceSnapshot {
-    if (supportsOrcaPlatform && supportsDecisions) return source
-    const kind = `${supportsOrcaPlatform ? 'orca' : 'no-orca'}:${supportsDecisions ? 'decisions' : 'legacy'}`
+    if (supportsOrcaPlatform && supportsDecisions && supportsSecretInput) return source
+    const kind = `${supportsOrcaPlatform ? 'orca' : 'no-orca'}:${supportsDecisions ? (supportsSecretInput ? 'secrets' : 'decisions') : 'legacy'}`
     const cached = this.filteredSnapshotCache.get(kind)
     if (cached?.source === source) return cached.filtered
     let filtered = supportsOrcaPlatform ? source : stripOrcaFromMobileSnapshot(source)
     if (!supportsDecisions) filtered = stripDecisionsFromMobileSnapshot(filtered)
+    else if (!supportsSecretInput) filtered = stripSecretInputFromMobileSnapshot(filtered)
     this.filteredSnapshotCache.set(kind, { source, filtered })
     return filtered
   }
 
   /**
-   * The snapshot a client can decode: Orca only with `orca-platform-v1` and decisions only with
-   * `decisions-v1` (upstream, cached in filterSnapshotForClient); gemini/external only with
-   * `open-platforms` and #94 widgets only with `sessions-widgets` (GOXF).
+   * The snapshot a client can decode: Orca only with `orca-platform-v1`, decisions only with
+   * `decisions-v1` and secret-input metadata only with `secret-input-v1` (upstream, cached in
+   * filterSnapshotForClient); gemini/external only with `open-platforms` and #94 widgets only
+   * with `sessions-widgets` (GOXF).
    */
   private snapshotForClient(view: ClientView, source: MobileWorkspaceSnapshot = this.latestSnapshot): MobileWorkspaceSnapshot {
-    let snapshot = this.filterSnapshotForClient(source, view.supportsOrcaPlatform, view.supportsDecisions)
+    let snapshot = this.filterSnapshotForClient(source, view.supportsOrcaPlatform, view.supportsDecisions, view.supportsSecretInput)
     if (!view.openPlatforms) snapshot = legacyMobileSnapshot(snapshot)
     return view.sessions ? this.sessions.decorate(snapshot) : withoutSessionsWidgets(snapshot)
   }
@@ -1044,16 +1158,17 @@ export class MobileSyncServer {
       // snapshot: a patch could reintroduce Orca bots/accounts/messages
       // their closed platform enum cannot decode.
       if (client.supportsSnapshotPatch && client.supportsOrcaPlatform && patch) {
-        const kind = client.supportsDecisions ? 'patch:decisions' : 'patch:legacy'
+        const kind = client.supportsDecisions ? (client.supportsSecretInput ? 'patch:secrets' : 'patch:decisions') : 'patch:legacy'
         let patchEncoded = encodedByClientKind.get(kind)
         if (patchEncoded === undefined) {
-          const outgoing = client.supportsDecisions ? patch : stripDecisionsFromMobileSnapshotPatch(patch)
+          const basePatch = client.supportsDecisions ? patch : stripDecisionsFromMobileSnapshotPatch(patch)
+          const outgoing = client.supportsSecretInput ? basePatch : stripSecretInputFromMobileSnapshotPatch(basePatch)
           patchEncoded = { text: JSON.stringify({ type: 'snapshot_patch', patch: outgoing }) }
           encodedByClientKind.set(kind, patchEncoded)
         }
         this.sendWs(ws, patchEncoded)
       } else {
-        // clientViewKey covers orca / open-platforms / sessions / room-create / decisions.
+        // clientViewKey covers orca / open-platforms / sessions / room-create / decisions / secret input.
         const kind = `${clientViewKey(client)}:${client.supportsSnapshotPatch ? 'versioned' : 'plain'}`
         let encoded = encodedByClientKind.get(kind)
         if (encoded === undefined) {
@@ -1119,17 +1234,21 @@ export class MobileSyncServer {
 
   private filterLiveDecisions(
     decisions: readonly MobileSyncedDecision[],
-    supportsOrcaPlatform: boolean
+    supportsOrcaPlatform: boolean,
+    supportsSecretInput = true
   ): MobileSyncedDecision[] {
-    if (supportsOrcaPlatform) return decisions as MobileSyncedDecision[]
-    return decisions.filter((decision) => {
-      if (decision.accountId && this.isOrcaAccount(decision.accountId)) return false
-      if (decision.botId && this.isOrcaBot(decision.botId)) return false
-      return decision.source === 'internal' || decision.platformId !== 'orca'
-    })
+    const orcaFiltered = supportsOrcaPlatform
+      ? (decisions as MobileSyncedDecision[])
+      : decisions.filter((decision) => {
+          if (decision.accountId && this.isOrcaAccount(decision.accountId)) return false
+          if (decision.botId && this.isOrcaBot(decision.botId)) return false
+          return decision.source === 'internal' || decision.platformId !== 'orca'
+        })
+    return supportsSecretInput ? orcaFiltered : stripSecretInputFromDecisionList(orcaFiltered)
   }
 
   broadcastLiveEvent(event: MobileBridgeLiveEvent): void {
+    if (event.type === 'decisions') this.rememberLiveDecisions(event.decisions)
     const encodedByKind = new Map<string, OutboundFrame>()
     let orcaEvent: boolean | undefined
     for (const [ws, client] of this.sockets) {
@@ -1160,11 +1279,14 @@ export class MobileSyncServer {
         this.sendWs(ws, encoded)
         continue
       }
-      if (event.type === 'snapshot_patch' && !client.supportsDecisions) {
-        let encoded = encodedByKind.get('patch:legacy')
+      if (event.type === 'snapshot_patch' && (!client.supportsDecisions || !client.supportsSecretInput)) {
+        const patchKind = !client.supportsDecisions ? 'patch:legacy' : 'patch:no-secrets'
+        let encoded = encodedByKind.get(patchKind)
         if (encoded === undefined) {
-          encoded = { text: JSON.stringify({ ...event, patch: stripDecisionsFromMobileSnapshotPatch(event.patch) }) }
-          encodedByKind.set('patch:legacy', encoded)
+          const basePatch = client.supportsDecisions ? event.patch : stripDecisionsFromMobileSnapshotPatch(event.patch)
+          const outgoing = client.supportsSecretInput ? basePatch : stripSecretInputFromMobileSnapshotPatch(basePatch)
+          encoded = { text: JSON.stringify({ ...event, patch: outgoing }) }
+          encodedByKind.set(patchKind, encoded)
         }
         this.sendWs(ws, encoded)
         continue
@@ -1179,10 +1301,17 @@ export class MobileSyncServer {
         continue
       }
       if (event.type === 'decisions') {
-        const kind = client.supportsOrcaPlatform ? 'decisions:orca' : 'decisions:no-orca'
+        const kind = `${client.supportsOrcaPlatform ? 'decisions:orca' : 'decisions:no-orca'}:${
+          client.supportsSecretInput ? 'secrets' : 'no-secrets'
+        }`
         let encoded = encodedByKind.get(kind)
         if (encoded === undefined) {
-          encoded = { text: JSON.stringify({ ...event, decisions: this.filterLiveDecisions(event.decisions, client.supportsOrcaPlatform) }) }
+          encoded = {
+            text: JSON.stringify({
+              ...event,
+              decisions: this.filterLiveDecisions(event.decisions, client.supportsOrcaPlatform, client.supportsSecretInput)
+            })
+          }
           encodedByKind.set(kind, encoded)
         }
         this.sendWs(ws, encoded)
@@ -1215,8 +1344,10 @@ export class MobileSyncServer {
       supportsSnapshotPatch: Boolean(view.supportsSnapshotPatch) && view.openPlatforms && view.sessions,
       supportsOrcaPlatform: Boolean(view.supportsOrcaPlatform),
       supportsRoomCreate: Boolean(view.supportsRoomCreate),
-      supportsDecisions: Boolean(view.supportsDecisions)
+      supportsDecisions: Boolean(view.supportsDecisions),
+      supportsSecretInput: Boolean(view.supportsDecisions && view.supportsSecretInput)
     }
+    this.recordDeviceCapabilities(deviceId, client)
     ws.on('error', () => this.dropSocket(ws))
     ws.on('close', () => {
       if (!this.sockets.delete(ws)) return
@@ -1272,6 +1403,15 @@ export class MobileSyncServer {
             client.supportsDecisions = true
             upgraded = true
           }
+          if (
+            client.supportsDecisions &&
+            msg.capabilities.includes(MOBILE_SYNC_SECRET_INPUT_CAPABILITY) &&
+            !client.supportsSecretInput
+          ) {
+            client.supportsSecretInput = true
+            upgraded = true
+          }
+          if (upgraded) this.recordDeviceCapabilities(client.deviceId, client)
           if (upgraded && client.ready) {
             this.sendWs(ws, { text: this.encodeSnapshotForClient(client) })
           }
@@ -1487,9 +1627,14 @@ export class MobileSyncServer {
             if (typeof cap === 'string') pairCaps.add(cap.trim())
           }
         }
+        this.recordDeviceCapabilities(deviceId, {
+          supportsDecisions: pairCaps.has(MOBILE_SYNC_DECISIONS_CAPABILITY),
+          supportsSecretInput: pairCaps.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
+        })
         const serverCaps = serverCapabilitiesForMobileClient({
           supportsRoomCreate: pairCaps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY),
-          supportsDecisions: pairCaps.has(MOBILE_SYNC_DECISIONS_CAPABILITY)
+          supportsDecisions: pairCaps.has(MOBILE_SYNC_DECISIONS_CAPABILITY),
+          supportsSecretInput: pairCaps.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
         })
         sendJson(res, 200, {
           ok: true,
@@ -1514,11 +1659,17 @@ export class MobileSyncServer {
       if (method === 'GET' && pathname === '/api/mobile/v1/snapshot') {
         await this.options.refreshSnapshot?.()
         if (this.devices.has(device.deviceId)) {
-          // Caps from `?caps=` (upstream) and the X-BotArk-Caps header (GOXF); none = safe filtered default.
+          // Caps from `?caps=` (upstream), the X-BotArk-Capabilities header (upstream) and the
+          // X-BotArk-Caps header (GOXF); none = safe filtered default.
           const caps = requestCapabilities(req, searchParams.get('caps'))
+          this.recordDeviceCapabilities(device.deviceId, {
+            supportsDecisions: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY),
+            supportsSecretInput: caps.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
+          })
           const serverCaps = serverCapabilitiesForMobileClient({
             supportsRoomCreate: caps.has(MOBILE_SYNC_ROOM_CREATE_CAPABILITY),
-            supportsDecisions: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY)
+            supportsDecisions: caps.has(MOBILE_SYNC_DECISIONS_CAPABILITY),
+            supportsSecretInput: caps.has(MOBILE_SYNC_SECRET_INPUT_CAPABILITY)
           })
           sendJson(res, 200, {
             ok: true,

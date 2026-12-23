@@ -5,6 +5,7 @@ import type { MuseMainEvent } from '@shared/ipc'
 import { useBotStore } from '@/store/botStore'
 import type { Bot, BotAccount } from '@/types'
 import { deriveRoomTasks } from '@/workspace/roomTasks'
+import * as roomModel from './model'
 import type { CollabRoom, RoomMember } from './model'
 import { flushRoomPersistence, stopRoom, submitBrief, useRooms } from './roomStore'
 
@@ -336,5 +337,155 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     expect(finalRoom.finalId).toBe(posts[0]!.id)
     expect(harkSend).not.toHaveBeenCalled()
     expect(finalRoom.messages.filter((m) => m.authorBotId === 'bot_hark')).toEqual([])
+  })
+
+  it('slices the [FINAL] bubble by its cleaned length so earlier bubbles survive intact', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Checking the file now', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAll done.   \n', createdAt: 2 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse check the file')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    // The raw tail bubble is longer than its cleaned form (trailing spaces);
+    // slicing by the raw length used to chop "now" down to "n".
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nChecking the file now\n\nAll done.',
+      final: true
+    })
+  })
+
+  it('keeps earlier bubbles and never leaks raw protocol tags from a salvaged [FINAL] bubble', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Short preface', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAnswer<event-ref task_id="t1" event_id="e1" />', createdAt: 2 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse answer')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nShort preface\n\nAnswer',
+      final: true
+    })
+    expect(posts[0]!.text).not.toContain('<event-ref')
+  })
+
+  it('honors [FINAL] when a protocol-only bubble trails the final bubble', async () => {
+    const { room } = setupMuseRoom({
+      museSend: async (msg, emit) => {
+        msg.onAccepted?.()
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_1', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: 'Checking the file now', createdAt: 1 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_2', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '[FINAL]\nAll done.', createdAt: 2 }
+        })
+        emit({
+          type: 'message',
+          message: { id: 'muse_bubble_3', conversationId: msg.conversationId, accountId: msg.accountId, sessionId: 'sess_muse', text: '<event-ref task_id="t1" event_id="e1" />', createdAt: 3 }
+        })
+      }
+    })
+
+    await submitBrief(room.id, '@Muse check the file')
+    const posts = useRooms.getState().rooms[0]!.messages.filter((m) => m.authorBotId === 'bot_muse')
+    expect(posts).toHaveLength(1)
+    // The trailing bubble is raw-nonblank but cleans to '', so the raw tail
+    // must not hide the [FINAL] marker on the real last bubble.
+    expect(posts[0]).toMatchObject({
+      text: '[FINAL]\n\nChecking the file now\n\nAll done.',
+      final: true
+    })
+    expect(posts[0]!.text).not.toContain('<event-ref')
+  })
+
+  it('cleans 300 live-preview stream deltas of a growing 35 KB markdown reply byte-for-byte via the fast path', async () => {
+    const parts: string[] = []
+    for (let i = 0; i < 80; i++) {
+      parts.push(
+        `## Section ${i}: Architecture & Protocol Review`,
+        '',
+        `This paragraph reviews **adapter ${i}** with \`inlineCode(${i})\`, a [reference](https://example.com/doc/${i}), and ~~deprecated~~ notes.`,
+        '',
+        `- [x] Verify envelope framing for session ${i}`,
+        `- [ ] Check reconnect backoff and timeout handling`,
+        '',
+        '```ts',
+        `export function checkSession${i}(id: string): boolean {`,
+        `  return id.length > 0 && id.startsWith('sess_${i}')`,
+        `}`,
+        '```',
+        ''
+      )
+    }
+    const full = parts.join('\n').trim()
+    const pending = deferred<SendReceipt>()
+    let request: OutgoingMessage | undefined
+    const { room, emitMuseStream } = setupMuseRoom({
+      museSend: async (msg) => {
+        request = msg
+        msg.onAccepted?.()
+        return pending.promise
+      }
+    })
+    const cleanSpy = vi.spyOn(roomModel, 'cleanRoomReplyText')
+
+    const run = submitBrief(room.id, '@Muse review this')
+    await vi.waitFor(() => expect(request).toBeDefined())
+    const send = request!
+
+    for (let i = 1; i <= 20; i++) {
+      emitMuseStream({
+        type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
+        sessionId: 'sess_muse', messageId: 'muse_native_live', text: full.slice(0, i * 200), done: false
+      })
+    }
+
+    const frames = 300
+    const expected: string[] = []
+    const outputs: Array<string | undefined> = []
+    for (let i = 1; i <= frames; i++) {
+      const text = full.slice(0, Math.ceil((full.length * i) / frames))
+      expect(roomModel.canFastPathCleanRoomReplyText(text)).toBe(true)
+      expected.push(text.trim())
+      emitMuseStream({
+        type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
+        sessionId: 'sess_muse', messageId: 'muse_native_live', text, done: false
+      })
+      outputs.push(useRooms.getState().liveReplies[room.id]?.text)
+    }
+
+    expect(outputs).toEqual(expected)
+    expect(useRooms.getState().liveReplies[room.id]?.text).toBe(full)
+    expect(cleanSpy).toHaveBeenCalledTimes(20 + frames)
+    // Production-mode timing budgets live in scripts/bench/room-reply-clean.bench.test.ts
+    // (run by scripts/bench/compare.mjs); wall-clock or ratio budgets flake under
+    // parallel Vitest workers on shared CI runners, so unit tests stay deterministic.
+
+    stopRoom(room.id)
+    pending.resolve({ messageId: 'out_1', acceptedAt: Date.now(), sessionId: 'sess_muse' })
+    await run
   })
 })

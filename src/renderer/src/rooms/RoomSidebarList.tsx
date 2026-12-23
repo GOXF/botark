@@ -1,13 +1,15 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { roomDisplayTitle } from './roomTitle'
 import { memo, useMemo, useRef, useState } from 'react'
-import { ChevronRight, MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, Palette, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import { ArkExportDocSvg, ArkRelayOrbSvg } from '@/components/ui/ArkGlyphs'
 import { Button } from '@/components/ui/Button'
 import { BotRow } from '@/components/sidebar/BotList'
 import { AddRoomMembersDialog } from './AddRoomMembersDialog'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
+// Upstream #265: the room's own appearance (photo / character).
+import { RoomAvatarEditorDialog } from './RoomAvatarEditorDialog'
 import { Dialog } from '@/components/ui/Dialog'
 import { TextInput } from '@/components/ui/Field'
 import { InlineEdit } from '@/components/ui/InlineEdit'
@@ -18,7 +20,9 @@ import {
   MenuSeparator,
   MenuTrigger
 } from '@/components/ui/Menu'
-import { BotListItem } from '@/components/sidebar/BotListItem'
+import { BotListItem, formatShortTime } from '@/components/sidebar/BotListItem'
+import type { SidebarRowLayout } from '@/components/sidebar/SidebarRow'
+import { UnreadBadge } from '@/components/ui/Status'
 import { cn } from '@/lib/cn'
 import { useT } from '@/lib/i18n'
 import { moveBetweenBotRows } from '@/lib/rowNavigation'
@@ -26,10 +30,19 @@ import { getBotStatus, lastMessage } from '@/lib/selectors'
 import { groupChatSidebarBots } from '@/lib/sidebarSections'
 import { useBotStore } from '@/store/botStore'
 import type { Bot } from '@/types'
-import { isGlobalAdmin, stripFinalPrefix, type CollabRoom } from './model'
+import { isGlobalAdmin, isHumanRoomMessage, roomMediaPreview, stripFinalPrefix, type CollabRoom } from './model'
 import { exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import { applyDropOnRoom, isRoomDropDrag, showRoomDndNotice, useRoomDndNotice } from './roomDnd'
-import { deleteRoom, renameRoom, togglePinRoom, useRooms } from './roomStore'
+import {
+  deleteRoom,
+  markRoomRead,
+  renameRoom,
+  resetRoomAppearance,
+  setRoomAvatar,
+  setRoomCharacter,
+  togglePinRoom,
+  useRooms
+} from './roomStore'
 
 export { NEW_ROOM_ID }
 
@@ -64,7 +77,7 @@ function useRoomDropTarget(roomId: string) {
   }
 }
 
-function RoomDndNotice() {
+export function RoomDndNotice() {
   const notice = useRoomDndNotice((s) => s.notice)
   if (!notice) return null
   return (
@@ -84,16 +97,26 @@ function RoomDndNotice() {
 function openSidebarRoom(id: string) {
   const { settingsOpen, setSettingsOpen, selectBot } = useBotStore.getState()
   if (settingsOpen) setSettingsOpen(false)
+  // Upstream #265: opening a room clears its unread count.
+  markRoomRead(id)
   selectBot(id)
 }
 
-const RoomSidebarItem = memo(function RoomSidebarItem({
+/**
+ * GOXF group-chat row (expandable member sessions, 添加成员, 新需求 tag), with upstream #265's
+ * unread badge, last-message preview / time, room appearance and two-step delete. `layout` is
+ * upstream's prop name; 'collapsed' is GOXF's `compact`.
+ */
+export const RoomSidebarItem = memo(function RoomSidebarItem({
   room,
-  compact = false
+  compact: compactProp = false,
+  layout
 }: {
   room: CollabRoom
   compact?: boolean
+  layout?: SidebarRowLayout
 }) {
+  const compact = compactProp || layout === 'collapsed'
   useDesktopLocale()
   const t = useT()
   const selected = useBotStore((s) => s.selectedBotId === room.id && !s.settingsOpen && !s.canvasOpen)
@@ -102,17 +125,28 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
   const [menuOpen, setMenuOpen] = useState(false)
   const [adding, setAdding] = useState(false)
   const [expanded, setExpanded] = useState(true)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
   const rowRef = useRef<HTMLButtonElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const drop = useRoomDropTarget(room.id)
   const lastMsg = room.messages.at(-1)
+  // Upstream #265: a message that is only files or references still previews ("📎 名称" / "[Image] x.png"),
+  // and the person's own message reads 「你：…」.
+  const lastText = lastMsg ? stripFinalPrefix(lastMsg.text).replace(/\s+/g, ' ').trim() : ''
+  const lastBody =
+    lastText ||
+    (lastMsg?.references?.length ? `📎 ${lastMsg.references[0]!.label}` : '') ||
+    (lastMsg?.media?.length ? roomMediaPreview(lastMsg.media) : '')
   const subtitle = speaker
     ? `@${speaker}…`
     : room.finalId
       ? desktopCopy("已定稿", "Finalized")
-      : lastMsg
-        ? stripFinalPrefix(lastMsg.text).replace(/\s+/g, ' ').trim()
+      : lastMsg && lastBody
+        ? (isHumanRoomMessage(lastMsg) ? t('You: {text}', { text: lastBody }) : lastBody)
         : desktopCopy("{0} 位成员", "{0} Members", [(room.members.length)])
+  const timeLabel = !speaker && lastMsg?.createdAt ? formatShortTime(lastMsg.createdAt) : ''
+  const unread = room.unread ?? 0
 
   return (
     <div
@@ -172,10 +206,22 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
             selected && compact && 'ring-1 ring-line-strong'
           )}
         >
-          <RoomAvatarCluster members={room.members} speaking={Boolean(speaker)} size="md" ringClassName="ring-canvas" />
+          <RoomAvatarCluster
+            members={room.members}
+            speaking={Boolean(speaker)}
+            size="md"
+            ringClassName="ring-canvas"
+            seed={room.id}
+            avatar={room.avatar}
+            avatarShape={room.avatarShape}
+            avatarColor={room.avatarColor}
+          />
           {compact ? (
             <>
               {room.pinned && <Pin aria-hidden className="absolute top-0.5 left-0.5 size-3 text-ink-muted" />}
+              {unread > 0 && !speaker && (
+                <UnreadBadge count={unread} max={9} className="absolute -top-1 -right-1" />
+              )}
               {speaker && (
                 <span
                   aria-hidden
@@ -193,24 +239,36 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
                 {room.handoffUnread && (
                   <span className="shrink-0 rounded-full bg-accent-50 px-1.5 text-[10.5px] leading-4 font-medium text-accent-600">新需求</span>
                 )}
-              </span>
-              <span
-                className={cn(
-                  'block truncate text-[11.5px] leading-4',
-                  speaker
-                    ? 'shimmer-text font-medium'
-                    : room.finalId
-                      ? 'text-status-online-ink'
-                      : 'text-ink-muted'
+                {timeLabel && (
+                  <span className="ml-auto shrink-0 pl-1 text-[11px] leading-4 text-ink-muted tabular-nums">{timeLabel}</span>
                 )}
-              >
-                {subtitle}
+              </span>
+              <span className="flex items-center gap-1">
+                <span
+                  className={cn(
+                    'block min-w-0 flex-1 truncate text-[11.5px] leading-4',
+                    speaker
+                      ? 'shimmer-text font-medium'
+                      : room.finalId
+                        ? 'text-status-online-ink'
+                        : 'text-ink-muted'
+                  )}
+                >
+                  {subtitle}
+                </span>
+                {unread > 0 && <UnreadBadge count={unread} className="shrink-0" />}
               </span>
             </span>
           )}
         </button>
         {!renaming && (
-          <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+          <Menu
+            open={menuOpen}
+            onOpenChange={(open) => {
+              setMenuOpen(open)
+              if (!open) setConfirmDelete(false)
+            }}
+          >
             <MenuTrigger
               aria-label={t('Actions for {name}', { name: roomDisplayTitle(room) })}
               className={cn(
@@ -233,6 +291,9 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
               <MenuItem onSelect={() => setRenaming(true)}>
                 <Pencil aria-hidden /> {t('Rename')}
               </MenuItem>
+              <MenuItem onSelect={() => setAvatarEditorOpen(true)}>
+                <Palette aria-hidden /> {t('Room appearance')}
+              </MenuItem>
               <MenuItem
                 disabled={room.messages.length === 0}
                 onSelect={() => exportRoomMarkdownFile(room)}
@@ -240,8 +301,20 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
                 <ArkExportDocSvg /> {desktopCopy("导出 Markdown", "Export Markdown")}
               </MenuItem>
               <MenuSeparator />
-              <MenuItem danger onSelect={() => deleteRoom(room.id)}>
-                <Trash2 aria-hidden /> {t('Delete')}
+              <MenuItem
+                danger
+                className={cn(confirmDelete && 'bg-status-error/10 data-[highlighted]:bg-status-error/15')}
+                onSelect={(event) => {
+                  // Upstream #265: delete takes a second click.
+                  if (!confirmDelete) {
+                    event.preventDefault()
+                    setConfirmDelete(true)
+                    return
+                  }
+                  deleteRoom(room.id)
+                }}
+              >
+                <Trash2 aria-hidden /> {confirmDelete ? t('Click again to delete') : t('Delete')}
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -257,6 +330,23 @@ const RoomSidebarItem = memo(function RoomSidebarItem({
 
 
       <AddRoomMembersDialog roomId={room.id} open={adding} onOpenChange={setAdding} />
+      <RoomAvatarEditorDialog
+        open={avatarEditorOpen}
+        onOpenChange={setAvatarEditorOpen}
+        seed={room.id}
+        value={{ avatar: room.avatar, avatarShape: room.avatarShape, avatarColor: room.avatarColor }}
+        onChange={(next) => {
+          if (!next.avatar && !next.avatarShape && !next.avatarColor) {
+            resetRoomAppearance(room.id)
+            return
+          }
+          if (next.avatar) setRoomAvatar(room.id, next.avatar)
+          else {
+            setRoomAvatar(room.id, undefined)
+            setRoomCharacter(room.id, { shape: next.avatarShape, color: next.avatarColor })
+          }
+        }}
+      />
       {compact && (
         <Dialog
           open={renaming}

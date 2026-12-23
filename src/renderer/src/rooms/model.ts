@@ -1,4 +1,5 @@
 import type { AttachmentMeta, MuseMediaPart, MuseOptionWidget, MuseRichWidget, MuseToolCall, PlatformId } from '@adapters/types'
+import type { ChatMediaPart } from '@/types'
 import { createId } from '@shared/id'
 import { isToolRequest } from './toolRequests'
 import { attachmentLabel } from './roomAttachments'
@@ -90,6 +91,8 @@ export interface RoomMessage {
   privateTo?: string
   /** Platform message ID of a forwarded spontaneous bot post, used for per-room dedupe. */
   sourceMessageId?: string
+  /** Local schedule ID when this human brief was sent by a scheduled automation. */
+  scheduleId?: string
   createdAt?: number
   /** Requirement handed over from another group's [FINAL]; points back to it. */
   handoff?: { roomId: string; messageId: string }
@@ -143,6 +146,12 @@ export interface CollabRoom {
   id: string
   title: string
   pinned?: boolean
+  /** Local unread bot replies since the room was last opened. */
+  unread?: number
+  /** Optional local room appearance (photo or Grok Bot character). */
+  avatar?: string
+  avatarShape?: string
+  avatarColor?: string
   members: RoomMember[]
   messages: RoomMessage[]
   mode: 'manual' | 'auto'
@@ -440,6 +449,24 @@ function messageWithReferences(message: RoomMessage, text = message.text): strin
     ...mediaTags(message),
     ...(message.references ?? []).map((ref) => `[Reference: ${ref.label}]\n${ref.text}`)
   ].join('\n\n')
+}
+
+/** Human-readable label for media-only room messages, matching sidebar previews. */
+export function roomMediaPreview(media: readonly ChatMediaPart[] | undefined): string {
+  const first = media?.[0]
+  if (!first) return ''
+  const path = first.path || ''
+  const rawName = first.name?.trim() ||
+    (!/^data:/i.test(path) ? path.split(/[\\/]/).filter(Boolean).at(-1)?.split(/[?#]/)[0] : '') ||
+    ''
+  const mime = (first.mimeType || '').toLowerCase()
+  const isVideo = mime.startsWith('video/') || /^data:video\//i.test(path) ||
+    /\.(mp4|m4v|webm|mov|mkv|avi)(?:[?#].*)?$/i.test(rawName || path)
+  const isImage = first.kind === 'image' || mime.startsWith('image/') || /^data:image\//i.test(path) ||
+    /\.(png|jpe?g|gif|webp|svg|avif|bmp)(?:[?#].*)?$/i.test(rawName || path)
+  if (isImage) return rawName ? `[Image] ${rawName}` : '[Image]'
+  if (isVideo) return rawName ? `[Video] ${rawName}` : '[Video]'
+  return rawName ? `📎 ${rawName}` : '📎 Attachment'
 }
 
 export function isHumanRoomMessage(message: RoomMessage): boolean {
@@ -801,6 +828,356 @@ export function isFinal(text: string): boolean {
 
 export function stripFinalPrefix(text: string): string {
   return text.replace(/^\s*\[FINAL\]\s*/i, '')
+}
+
+const PROTOCOL_TAG_NAMES = new Set(['event-ref', 'elicitation', 'elicitationsgroup'])
+const PROTOCOL_TAG_CANDIDATE_RE = /<\/?(?:event-ref|elicitationsgroup|elicitation)(?=[\s/>]|$)/i
+const PROSE_STOP_RE = /[<`~\r\n]/g
+const ELICITATIONS_CLOSE_TAG = '</elicitationsgroup'
+
+function isTagNameChar(ch: string): boolean {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '-'
+}
+
+/** Case-insensitive search for a lowercase ASCII needle; -1 when absent. */
+function indexOfAsciiCI(text: string, needle: string, from: number): number {
+  const lastStart = text.length - needle.length
+  for (let i = Math.max(0, from); i <= lastStart; i++) {
+    let match = true
+    for (let j = 0; j < needle.length; j++) {
+      let code = text.charCodeAt(i + j)
+      if (code >= 65 && code <= 90) code += 32
+      if (code !== needle.charCodeAt(j)) { match = false; break }
+    }
+    if (match) return i
+  }
+  return -1
+}
+
+/**
+ * True when `raw` has no protocol-tag candidate, no CR, and no 3+ newline run,
+ * so `cleanRoomReplyText` can return `raw.trim()` directly without scanning
+ * code spans and fences. Tag candidates or blank-line runs inside code
+ * conservatively return false so the code-aware scanner can verify context.
+ */
+export function canFastPathCleanRoomReplyText(raw: string): boolean {
+  return raw.length === 0 ||
+    (!PROTOCOL_TAG_CANDIDATE_RE.test(raw) && !raw.includes('\r') && !raw.includes('\n\n\n'))
+}
+
+/**
+ * Cleans one room reply bubble for display: strips protocol-only tags
+ * (<event-ref>, <Elicitation>, <ElicitationsGroup>) and collapses runs of 3+
+ * newlines to one blank line. Fenced code blocks and inline code spans are
+ * copied verbatim — tag-like text and blank lines inside code are content,
+ * not protocol.
+ *
+ * Implemented as a single linear scan. A tag only counts when its closing '>'
+ * appears before any '<' or newline, so an unclosed streamed tag can never
+ * trigger the quadratic backtracking the previous regex implementation
+ * suffered from (it re-ran over the full accumulated buffer on every stream
+ * delta and froze the renderer on large unclosed tags).
+ *
+ * publishLiveReply calls this on the full accumulated buffer on every stream
+ * delta, so inputs accepted by `canFastPathCleanRoomReplyText` return
+ * raw.trim() directly instead of rebuilding every character.
+ */
+export function cleanRoomReplyText(raw: string): string {
+  if (canFastPathCleanRoomReplyText(raw)) {
+    return raw.trim()
+  }
+  const n = raw.length
+  let out = ''
+  let pendingNewlines = 0
+  // One failed search for a closing </ElicitationsGroup proves every later
+  // search would fail too, so it is never repeated.
+  let groupCloseMissing = false
+
+  const flushNewlines = () => {
+    if (pendingNewlines > 0) {
+      out += pendingNewlines >= 2 ? '\n\n' : '\n'
+      pendingNewlines = 0
+    }
+  }
+  // Set when the previously emitted character was '\r': a following '\n' is
+  // the second half of the same CRLF newline, not another line break.
+  // Tracked across calls so a CRLF split between two chunks counts once
+  // (without it, CRLF blank lines never collapse).
+  let lastWasCR = false
+  const emitProse = (s: string) => {
+    let runStart = 0
+    for (let k = 0; k < s.length; k++) {
+      const code = s.charCodeAt(k)
+      if (code !== 10 && code !== 13) continue
+      if (k > runStart) {
+        lastWasCR = false
+        flushNewlines()
+        out += s.slice(runStart, k)
+      }
+      if (code === 13) {
+        pendingNewlines++
+        lastWasCR = true
+      } else {
+        if (!lastWasCR) pendingNewlines++
+        lastWasCR = false
+      }
+      runStart = k + 1
+    }
+    if (runStart < s.length) {
+      lastWasCR = false
+      flushNewlines()
+      out += runStart === 0 ? s : s.slice(runStart)
+    }
+  }
+  // Single SIMD-assisted pass over plain prose (no intermediate slice per span):
+  // copies non-newline runs in bulk and folds CR/LF runs up to the next '<', '`', or '~'.
+  const emitPlainProse = (start: number): number => {
+    let runStart = start
+    PROSE_STOP_RE.lastIndex = raw[start] === '~' ? start + 1 : start
+    for (;;) {
+      const match = PROSE_STOP_RE.exec(raw)
+      if (!match) {
+        if (runStart < n) {
+          lastWasCR = false
+          flushNewlines()
+          out += runStart === 0 ? raw : raw.slice(runStart)
+        }
+        return n
+      }
+      const idx = match.index
+      const code = match[0].charCodeAt(0)
+      if (code !== 10 && code !== 13) {
+        if (runStart < idx) {
+          lastWasCR = false
+          flushNewlines()
+          out += raw.slice(runStart, idx)
+        }
+        return idx
+      }
+      if (idx > runStart) {
+        lastWasCR = false
+        flushNewlines()
+        out += raw.slice(runStart, idx)
+      }
+      if (code === 13) {
+        pendingNewlines++
+        lastWasCR = true
+      } else {
+        if (!lastWasCR) pendingNewlines++
+        lastWasCR = false
+      }
+      runStart = idx + 1
+    }
+  }
+  const emitCode = (s: string) => {
+    flushNewlines()
+    out += s
+  }
+  const atLineStart = (i: number): boolean => {
+    for (let j = i - 1; j >= 0; j--) {
+      const ch = raw[j]!
+      if (ch === '\n') return true
+      if (ch !== ' ' && ch !== '\t' && ch !== '\r') return false
+    }
+    return true
+  }
+  // Length of the run of `ch` starting at `i`.
+  const runLength = (i: number, ch: string): number => {
+    let run = 0
+    while (i + run < n && raw[i + run] === ch) run++
+    return run
+  }
+  // Position of the blank line that ends the paragraph containing `from`
+  // (or the end of the text when there is none). A blank line here is a
+  // '\n' followed only by spaces/tabs/'\r' and then another '\n' or the end
+  // of the text — the same stop condition the inline-span search uses.
+  const paragraphEnd = (from: number): number => {
+    let j = from
+    while (j < n) {
+      if (raw[j] === '\n') {
+        let k = j + 1
+        while (k < n && (raw[k] === ' ' || raw[k] === '\t' || raw[k] === '\r')) k++
+        if (k >= n || raw[k] === '\n') return j
+      }
+      j++
+    }
+    return n
+  }
+  // Backtick runs of the paragraph currently being scanned, indexed by run
+  // length (values are sorted run-start positions). Built lazily by the
+  // first inline-span search in a paragraph and reused until the scan moves
+  // past that paragraph's end.
+  let spanParaEnd = -1
+  let spanRuns: Map<number, number[]> | null = null
+
+  let i = 0
+  while (i < n) {
+    const ch = raw[i]!
+
+    if ((ch === '`' || ch === '~') && atLineStart(i)) {
+      const run = runLength(i, ch)
+      if (run >= 3) {
+        // A backtick run closed again on the same line (```code```) is an
+        // inline span, not a fence opening.
+        let sameLineClose = false
+        if (ch === '`') {
+          const lineEnd = raw.indexOf('\n', i)
+          const rest = lineEnd === -1 ? raw.slice(i + run) : raw.slice(i + run, lineEnd)
+          for (let q = 0; q < rest.length; q++) {
+            if (rest[q] !== '`') continue
+            let r = 0
+            while (q + r < rest.length && rest[q + r] === '`') r++
+            if (r === run) { sameLineClose = true; break }
+            q += r - 1
+          }
+        }
+        if (!sameLineClose) {
+          // Fenced block: copy verbatim through the closing fence line, or to
+          // the end of the text when the fence is never closed.
+          let end = n
+          let p = raw.indexOf('\n', i)
+          p = p === -1 ? n : p + 1
+          while (p < n) {
+            const nl = raw.indexOf('\n', p)
+            const lineEnd = nl === -1 ? n : nl
+            let q = p
+            while (q < lineEnd && (raw[q] === ' ' || raw[q] === '\t')) q++
+            let r = 0
+            while (q + r < lineEnd && raw[q + r] === ch) r++
+            const restBlank = raw.slice(q + r, lineEnd).trim() === ''
+            if (r >= run && restBlank) { end = lineEnd; break }
+            if (nl === -1) break
+            p = nl + 1
+          }
+          emitCode(raw.slice(i, end))
+          i = end
+          continue
+        }
+      }
+    }
+
+    if (ch === '`') {
+      const run = runLength(i, '`')
+      // Inline code span: the closing run is the next run of exactly `run`
+      // backticks before a blank line. The paragraph's runs are indexed
+      // once and reused by every later search in that paragraph — a fresh
+      // rescan per run is O(N^1.5) on text like "`".repeat(r) + "x" for
+      // r = 1..K with no blank line, where every distinct run length fails
+      // its search over the whole remainder.
+      if (spanRuns === null || i >= spanParaEnd) {
+        spanParaEnd = paragraphEnd(i)
+        spanRuns = new Map()
+        let p = i
+        while (p < spanParaEnd) {
+          if (raw[p] === '`') {
+            const len = runLength(p, '`')
+            const starts = spanRuns.get(len)
+            if (starts) starts.push(p)
+            else spanRuns.set(len, [p])
+            p += len
+          } else p++
+        }
+      }
+      let close = -1
+      const starts = spanRuns.get(run)
+      if (starts) {
+        let lo = 0
+        let hi = starts.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (starts[mid]! <= i) lo = mid + 1
+          else hi = mid
+        }
+        if (lo < starts.length) close = starts[lo]!
+      }
+      if (close !== -1) {
+        emitCode(raw.slice(i, close + run))
+        i = close + run
+      } else {
+        emitProse(raw.slice(i, i + run))
+        i += run
+      }
+      continue
+    }
+
+    if (ch === '<') {
+      let j = i + 1
+      let closingTag = false
+      if (raw[j] === '/') { closingTag = true; j++ }
+      const nameStart = j
+      while (j < n && isTagNameChar(raw[j]!)) j++
+      const name = raw.slice(nameStart, j).toLowerCase()
+      const boundary = j >= n || raw[j] === '>' || raw[j] === '/' || raw[j] === ' ' ||
+        raw[j] === '\t' || raw[j] === '\r' || raw[j] === '\n'
+      if (PROTOCOL_TAG_NAMES.has(name) && boundary) {
+        // The tag must end at the first '>' before any '<' or newline;
+        // otherwise it is unclosed streamed text, kept literally.
+        let k = j
+        while (k < n && raw[k] !== '>' && raw[k] !== '<' && raw[k] !== '\n') k++
+        if (k < n && raw[k] === '>') {
+          const tagText = raw.slice(i, k + 1)
+          const selfClosing = raw[k - 1] === '/'
+          if (name === 'elicitationsgroup' && !closingTag && !selfClosing && !groupCloseMissing) {
+            const msgStart = indexOfAsciiCI(tagText, 'message="', 0)
+            const valStart = msgStart === -1 ? -1 : msgStart + 'message="'.length
+            const valEnd = valStart === -1 ? -1 : tagText.indexOf('"', valStart)
+            if (valEnd !== -1) {
+              // The closing tag obeys the same bound as opening tags: the
+              // name must end at a boundary and its '>' must appear before
+              // any '<' or newline. (An unbounded indexOf('>') jumped
+              // across newlines and deleted prose, and a missing '>' left
+              // groupCloseMissing unset so every later group re-ran the
+              // search — quadratic during streaming.) Candidates failing
+              // the bound are skipped; reaching the end without a valid
+              // closing tag sets groupCloseMissing, since no later group
+              // can close either.
+              let closeGt = -1
+              let bodyEnd = -1
+              let searchFrom = k + 1
+              while (!groupCloseMissing) {
+                const closeIdx = indexOfAsciiCI(raw, ELICITATIONS_CLOSE_TAG, searchFrom)
+                if (closeIdx === -1) { groupCloseMissing = true; break }
+                const afterName = closeIdx + ELICITATIONS_CLOSE_TAG.length
+                if (afterName < n && isTagNameChar(raw[afterName]!)) { searchFrom = afterName; continue }
+                let g = afterName
+                while (g < n && raw[g] !== '>' && raw[g] !== '<' && raw[g] !== '\n') g++
+                if (g < n && raw[g] === '>') { closeGt = g; bodyEnd = closeIdx; break }
+                searchFrom = afterName
+              }
+              if (closeGt !== -1) {
+                const body = raw.slice(k + 1, bodyEnd)
+                const labels: string[] = []
+                let lp = 0
+                for (;;) {
+                  const li = indexOfAsciiCI(body, 'label="', lp)
+                  if (li === -1) break
+                  const lvStart = li + 'label="'.length
+                  const lvEnd = body.indexOf('"', lvStart)
+                  if (lvEnd === -1) break
+                  labels.push(`- ${body.slice(lvStart, lvEnd)}`)
+                  lp = lvEnd + 1
+                }
+                emitProse(`\n${tagText.slice(valStart, valEnd)}${labels.length ? '\n' + labels.join('\n') : ''}\n`)
+                i = closeGt + 1
+                continue
+              }
+            }
+          }
+          // event-ref / Elicitation / stray ElicitationsGroup tags — and a
+          // group whose message or closing tag is unusable — drop just the tag.
+          i = k + 1
+          continue
+        }
+      }
+      emitProse('<')
+      i++
+      continue
+    }
+
+    i = emitPlainProse(i)
+  }
+  flushNewlines()
+  return out.trim()
 }
 
 export function roomMarkdown(room: CollabRoom, finalId = room.finalId): string {

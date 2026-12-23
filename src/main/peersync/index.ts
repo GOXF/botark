@@ -1,6 +1,6 @@
 /**
  * PeerSync: local identity, invite tokens, the paired-peer store, and direct
- * LAN/Tailscale human DMs and signed group rooms. Bot dispatch is a later layer.
+ * LAN/Tailscale human DMs, signed group rooms, and owner-approved bot replies.
  */
 export { PeerSyncError, isPeerSyncError } from './errors'
 export type { PeerSyncErrorCode } from './errors'
@@ -42,6 +42,9 @@ export {
 export type { CreateInviteOptions, InviteReplayGuardOptions, PeerInvite } from './invite'
 
 export { PEER_STORE_FILE_NAME, PEER_STORE_MAX, PeerStore } from './peer-store'
+export { OpaqueRelay } from './relay/server'
+export { normalizeRelayUrl, resolveRelayUrl } from './relay/url'
+export { RELAY_CONFIG_FILE_NAME, RelayConfigStore } from './relay-config'
 export type {
   AddPeerInput,
   PairFromInviteOptions,

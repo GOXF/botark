@@ -19,8 +19,11 @@ import { useHarkQuotaWatch } from '@/lib/harkQuota'
 import { useHarkWork } from '@/services/harkWork'
 import type { Bot, BotActivity, ChatMessage } from '@/types'
 import { t } from '@/lib/i18n'
+import type { SidebarRowLayout } from './SidebarRow'
 
-export type BotRowLayout = 'expanded' | 'pinned' | 'collapsed'
+// Upstream #265 moved the row shell to ./SidebarRow (rooms and peer rooms use it); GOXF keeps its own bot row
+// (格N, Hark 后台工作/额度/休眠, 双击改名), sharing only the layout type.
+export type BotRowLayout = SidebarRowLayout
 
 interface BotListItemProps {
   bot: Bot

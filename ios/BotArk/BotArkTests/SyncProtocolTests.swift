@@ -10,27 +10,41 @@ final class SyncProtocolTests: XCTestCase {
 
         let english = try localization("en")
         let chinese = try localization("zh-Hans")
+        let korean = try localization("ko")
         XCTAssertEqual(english.localizedString(forKey: "Scan to Pair", value: nil, table: nil), "Scan to Pair")
         XCTAssertEqual(chinese.localizedString(forKey: "Scan to Pair", value: nil, table: nil), "扫码配对")
+        XCTAssertEqual(korean.localizedString(forKey: "Scan to Pair", value: nil, table: nil), "스캔하여 페어링")
+        XCTAssertEqual(korean.localizedString(forKey: "Rooms", value: nil, table: nil), "대화방")
+        XCTAssertEqual(korean.localizedString(forKey: "Decision Inbox", value: nil, table: nil), "결정 보관함")
 
         let format = chinese.localizedString(forKey: "Agents Imported: %lld", value: nil, table: nil)
         XCTAssertEqual(String.localizedStringWithFormat(format, 4), "已导入 4 个智能体")
+        let koreanFormat = korean.localizedString(forKey: "Agents Imported: %lld", value: nil, table: nil)
+        XCTAssertEqual(String.localizedStringWithFormat(koreanFormat, 4), "에이전트 4개를 가져왔어요")
         XCTAssertEqual(
             chinese.localizedString(forKey: "NSCameraUsageDescription", value: nil, table: "InfoPlist"),
             "扫描 BotArk 电脑端二维码以配对设备。"
+        )
+        XCTAssertEqual(
+            korean.localizedString(forKey: "NSCameraUsageDescription", value: nil, table: "InfoPlist"),
+            "컴퓨터의 BotArk에서 QR 코드를 스캔해 이 기기를 페어링해요."
         )
     }
 
     func testStandaloneGroupFollowsLanguageWithoutRenamingUserGroups() throws {
         let en = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle.main.path(forResource: "en", ofType: "lproj"))))
         let zh = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle.main.path(forResource: "zh-Hans", ofType: "lproj"))))
-        for savedName in ["Personal Agents", "个人智能体"] {
+        let ko = try XCTUnwrap(Bundle(path: XCTUnwrap(Bundle.main.path(forResource: "ko", ofType: "lproj"))))
+        for savedName in ["Personal Agents", "个人智能体", "개인 에이전트"] {
             let saved = SyncedGroup(id: SyncedGroup.standaloneDefault.id, name: savedName)
             XCTAssertEqual(saved.displayName(in: en), "Personal Agents")
             XCTAssertEqual(saved.displayName(in: zh), "个人智能体")
+            XCTAssertEqual(saved.displayName(in: ko), "개인 에이전트")
         }
         XCTAssertEqual(SyncedGroup(id: "desktop-group", name: "Personal Agents").displayName(in: zh), "Personal Agents")
         XCTAssertEqual(SyncedGroup(id: SyncedGroup.standaloneDefault.id, name: "My team").displayName(in: zh), "My team")
+        XCTAssertEqual(SyncedGroup(id: "desktop-group", name: "Personal Agents").displayName(in: ko), "Personal Agents")
+        XCTAssertEqual(SyncedGroup(id: SyncedGroup.standaloneDefault.id, name: "My team").displayName(in: ko), "My team")
     }
 
     func testDesktopSnapshotReconcilesOptimisticSendByID() {
@@ -715,5 +729,103 @@ final class SyncProtocolTests: XCTestCase {
         XCTAssertTrue(store.decidingDecisionIds.contains(decision.id))
         XCTAssertNil(store.decisionFeedback[decision.id])
         store.wipeAllLocalData()
+    }
+
+    func testDsBotSecretDecisionMetadataAndWriteOnlyRequest() throws {
+        let json = """
+        {
+          "id": "ds-bot-secret:acc-1:req-1",
+          "source": "ds-bot-secret",
+          "accountId": "acc-1",
+          "platformId": "ds-bot",
+          "approvalId": "req-1",
+          "title": "Chief needs NAS_PASSWORD",
+          "createdAt": 1000,
+          "status": "pending",
+          "options": [
+            {"id": "fill", "label": "Save", "style": "primary"},
+            {"id": "cancel", "label": "Cancel", "style": "danger"}
+          ],
+          "secretInput": {
+            "requestId": "req-1",
+            "name": "NAS_PASSWORD",
+            "kind": "fill",
+            "delivery": "vault",
+            "botName": "Chief",
+            "purpose": "Unlock NAS",
+            "minLength": 4,
+            "allowsScope": true
+          }
+        }
+        """
+        let decision = try JSONDecoder().decode(SyncedDecision.self, from: Data(json.utf8))
+        XCTAssertEqual(decision.platform, .dsBot)
+        XCTAssertEqual(decision.sourceBadge, "DS Bot")
+        XCTAssertEqual(decision.secretInput?.name, "NAS_PASSWORD")
+        XCTAssertEqual(decision.secretInput?.allowsScope, true)
+        XCTAssertEqual(PlatformId.dsBot.assetImageName, "PlatformDsBot")
+
+        let snapshot = WorkspaceSnapshot(
+            version: 1, updatedAtMs: 1000, hostName: "PC", selectedBotId: nil,
+            groups: [], bots: [], accounts: [:], messages: [:], approvals: [:],
+            decisions: [decision]
+        )
+        let snapshotData = try JSONEncoder().encode(snapshot)
+        XCTAssertFalse(String(data: snapshotData, encoding: .utf8)!.contains("WriteOnlyCanary"))
+
+        let request = DecideDecisionRequest(
+            optionId: "fill", clientRequestId: "ios_req_1", secretValue: "WriteOnlyCanary!123", secretScope: "bot"
+        )
+        let body = try JSONEncoder().encode(request)
+        let decodedBody = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        XCTAssertEqual(decodedBody?["optionId"] as? String, "fill")
+        XCTAssertEqual(decodedBody?["secretScope"] as? String, "bot")
+        XCTAssertEqual(decodedBody?["secretValue"] as? String, "WriteOnlyCanary!123")
+        XCTAssertTrue(DesktopBridgeClient.syncCapabilities.contains("secret-input-v1"))
+    }
+
+    @MainActor
+    func testSecretInputCapabilityGateAndReadOnlyMetadata() throws {
+        let json = """
+        {
+          "id": "ds-bot-secret:acc_ds:r1",
+          "source": "ds-bot-secret",
+          "accountId": "acc_ds",
+          "platformId": "ds-bot",
+          "title": "Chief needs KEY",
+          "createdAt": 1,
+          "status": "pending",
+          "options": [{"id": "fill", "label": "Save"}, {"id": "cancel", "label": "Cancel"}],
+          "secretInput": {
+            "requestId": "r1", "name": "KEY", "kind": "fill", "delivery": "vault",
+            "botName": "Chief", "minLength": 4, "allowsScope": true, "readOnly": true
+          }
+        }
+        """
+        let decision = try JSONDecoder().decode(SyncedDecision.self, from: Data(json.utf8))
+        XCTAssertEqual(decision.secretInput?.readOnly, true)
+
+        let store = BotArkStore()
+        store.wipeAllLocalData()
+        store.connectionState = .connected(hostName: "Mac", activeHost: "127.0.0.1")
+        store.desktopCapabilities = ["decisions-v1"]
+        XCTAssertFalse(store.supportsSecretInput)
+        store.desktopCapabilities = ["decisions-v1", "secret-input-v1"]
+        XCTAssertTrue(store.supportsSecretInput)
+        store.connectionState = .offline(hostName: "Mac")
+        XCTAssertFalse(store.supportsSecretInput)
+        store.wipeAllLocalData()
+
+        let lockedMeta = decision.secretInput!
+        lockedMeta = SyncedDecisionSecretInput(
+            requestId: lockedMeta.requestId, name: lockedMeta.name, kind: lockedMeta.kind,
+            delivery: lockedMeta.delivery, botName: lockedMeta.botName,
+            minLength: lockedMeta.minLength, allowsScope: lockedMeta.allowsScope,
+            locked: true, readOnly: false
+        )
+        XCTAssertTrue(lockedMeta.canCancel)
+        XCTAssertFalse(lockedMeta.canFillOrAllow)
+        XCTAssertTrue(decision.secretInput!.canFillOrAllow)
+        XCTAssertFalse(decision.secretInput!.canCancel)
     }
 }

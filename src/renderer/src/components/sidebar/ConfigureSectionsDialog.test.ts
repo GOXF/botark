@@ -393,6 +393,7 @@ describe('ConfigureSectionsDialog', () => {
     expect(useBotStore.getState().groups[0]!.name).toBe('Alpha')
   })
 
+  // GOXF: platform group chats live under 协作, not in sections (upstream #265 counts them; GOXF keeps #230).
   it('counts only workspace-visible bots in each section', async () => {
     const base = {
       emoji: '🤖',
