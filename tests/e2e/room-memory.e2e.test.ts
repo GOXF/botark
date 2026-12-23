@@ -98,6 +98,13 @@ function createAgent(
   }
 }
 
+/** GOXF: updateRoomConfig drops the default preset, so pin it on the room directly (as the unit tests do). */
+function withDefaultPromptBudget(roomId: string) {
+  useRooms.setState((s) => ({
+    rooms: s.rooms.map((r) => (r.id === roomId ? { ...r, promptBudget: { preset: 'default' as const } } : r))
+  }))
+}
+
 const bigCode = (tag: string) => `\`\`\`ts\nexport const ${tag} = ${'`'.repeat(0)}1;\n\`\`\`\n`.repeat(120)
 
 describe('Issue #238 E2E: bounded per-room memory & sliding prompt window', () => {
@@ -172,7 +179,8 @@ describe('Issue #238 E2E: bounded per-room memory & sliding prompt window', () =
     // Hark has no preset sessionId: it gets a plain assistant frame and relies on room memory past 20 messages.
     const hark = createAgent('hark', 'Hark', (msg, turn) => {
       if (turn >= 6) {
-        return '@Muse plain frame retained all early decisions and artifacts.'
+        // GOXF #17：成员与自己已发过的正文一字不差的气泡会被当成旧气泡丢掉（防重读），所以每轮带上轮次。
+        return `@Muse plain frame retained all early decisions and artifacts (round ${turn}).`
       }
       return `@Muse plain check ${turn} complete.\n\n${bigCode(`hark${turn}`)}`
     })
@@ -191,6 +199,8 @@ describe('Issue #238 E2E: bounded per-room memory & sliding prompt window', () =
     })
 
     const room = addRoom('Room Memory E2E', ['muse', 'dot', 'hark'], 'auto', 24)
+    // GOXF：未设 promptBudget 时只注入置顶笔记，不注入自动记忆正文；这里显式给默认预算，测上游 #238 的注入行为。
+    withDefaultPromptBudget(room.id)
     await submitBrief(room.id, '@Muse audit the room memory rollout', {
       references: [{ label: 'docs/rollout-plan.md', text: 'Rollout must preserve all six locales and routing markers.' }]
     })
@@ -296,7 +306,12 @@ describe('Issue #238 E2E: bounded per-room memory & sliding prompt window', () =
       let createRoomListener: ((cmd: MobileRoomCreateCommand) => MobileRoomCreateResult) | undefined
       server = new MobileSyncServer({
         defaultPort: 0,
-        onCreateRoom: async (cmd) => createRoomListener?.(cmd) ?? { ok: false, status: 503, code: 'unavailable', message: 'no renderer' },
+        // GOXF：未设 promptBudget 时不注入自动记忆正文；手机建群后立刻给默认预算，测上游 #238 的注入行为。
+        onCreateRoom: async (cmd) => {
+          const res = createRoomListener?.(cmd) ?? { ok: false, status: 503, code: 'unavailable', message: 'no renderer' }
+          if (res.ok && 'roomId' in res && res.roomId) withDefaultPromptBudget(res.roomId)
+          return res
+        },
         refreshSnapshot: async () => { stateListener?.({ ...server!.getState(), snapshotRequestId: 'refresh' }) },
         onStateChange: (st) => stateListener?.(st)
       })
@@ -329,14 +344,15 @@ describe('Issue #238 E2E: bounded per-room memory & sliding prompt window', () =
       const pair = parsePairingUri(started.pairUri!)!
       const base = `http://127.0.0.1:${started.port}`
 
-      const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`, {
+      // GOXF：增量补丁（snapshot-patch-v1）只发给同时声明 open-platforms + sessions-widgets 的手机端（GOXF 手机能力串并集）。
+      const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pairToken: pair.token, deviceName: 'Memory Phone', deviceModel: 'iPhone' })
       })
       const paired = (await pairRes.json()) as { deviceToken: string }
 
-      const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`)
+      const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`)
       let phoneSnapshot: MobileWorkspaceSnapshot | undefined
       let revision = 0
       try {

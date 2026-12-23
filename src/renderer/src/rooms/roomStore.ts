@@ -1926,11 +1926,31 @@ async function memberReply(
     if (refusesRoomFrame(member.platform)) {
       // Hark refuses another app's tool protocol: upstream's plain-language frame (in turnPrompt)
       // plus the hardened workspace portal it can reach with its own web tools.
-      const portal = await openWorkspacePortal(room.id)
+      // Upstream: a slow or failing workspace step never blocks the turn (bounded, falls back to no portal).
+      const portal = await boundedRoomStep(
+        openWorkspacePortal(room.id),
+        signal,
+        timeouts.prepMs,
+        `@${member.name} 工作区准备超时`
+      ).catch((err) => {
+        if (signal.aborted) throw err
+        return ''
+      })
       if (portal) prompt += portal
     } else if (!stage) {
       const hub = getBridge()?.workspace
-      const workspace = hub ? await hub.manage(room.id, { op: 'status' }) : undefined
+      // Upstream: bounded by prepMs and non-fatal — an unbound / unavailable workspace just adds no tools.
+      const workspace = hub
+        ? await boundedRoomStep(
+            (async () => hub.manage(room.id, { op: 'status' }))(),
+            signal,
+            timeouts.prepMs,
+            `@${member.name} 工作区准备超时`
+          ).catch((err) => {
+            if (signal.aborted) throw err
+            return undefined
+          })
+        : undefined
       // GOXF #78: names the source (folder or 「SSH：host:/root」) and its tools; nothing when unbound.
       prompt += toolProtocolBlock(workspace)
     }

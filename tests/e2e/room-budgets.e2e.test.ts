@@ -227,14 +227,16 @@ describe('Issue #249 E2E: configurable room prompt budgets & round-limit continu
     let server: MobileSyncServer | undefined
     try {
       let totalTurns = 0
+      // GOXF：上限卡片（roundCaps）计数时首句（回复用户的那一句）不计入，limit=2 第一段跑 3 句、
+      // 每次「继续」再跑 2 句；为保留上游「两次续跑后结束」的意图，结束句从第 5 句调到第 7 句。
       const grok = createAgent('grok', () => {
         totalTurns++
-        if (totalTurns >= 5) return '[FINAL]\nMobile continuation complete.'
+        if (totalTurns >= 7) return '[FINAL]\nMobile continuation complete.'
         return `[DECISION] Mobile turn ${totalTurns} settled.\n@Muse continue.\n\n${bigCode(`g${totalTurns}`)}`
       }, { sessionId: 'grok-mobile-sess' })
       const muse = createAgent('meta-muse', () => {
         totalTurns++
-        if (totalTurns >= 5) return '[FINAL]\nMobile continuation complete.'
+        if (totalTurns >= 7) return '[FINAL]\nMobile continuation complete.'
         return `[DECISION] Mobile turn ${totalTurns} reviewed.\n@Grok continue.\n\n${bigCode(`m${totalTurns}`)}`
       }, { sessionId: 'muse-mobile-sess' })
       vi.spyOn(adapterRegistry, 'list').mockReturnValue([grok, muse])
@@ -284,14 +286,15 @@ describe('Issue #249 E2E: configurable room prompt budgets & round-limit continu
       const pair = parsePairingUri(started.pairUri!)!
       const base = `http://127.0.0.1:${started.port}`
 
-      const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`, {
+      // GOXF：增量补丁（snapshot-patch-v1）只发给同时声明 open-platforms + sessions-widgets 的手机端（GOXF 手机能力串并集）。
+      const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pairToken: pair.token, deviceName: 'Budget Phone', deviceModel: 'iPhone' })
       })
       const paired = (await pairRes.json()) as { deviceToken: string }
 
-      const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`)
+      const ws = new WebSocket(`ws://127.0.0.1:${started.port}/api/mobile/v1/ws?token=${encodeURIComponent(paired.deviceToken)}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`)
       let phoneSnapshot: MobileWorkspaceSnapshot | undefined
       const listeners: Array<() => void> = []
       ws.on('message', (raw) => {
@@ -342,11 +345,15 @@ describe('Issue #249 E2E: configurable room prompt budgets & round-limit continu
         updateRoomConfig(roomId, { promptBudget: { preset: 'large' } })
 
         await roomRunFinished(roomId)
-        await waitFor(() => Boolean(phoneSnapshot?.rooms?.find((r) => r.id === roomId)?.error), 'round limit pause')
+        // GOXF #69：到上限出「继续 / 调高并继续」卡片（roundCaps），不写错误行，所以等卡片出现且手机端房间已停。
+        await waitFor(
+          () => Boolean(useRooms.getState().roundCaps[roomId]) && phoneSnapshot?.rooms?.find((r) => r.id === roomId)?.running === false,
+          'round limit pause'
+        )
 
         const paused = useRooms.getState().rooms.find((r) => r.id === roomId)!
-        expect(totalTurns).toBe(2)
-        expect(useRooms.getState().roundLimitPauses[roomId]?.pending.map((p) => p.botId)).toEqual(['grok'])
+        expect(totalTurns).toBe(3)
+        expect(useRooms.getState().roundLimitPauses[roomId]?.pending.map((p) => p.botId)).toEqual(['muse'])
         const syncedPaused = phoneSnapshot?.rooms?.find((r) => r.id === roomId)
         expect(syncedPaused?.promptBudget).toEqual({ preset: 'large' })
         expect(syncedPaused?.running).toBe(false)
@@ -360,10 +367,10 @@ describe('Issue #249 E2E: configurable room prompt budgets & round-limit continu
         const grokCursorBefore = paused.members.find((m) => m.botId === 'grok')!.cursor
         expect(grokCursorBefore).toBeGreaterThan(0)
 
-        // First continuation runs rounds 3–4 and pauses again; second finishes at round 5.
+        // GOXF: first continuation runs turns 4–5 and pauses again; second finishes at turn 7.
         const cont1 = continueRoom(roomId)
         await cont1
-        expect(totalTurns).toBe(4)
+        expect(totalTurns).toBe(5)
         expect(useRooms.getState().roundLimitPauses[roomId]).toBeDefined()
 
         const cont2 = continueRoom(roomId)
@@ -371,7 +378,7 @@ describe('Issue #249 E2E: configurable room prompt budgets & round-limit continu
         await cont2
 
         const finished = useRooms.getState().rooms.find((r) => r.id === roomId)!
-        expect(totalTurns).toBe(5)
+        expect(totalTurns).toBe(7)
         expect(finished.brief).toBe(briefBefore)
         expect(finished.messages.filter((m) => !m.authorBotId && m.author === 'User')).toHaveLength(1)
         expect(finished.members.find((m) => m.botId === 'grok')?.sessionId).toBe('grok-mobile-sess')

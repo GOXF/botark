@@ -323,7 +323,8 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
 
     await importProxyPool('http://127.0.0.1:8001\nhttp://127.0.0.1:8002\nhttp://127.0.0.1:8003\nhttp://127.0.0.1:8004')
     const plan = planPoolAssignment(
-      [{ id: 's1' }, { id: 's2' }, { id: 's3' }, { id: 's4' }],
+      // GOXF 代理池一个代理可挂多个账号（assignedAccountIds 数组，GX 代理池按账号分配），夹具需带空数组。
+      [{ id: 's1', assignedAccountIds: [] }, { id: 's2', assignedAccountIds: [] }, { id: 's3', assignedAccountIds: [] }, { id: 's4', assignedAccountIds: [] }],
       poolRes.assignableIds
     )
     const assignedSlots = plan.assigned.map((a) => a.slot.id)
@@ -432,16 +433,17 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
   })
 
   it('E2E-T2-A1-02: Proxy Pool Exhaustion & Single-Slot Release', () => {
-    const slots = [{ id: 'slot-1' }, { id: 'slot-2' }]
-    const first = planPoolAssignment(slots, ['a1', 'a2', 'a3', 'a4'], (id) => id === 'a2')
+    // GOXF：代理池为 N 账号/代理（assignedAccountIds），「耗尽」只在设了每代理上限时发生，这里用上限 1 复现上游 1 对 1 语义。
+    const slots = [{ id: 'slot-1', assignedAccountIds: [] as string[] }, { id: 'slot-2', assignedAccountIds: [] as string[] }]
+    const first = planPoolAssignment(slots, ['a1', 'a2', 'a3', 'a4'], (id) => id === 'a2', 1)
     expect(first.assigned.map((x) => [x.accountId, x.slot.id])).toEqual([
       ['a1', 'slot-1'],
       ['a2', 'slot-2']
     ])
 
     const released = releasePoolSlot(first.pool, 'a1')
-    expect(released.find((s) => s.id === 'slot-1')?.assignedAccountId).toBeUndefined()
-    expect(released.find((s) => s.id === 'slot-2')?.assignedAccountId).toBe('a2')
+    expect(released.find((s) => s.id === 'slot-1')?.assignedAccountIds).toEqual([])
+    expect(released.find((s) => s.id === 'slot-2')?.assignedAccountIds).toEqual(['a2'])
   })
 
   it('E2E-T2-A1-03: Fail-Closed Proxy on Corrupt Ciphertext / Keychain Denial', async () => {
@@ -608,7 +610,8 @@ describe('Area 1: Account Login Trust, Online Sync & Multi-Account Isolation', (
       expect(updated?.status).toBe('online')
       expect(updated?.statusDetail).toBeUndefined()
       expect(callOrder).toEqual(['setProxy', 'loadURL'])
-      expect(ses.setProxyCalls.at(-1)).toEqual({ proxyRules: 'socks5://127.0.0.1:7890', proxyBypassRules: '<local>' })
+      // GOXF（GX 代理池·按账号网络模式）：分区代理显式带 mode: 'fixed_servers'。
+      expect(ses.setProxyCalls.at(-1)).toEqual({ mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:7890', proxyBypassRules: '<local>' })
     } finally {
       stopBridge()
       await cancelDotLogin(accountId)

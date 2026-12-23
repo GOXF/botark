@@ -751,7 +751,8 @@ describe('Area 3: Group Creation, Conversation & Single-Bot Remove/Move', () => 
     const rSix = addRoom('Dst6', ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'], 'auto', 4)
 
     expect(moveMemberToRoom!(rThree.id, 'B7', rThree.id).ok).toBe(false) // same room
-    expect(moveMemberToRoom!(rThree.id, 'B7', rSix.id).ok).toBe(false) // target max-6
+    // GOXF 已取消群成员 6 人上限（260c26d4「remove 6-member cap, keep min 2」），移入满 6 人的群应成功。
+    expect(moveMemberToRoom!(rThree.id, 'B7', rSix.id).ok).toBe(true)
     expect(moveMemberToRoom!(rThree.id, 'B1', rTwo.id).ok).toBe(false) // duplicate bot in target
     expect(moveMemberToRoom!(rTwo.id, 'B2', rThree.id).ok).toBe(true)
     expect(moveMemberToRoom!(rTwo.id, 'B1', rThree.id).ok).toBe(false)

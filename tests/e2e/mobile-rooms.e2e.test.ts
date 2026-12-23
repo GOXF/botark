@@ -309,7 +309,8 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
     const pair = parsePairingUri(started.pairUri!)!
     const base = `http://127.0.0.1:${started.port}`
 
-    const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`, {
+    // GOXF：增量补丁（snapshot-patch-v1）只发给同时声明 open-platforms + sessions-widgets 的手机端（GOXF 手机能力串并集）。
+    const pairRes = await fetch(`${base}/api/mobile/v1/pair?caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pairToken: pair.token, deviceName: 'Test Android', deviceModel: 'Android' })
@@ -354,7 +355,7 @@ describe('Mobile collaboration rooms continuation (Issue #110)', () => {
         return env.type === 'snapshot' && Boolean(env.snapshot)
       })
 
-      ws = new WebSocket(`${wsUrl}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1`)
+      ws = new WebSocket(`${wsUrl}&caps=orca-platform-v1,room-create-v1,snapshot-patch-v1,open-platforms,sessions-widgets`)
       const patchWs = ws
       await waitForMessage(patchWs, (raw) => {
         const env = JSON.parse(String(raw)) as {

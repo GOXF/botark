@@ -408,7 +408,9 @@ describe('E2E: scheduled room briefs (repeated failure + ACK)', () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
 
     expect(useSchedulesStore.getState().history[id]!.map((r) => r.status)).toEqual(['error', 'error'])
-    expect(MockNotification.instances.every((n) => n.options.title.startsWith('Schedule failed'))).toBe(true)
+    // GOXF 默认中文界面（GX-019）：标题是「定时任务失败：…」，英文界面是「Schedule failed: …」，两者都不是成功提示。
+    expect(MockNotification.instances.length).toBeGreaterThan(0)
+    expect(MockNotification.instances.every((n) => /^(Schedule failed|定时任务失败)/.test(n.options.title))).toBe(true)
   })
 
   it('sends ackRun and tags scheduled room briefs with scheduleId when accepted', async () => {
