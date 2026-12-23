@@ -1809,16 +1809,7 @@ async function memberReply(
     const settled = parts.filter((part) => !isTransientReply(part))
     // Upstream #254: each bubble loses its protocol-only tags (<event-ref>, <Elicitation…>) before joining.
     const cleaned = settled.map(cleanRoomReplyText).filter((part) => part !== '')
-    const joined = joinReplyParts(cleaned, postedBodies(roomById(room.id)?.messages ?? [], member.botId))
-    // GOXF 静默：整条只有 [[NO_REPLY]] 不算「没收到回复」；夹带的标记去掉后照常发。
-    const quiet = isQuietReply(joined) && !media.length && widgets.empty
-    const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
-    if (!text && !media.length && widgets.empty) return { empty: true as const, unfinished: settled.length < parts.length }
     const received = [...incoming.values()]
-    const rotated = requestedSessionId
-      ? received.findLast((m) => m.sessionId && m.sessionId !== requestedSessionId)?.sessionId
-      : undefined
-    const finalSessionId = rotated || resolvedSessionId || sessionId
     // Upstream #89 / #237: a Grok or Muse [FINAL] in its own last bubble still ends the round, keeping the bubbles before it.
     // Upstream #254: the last bubble that still has text once cleaned (a protocol-only bubble does not hide [FINAL]).
     let tail: string | undefined
@@ -1826,6 +1817,23 @@ async function memberReply(
       const bubble = cleanRoomReplyText(received[idx]!.text)
       if (bubble) tail = bubble
     }
+    // GOXF 合并气泡时会把 [FINAL] 提到整段开头；尾气泡单独带 [FINAL] 时它留在末尾，前面的气泡另行合并，
+    // 这样贴出来是上游的「[FINAL]\n\n前文\n\n正文」，而不是「[FINAL] 前文…」。
+    const tailFinal = (member.platform === 'grok' || member.platform === 'meta-muse') &&
+      tail !== undefined && isFinal(tail) && cleaned.length > 1 && cleaned[cleaned.length - 1] === tail
+    const posted = postedBodies(roomById(room.id)?.messages ?? [], member.botId)
+    const head = tailFinal ? joinReplyParts(cleaned.slice(0, -1), posted) : ''
+    const joined = tailFinal
+      ? (head && !isFinal(head) ? `${head}\n\n${tail}` : joinReplyParts(cleaned, posted))
+      : joinReplyParts(cleaned, posted)
+    // GOXF 静默：整条只有 [[NO_REPLY]] 不算「没收到回复」；夹带的标记去掉后照常发。
+    const quiet = isQuietReply(joined) && !media.length && widgets.empty
+    const text = quiet ? QUIET_MARKER : stripQuietMarker(joined)
+    if (!text && !media.length && widgets.empty) return { empty: true as const, unfinished: settled.length < parts.length }
+    const rotated = requestedSessionId
+      ? received.findLast((m) => m.sessionId && m.sessionId !== requestedSessionId)?.sessionId
+      : undefined
+    const finalSessionId = rotated || resolvedSessionId || sessionId
     const finalBubble = (member.platform === 'grok' || member.platform === 'meta-muse') &&
       tail && isFinal(tail) && !isFinal(text) && text.endsWith(tail) ? tail : undefined
     return {

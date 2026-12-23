@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { CollabRoom, RoomMessage } from './model'
+import { DEFAULT_ROOM_LIMIT, type CollabRoom, type RoomMessage } from './model'
 import {
   clearRoomPersistence,
   flushRoomPersistence,
@@ -179,7 +179,8 @@ it('loads legacy single-key snapshots with defaults and preserves all rooms acro
         { id: 'msg-2', author: 'Bot', text: '[FINAL] answer', final: true }
       ],
       mode: 'auto',
-      limit: 6,
+      // GOXF 默认上限 20（上游 6）。
+      limit: DEFAULT_ROOM_LIMIT,
       brief: '',
       coordinatorId: undefined,
       slackParent: undefined,
@@ -195,7 +196,8 @@ it('loads legacy single-key snapshots with defaults and preserves all rooms acro
       members: [],
       messages: [],
       mode: 'manual',
-      limit: 6,
+      // GOXF 默认上限 20（上游 6）。
+      limit: DEFAULT_ROOM_LIMIT,
       brief: '',
       coordinatorId: undefined,
       slackParent: undefined,

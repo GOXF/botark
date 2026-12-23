@@ -66,6 +66,8 @@ vi.mock('../googleOAuthUaGuard', () => ({
 }))
 vi.mock('../muse/accountProxy', () => ({
   loadAccountProxyUrl: async () => undefined,
+  // GOXF（cbd4890 按账号网络模式）：Grok 取数走 loadAccountTransportProxyUrl
+  loadAccountTransportProxyUrl: async () => undefined,
   applyProxyToPartition: async () => undefined,
   ProxyConfigUnreadableError: class ProxyConfigUnreadableError extends Error {}
 }))

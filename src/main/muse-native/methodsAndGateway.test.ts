@@ -525,8 +525,12 @@ describe('Muse gateway heartbeat tolerance (#223)', () => {
       await vi.advanceTimersByTimeAsync(0)
       wired.frame({ kind: 'response', streamId: 1n, status: 200, headers: [], endBody: false, body: Buffer.from('{"ok":true}\n') })
       await vi.advanceTimersByTimeAsync(0)
+      // GOXF (d47b765): a turn with a known session first opens its own chat.subscribe
+      // session feed (stream 2), so chat.stream is stream 3.
+      wired.frame({ kind: 'response', streamId: 2n, status: 200, headers: [], endBody: false, body: Buffer.from('{"ok":true}\n') })
+      await vi.advanceTimersByTimeAsync(0)
       wired.frame({
-        kind: 'response', streamId: 2n, status: 200, headers: [], endBody: true,
+        kind: 'response', streamId: 3n, status: 200, headers: [], endBody: true,
         body: Buffer.from('{"session_id":"sess_1","message_id":"usr_1"}\n')
       })
       await vi.advanceTimersByTimeAsync(0)

@@ -700,7 +700,10 @@ export function turnPrompt(
     }
     // Upstream #238: bounded auto memory for what the member missed between its cursor / topic start and the window.
     const autoMemory = (() => {
-      if (memoryChars <= 0 || (windowStart <= from && !room.memory?.notes)) return ''
+      // Upstream #238: a fresh member (no cursor, no topic boundary) gets the whole memory — it also covers
+      // messages compacted out of local history, which the window can never show.
+      const fresh = from === 0
+      if (memoryChars <= 0 || (windowStart <= from && !fresh && !room.memory?.notes)) return ''
       const source = resolveTurnMemory(room, windowStart, DEFAULT_MEMORY_MAX_CHARS)
       if (!source) return ''
       const included = new Set(recent.map((m) => m.id))
@@ -709,7 +712,7 @@ export function turnPrompt(
       return roomMemoryBlock(source, {
         maxChars: memoryChars,
         excludeMessageIds: included,
-        onlyMessageIds: new Set(room.messages.slice(from, windowStart).map((m) => m.id)),
+        onlyMessageIds: fresh ? undefined : new Set(room.messages.slice(from, windowStart).map((m) => m.id)),
         plainAssistant
       })
     })()

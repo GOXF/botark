@@ -7,6 +7,7 @@ import type { Bot, BotAccount } from '@/types'
 import { deriveRoomTasks } from '@/workspace/roomTasks'
 import * as roomModel from './model'
 import type { CollabRoom, RoomMember } from './model'
+import { useRoomLive } from './roomLive'
 import { flushRoomPersistence, stopRoom, submitBrief, useRooms } from './roomStore'
 
 function deferred<T>() {
@@ -126,7 +127,14 @@ function setupMuseRoom(opts: {
   })
 
   const emitMuseStream = (event: MuseMainEvent & { sessionId?: string; sendId?: string }) => museStreamListener?.(event)
-  return { room, emitMuseStream, cancelChat, startSession, unsubscribeMuseEvents }
+  /**
+   * GOXF: the real Muse adapter turns a bridge `stream` frame (done=false) into a `message_delta`
+   * and a finished one into a `message`; the room's live bubble (roomLive) follows those adapter events.
+   */
+  const emitMuseDelta = (event: { conversationId: string; accountId: string; sessionId?: string; messageId: string; text: string }) => {
+    for (const listener of [...listenersByPlatform['meta-muse']]) listener({ type: 'message_delta', ...event })
+  }
+  return { room, emitMuseStream, emitMuseDelta, cancelChat, startSession, unsubscribeMuseEvents }
 }
 
 describe('Collaboration room Muse completion and live preview (#237)', () => {
@@ -142,11 +150,13 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     vi.unstubAllGlobals()
   })
 
-  it('shows Muse live preview in liveReplies while sendMessage is still pending, then publishes once', async () => {
+  // GOXF：上游的 liveReplies（房间级 RoomMessage 预览）没移植；GOXF 的实时气泡在 roomLive（按成员），
+  // 由 Muse 适配器把桥上的 stream 帧转成 message_delta / message 喂进去。这里测 roomLive。
+  it('shows Muse live preview in roomLive while sendMessage is still pending, then publishes once', async () => {
     const pending = deferred<SendReceipt>()
     let request: OutgoingMessage | undefined
     const media = [{ kind: 'image' as const, path: 'workspace/generated/review.png', name: 'review.png' }]
-    const { room, emitMuseStream, unsubscribeMuseEvents } = setupMuseRoom({
+    const { room, emitMuseDelta } = setupMuseRoom({
       museSend: async (msg, emit) => {
         request = msg
         msg.onAccepted?.()
@@ -161,38 +171,37 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
         return { messageId: 'out_1', acceptedAt: Date.now(), sessionId: 'sess_muse' }
       }
     })
+    const live = () => useRoomLive.getState().members[room.id]?.bot_muse
 
     const run = submitBrief(room.id, '@Muse review this')
     await vi.waitFor(() => expect(request).toBeDefined())
     const send = request!
 
-    emitMuseStream({
-      type: 'stream', accountId: send.accountId, conversationId: 'room-turn-other',
-      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Wrong turn', done: false
+    emitMuseDelta({
+      accountId: send.accountId, conversationId: 'room-turn-other',
+      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Wrong turn'
     })
-    expect(useRooms.getState().liveReplies[room.id]).toBeUndefined()
+    expect(live()?.text).toBeUndefined()
 
-    emitMuseStream({
-      type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
-      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Reviewing the diff…', done: false
+    emitMuseDelta({
+      accountId: send.accountId, conversationId: send.conversationId,
+      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Reviewing the diff…'
     })
-    expect(useRooms.getState().liveReplies[room.id]).toMatchObject({
-      author: 'Muse', authorBotId: 'bot_muse', text: 'Reviewing the diff…'
-    })
+    expect(live()).toMatchObject({ text: 'Reviewing the diff…' })
 
-    emitMuseStream({
-      type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
-      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Review complete.', media, done: true
+    emitMuseDelta({
+      accountId: send.accountId, conversationId: send.conversationId,
+      sessionId: 'sess_muse', messageId: 'muse_native_bot_1', text: 'Reviewing the diff… Review complete.'
     })
-    expect(useRooms.getState().liveReplies[room.id]).toMatchObject({ text: 'Review complete.', media })
+    // GOXF roomLive 同一气泡只增不减，所以这里用变长的快照。
+    expect(live()).toMatchObject({ text: 'Reviewing the diff… Review complete.' })
     expect(useRooms.getState().rooms[0]?.messages.filter((m) => m.authorBotId)).toEqual([])
 
     pending.resolve({ messageId: 'out_1', acceptedAt: Date.now(), sessionId: 'sess_muse' })
     await run
 
-    expect(unsubscribeMuseEvents).toHaveBeenCalledOnce()
     const finalRoom = useRooms.getState().rooms[0]!
-    expect(useRooms.getState().liveReplies[room.id]).toBeUndefined()
+    expect(useRoomLive.getState().members[room.id]?.bot_muse).toBeUndefined()
     expect(useRooms.getState().speakers[room.id]).toBeUndefined()
     expect(finalRoom.messages.filter((m) => m.authorBotId === 'bot_muse')).toEqual([
       expect.objectContaining({ text: 'Review complete.', media })
@@ -421,6 +430,7 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     expect(posts[0]!.text).not.toContain('<event-ref')
   })
 
+  // GOXF：实时预览走 roomLive（见上一条说明）。
   it('cleans 300 live-preview stream deltas of a growing 35 KB markdown reply byte-for-byte via the fast path', async () => {
     const parts: string[] = []
     for (let i = 0; i < 80; i++) {
@@ -443,7 +453,7 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     const full = parts.join('\n').trim()
     const pending = deferred<SendReceipt>()
     let request: OutgoingMessage | undefined
-    const { room, emitMuseStream } = setupMuseRoom({
+    const { room, emitMuseDelta } = setupMuseRoom({
       museSend: async (msg) => {
         request = msg
         msg.onAccepted?.()
@@ -457,9 +467,10 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
     const send = request!
 
     for (let i = 1; i <= 20; i++) {
-      emitMuseStream({
-        type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
-        sessionId: 'sess_muse', messageId: 'muse_native_live', text: full.slice(0, i * 200), done: false
+      // GOXF roomLive 的同一气泡只增不减（mergePart 防重连回放短快照），预热帧要短于第一帧。
+      emitMuseDelta({
+        accountId: send.accountId, conversationId: send.conversationId,
+        sessionId: 'sess_muse', messageId: 'muse_native_live', text: full.slice(0, i * 5)
       })
     }
 
@@ -470,15 +481,15 @@ describe('Collaboration room Muse completion and live preview (#237)', () => {
       const text = full.slice(0, Math.ceil((full.length * i) / frames))
       expect(roomModel.canFastPathCleanRoomReplyText(text)).toBe(true)
       expected.push(text.trim())
-      emitMuseStream({
-        type: 'stream', accountId: send.accountId, conversationId: send.conversationId,
-        sessionId: 'sess_muse', messageId: 'muse_native_live', text, done: false
+      emitMuseDelta({
+        accountId: send.accountId, conversationId: send.conversationId,
+        sessionId: 'sess_muse', messageId: 'muse_native_live', text
       })
-      outputs.push(useRooms.getState().liveReplies[room.id]?.text)
+      outputs.push(useRoomLive.getState().members[room.id]?.bot_muse?.text)
     }
 
     expect(outputs).toEqual(expected)
-    expect(useRooms.getState().liveReplies[room.id]?.text).toBe(full)
+    expect(useRoomLive.getState().members[room.id]?.bot_muse?.text).toBe(full)
     expect(cleanSpy).toHaveBeenCalledTimes(20 + frames)
     // Production-mode timing budgets live in scripts/bench/room-reply-clean.bench.test.ts
     // (run by scripts/bench/compare.mjs); wall-clock or ratio budgets flake under

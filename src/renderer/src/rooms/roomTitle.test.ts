@@ -10,7 +10,7 @@ import { flushRoomPersistence, renameRoom, setRoomAdministrator, stopRoom, useRo
 import { roomDisplayTitle } from './roomTitle'
 import { usePeerSyncState } from '@/services/peerSyncBridge'
 import { usePeerRoomPrefs } from '@/components/peers/peerRoomPrefs'
-import { BotList } from '@/components/sidebar/BotList'
+import { RoomList } from './RoomSidebarList'
 
 vi.hoisted(() => {
   class FakeEvent {
@@ -493,13 +493,14 @@ describe('coordinator room title localization', () => {
     usePeerRoomPrefs.setState({ pinned: {}, lastRead: {}, appearance: {} })
   })
 
+  // GOXF：群在「协作」范围的 RoomList 里改名（会话列表 BotList 不放群）。
   it('seeds inline rename with the canonical title and skips no-op commits', async () => {
     const id = setRoomAdministrator('Muse', true)!
     // Simulate a canonical title already in storage from an older version.
     useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? { ...r, title: 'Muse · 管理员调度' } : r)) }))
     root = createRoot(container as unknown as Element)
     await act(async () => {
-      root!.render(createElement(BotList))
+      root!.render(createElement(RoomList))
     })
 
     await fire(findButton(container, 'Actions for Muse · Admin-managed')!, 'click')
@@ -526,7 +527,7 @@ describe('coordinator room title localization', () => {
 
     await act(async () => {
       useBotStore.setState({ sidebarCollapsed: true })
-      root!.render(createElement(BotList))
+      root!.render(createElement(RoomList, { compact: true }))
     })
     expect(allNodes(container).some((node) =>
       node.attributes?.['data-bot-row'] !== undefined &&
@@ -540,7 +541,7 @@ describe('coordinator room title localization', () => {
     useRooms.setState((s) => ({ rooms: s.rooms.map((r) => (r.id === id ? { ...r, title: 'Muse · 管理员调度' } : r)) }))
     root = createRoot(container as unknown as Element)
     await act(async () => {
-      root!.render(createElement(BotList))
+      root!.render(createElement(RoomList))
     })
 
     await fire(findButton(container, 'Actions for Muse · Admin-managed')!, 'click')
@@ -559,7 +560,8 @@ describe('coordinator room title localization', () => {
     expect(roomDisplayTitle(renamed)).toBe('Muse 2 · 管理者管理')
   })
 
-  it('lists platform group chat bots in the workspace list with full bot actions', async () => {
+  // GOXF 侧栏分「会话 / 协作 / 任务」三个范围：会话列表（BotList）不放群，群聊和平台群聊 Bot 在协作的 RoomList。
+  it('lists platform group chat bots in the collaboration list with bot actions', async () => {
     useBotStore.setState({
       bots: [{
         ...museBot,
@@ -581,7 +583,7 @@ describe('coordinator room title localization', () => {
     })
     root = createRoot(container as unknown as Element)
     await act(async () => {
-      root!.render(createElement(BotList))
+      root!.render(createElement(RoomList))
     })
 
     expect(container.textContent).toContain('Research Room')
@@ -591,7 +593,8 @@ describe('coordinator room title localization', () => {
     await fire(findButton(container, 'Actions for Research Room')!, 'click')
     expect(findButton(container, 'Rename')).toBeDefined()
     expect(findButton(container, 'Bot appearance')).toBeDefined()
-    expect(findButton(container, 'Pin')).toBeDefined()
+    // GOXF：平台群聊 Bot 只在「协作」的群聊列表里，不进会话列表的置顶区，所以不给「置顶」。
+    expect(findButton(container, 'Pin')).toBeUndefined()
     expect(findButton(container, 'Delete bot')).toBeDefined()
   })
 })

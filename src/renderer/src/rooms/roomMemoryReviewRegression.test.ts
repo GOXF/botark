@@ -47,7 +47,8 @@ describe('PR #241 review regressions', () => {
     }))
     const longBrief = 'Release brief: '.concat('Keep every early architecture rule intact. '.repeat(32))
     const withBrief: RoomMessage = { id: 'brief_0', author: 'User', text: longBrief }
-    const room = advanceRoomMemory(makeRoom([withBrief, ...early, ...heavy], { brief: longBrief }), { now: 100 })
+    // GOXF 默认不注入记忆正文（只给 room_memory 索引行）；上游 #238 的注入在群设了 promptBudget 时启用，按该选项测。
+    const room = advanceRoomMemory(makeRoom([withBrief, ...early, ...heavy], { brief: longBrief, promptBudget: { preset: 'default' } }), { now: 100 })
     const prompt = turnPrompt(room, { ...roster[1]!, cursor: 0 }, heavy.at(-1))
 
     expect(prompt.length).toBeLessThanOrEqual(DEFAULT_PROMPT_MAX_CHARS)

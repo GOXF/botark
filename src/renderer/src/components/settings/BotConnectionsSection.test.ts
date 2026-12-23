@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlatformId } from '@adapters/types'
+import { desktopCopy } from '@/lib/desktopCopy'
 import { translate } from '@/lib/i18n'
 import { useOverlayStore } from '@/lib/overlay'
 import { flushWorkspacePersistence, useBotStore } from '@/store/botStore'
@@ -99,6 +100,11 @@ vi.hoisted(() => {
 
     appendChild(child: FakeNode): FakeNode {
       return this.insertBefore(child, null)
+    }
+
+    // GOXF Select scrolls the open list to the current choice via querySelector in a rAF.
+    querySelector(): FakeNode | null {
+      return null
     }
 
     insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode {
@@ -401,9 +407,10 @@ describe('BotConnectionsSection', () => {
     useBotStore.setState({ bots: [], groups: [{ id: 'g-work', name: 'Workspace' }], accounts: {} })
     const html = renderToStaticMarkup(createElement(BotConnectionsSection, sectionProps('today-accounts', {})))
     expect(html).toContain(l('Bot Connections'))
-    expect(html).toContain('Today bot management')
-    expect(html).toContain('Import Today credential')
-    expect(html).toContain('Add Today bot')
+    // GOXF defaults to Chinese; the Today panel uses desktopCopy(中, 英) pairs.
+    expect(html).toContain(desktopCopy('Today Bot 管理', 'Today bot management'))
+    expect(html).toContain(desktopCopy('导入 Today 凭据', 'Import Today credential'))
+    expect(html).toContain(desktopCopy('添加 Today Bot', 'Add Today bot'))
   })
 })
 

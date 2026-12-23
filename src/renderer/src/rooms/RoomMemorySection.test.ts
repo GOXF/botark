@@ -285,8 +285,11 @@ describe('RoomMemorySection inspector UI', () => {
 
     const updated = useRooms.getState().rooms[0]!
     expect(updated.memory?.notes).toBe('Always preserve mobile sync')
-    expect(turnPrompt(updated, members[1]!)).toContain('Always preserve mobile sync')
-    expect(turnPrompt(updated, { ...members[0]!, sessionId: 's1', cursor: 2 })).toContain('Always preserve mobile sync')
+    // GOXF 默认不把记忆正文（含置顶笔记）注入提示词；群设了 promptBudget 时按上游 #238 注入。
+    expect(turnPrompt(updated, members[1]!)).not.toContain('Always preserve mobile sync')
+    const budgeted = { ...updated, promptBudget: { preset: 'default' as const } }
+    expect(turnPrompt(budgeted, members[1]!)).toContain('Always preserve mobile sync')
+    expect(turnPrompt(budgeted, { ...members[0]!, sessionId: 's1', cursor: 2 })).toContain('Always preserve mobile sync')
 
     await act(async () => {
       root!.render(createElement(RoomMemorySection, { room: useRooms.getState().rooms[0]! }))

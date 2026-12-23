@@ -563,17 +563,25 @@ describe('Muse info sections account isolation and status-flip dedup', () => {
     const refreshBtn = () => findByAriaLabel(container, 'Refresh')!
     const saveBtn = () => findButton(container, 'Save proxy')!
     const testBtn = () => allNodes(container).find((n) => n.nodeName === 'BUTTON' && (n.textContent.includes('Test delay') || n.textContent.includes('Testing…')))!
+    const hostInput = () => allNodes(container).find((n) => n.nodeName === 'INPUT' && n.attributes['placeholder']?.includes('paste'))!
+    // GOXF: Save stays greyed out until the draft differs from the saved proxy, so edit first.
+    expect(saveBtn().disabled).toBe(true)
+    await changeInput(hostInput(), '127.0.0.2')
+    expect(saveBtn().disabled).toBe(false)
 
     // Start an in-flight save, then click Refresh before it settles.
     await act(async () => { saveBtn().click() })
+    expect(setProxy).toHaveBeenCalledTimes(1)
     expect(saveBtn().disabled).toBe(true)
     await act(async () => { refreshBtn().click() })
     await act(async () => {
       pendingSave.resolve({ mode: 'http', host: '127.0.0.1', port: 7890, hasPassword: false })
       await pendingSave.promise
     })
-    expect(saveBtn().disabled).toBe(false)
     expect(testBtn().disabled).toBe(false)
+    // Not wedged: a fresh edit re-enables Save.
+    await changeInput(hostInput(), '127.0.0.3')
+    expect(saveBtn().disabled).toBe(false)
 
     // Start an in-flight latency test, then click Refresh before it settles.
     await act(async () => { testBtn().click() })
@@ -585,6 +593,7 @@ describe('Muse info sections account isolation and status-flip dedup', () => {
       await pendingTest.promise
     })
     expect(testBtn().disabled).toBe(false)
+    await changeInput(hostInput(), '127.0.0.4')
     expect(saveBtn().disabled).toBe(false)
   })
 

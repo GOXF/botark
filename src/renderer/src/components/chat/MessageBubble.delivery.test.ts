@@ -1,7 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deliveryAfterError } from '@/store/delivery'
+import { usePrefsStore } from '@/store/prefsStore'
 import type { ChatMessage } from '@/types'
 import { MessageBubble } from './MessageBubble'
 
@@ -18,6 +19,11 @@ function userMessage(patch: Partial<ChatMessage>): ChatMessage {
 }
 
 describe('MessageBubble delivery states (#223)', () => {
+  // GOXF defaults to Chinese; these assertions use the English UI copy.
+  const originalLocale = usePrefsStore.getState().locale
+  beforeEach(() => usePrefsStore.setState({ locale: 'en' }))
+  afterEach(() => usePrefsStore.setState({ locale: originalLocale }))
+
   it.each([false, true])('renders a superseded user message neutrally without a red error or Retry action (accepted: %s)', (accepted) => {
     const state = deliveryAfterError(accepted, 'other', "Error invoking remote method 'bothub:muse:rpc': Error: Muse turn superseded")
     const html = renderToStaticMarkup(createElement(MessageBubble, {

@@ -313,7 +313,8 @@ describe('openDotLoginWindow load lifecycle (#269)', () => {
 
     await openDotLoginWindow(accountId)
 
-    expect(ses.setProxy).toHaveBeenCalledWith({ proxyRules: expectedRules, proxyBypassRules: '<local>' })
+    // GOXF（GX 代理池·按账号网络模式 cbd4890）：分区代理显式带 mode: 'fixed_servers'
+    expect(ses.setProxy).toHaveBeenCalledWith({ mode: 'fixed_servers', proxyRules: expectedRules, proxyBypassRules: '<local>' })
     expect(callOrder).toEqual(['setProxy', 'loadURL'])
   })
 

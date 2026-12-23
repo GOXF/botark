@@ -1,12 +1,13 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HermesAdapter } from '@adapters/hermes/HermesAdapter'
 import { adapterRegistry } from '@adapters/registry'
 import { MessageBubble } from '@/components/chat/MessageBubble'
 import { isHumanRoomMessage } from '@/rooms/model'
 import { RoomMessageRow } from '@/rooms/RoomView'
 import { useBotStore } from '@/store/botStore'
+import { usePrefsStore } from '@/store/prefsStore'
 import type { Bot, BotAccount, ChatMessage } from '@/types'
 
 const bot: Bot = {
@@ -25,7 +26,13 @@ const bot: Bot = {
 }
 
 describe('Scheduled message provenance', () => {
+  // GOXF 默认中文（GX-019），这里按英文文案断言，测试内切到 en。
+  const initialLocale = usePrefsStore.getState().locale
+  beforeEach(() => {
+    usePrefsStore.setState({ locale: 'en' })
+  })
   afterEach(() => {
+    usePrefsStore.setState({ locale: initialLocale })
     vi.restoreAllMocks()
   })
 

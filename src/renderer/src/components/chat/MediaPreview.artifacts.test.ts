@@ -65,7 +65,8 @@ describe('Muse chat artifact preview & download (#166)', () => {
       })
     )
     expect(html).toContain('节点列表')
-    expect(html).toContain('预览')
+    // GOXF file card: preview opens in the side reader ("侧栏阅读") instead of upstream's "预览" button.
+    expect(html).toContain('侧栏阅读')
     expect(html).toContain('下载')
     expect(html).not.toContain('muse-artifact://')
   })

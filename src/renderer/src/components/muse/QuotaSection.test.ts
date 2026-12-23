@@ -417,14 +417,14 @@ describe('Muse quota sidebar stuck-loading regressions (Issue #221)', () => {
 
     const mounted = await mountQuotaSection('acc_muse')
     try {
-      expect(mounted.container.textContent).toContain('Muse 额度接口已更新')
+      // GOXF: action_not_found is not repeated as a red error line; the empty line explains it once loading ends.
       expect(mounted.container.textContent).toContain('正在加载用量…')
 
       await act(async () => {
         for (const fn of listeners) fn({ type: 'quota', accountId: 'acc_muse', snapshot: actionNotFoundSnapshot() })
       })
 
-      expect(mounted.container.textContent).toContain('Muse 额度接口已更新')
+      expect(mounted.container.textContent).toContain('Muse 改版了，暂时读不到额度')
       expect(mounted.container.textContent).not.toContain('正在加载用量…')
       expect(mounted.container.textContent).toContain('前往 Muse 查看')
     } finally {

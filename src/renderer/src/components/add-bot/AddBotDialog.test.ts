@@ -360,6 +360,13 @@ describe('AddBotDialog onboarding initialPlatform auto-start', () => {
     await flush()
 
     const stub = stubs.get(platformId)!
+    if (platformId === 'hark') {
+      // GOXF: Hark sign-in starts with a choice (in-app window / system browser / paste) instead of opening the window.
+      expect(stub.openLogin).not.toHaveBeenCalled()
+      expect(findByRole(container, 'status')).toBeDefined()
+      expect(container.textContent).toContain('Choose how to sign in')
+      return
+    }
     expect(stub.openLogin).toHaveBeenCalledTimes(1)
     expect(findByRole(container, 'status')).toBeDefined()
     expect(container.textContent).toContain('Waiting for you to sign in')

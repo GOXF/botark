@@ -90,6 +90,9 @@ describe('room memory store & sharded persistence integration', () => {
         return { messageId: `rcpt_${n}`, acceptedAt: n, sessionId: msg.accountId === 'acc_dot' ? 'dot-thread-1' : msg.sessionId }
       }
     } as unknown as PlatformAdapter)
+    // GOXF 默认不把记忆正文注入提示词（只给 room_memory 索引行，成员按需查）；
+    // 上游 #238 的自动记忆注入在群设了提示词预算（promptBudget）时才启用，这里按该选项测。
+    useRooms.setState((s) => ({ rooms: s.rooms.map((r) => ({ ...r, promptBudget: { preset: 'default' as const } })) }))
 
     await submitBrief('room-int', '@Muse start the 24-step implementation')
 
@@ -130,7 +133,8 @@ describe('room memory store & sharded persistence integration', () => {
     ]
     const base = useRooms.getState().rooms[0]!
     const sessionMuse: RoomMember = { ...roster[0]!, sessionId: 'sess-1', cursor: 2 }
-    const prompt = turnPrompt({ ...base, messages }, sessionMuse, messages.at(-1))
+    // GOXF：记忆正文只在设了 promptBudget 时注入（见上一条）。
+    const prompt = turnPrompt({ ...base, messages, promptBudget: { preset: 'default' } }, sessionMuse, messages.at(-1))
     expect(prompt).toContain('Pin Electron 45.7 for release.')
     expect(prompt).toContain('build/release-45.md')
     expect(prompt).not.toContain('My earlier turn already in Muse session')
@@ -171,7 +175,10 @@ describe('room memory store & sharded persistence integration', () => {
     expect(compacted.messages.length).toBeLessThan(messages.length)
     expect(compacted.memory?.decisions.map((d) => d.text)).toContain('Use per-room sharded keys.')
     expect(compacted.memory?.artifacts.map((a) => a.ref)).toContain('docs/sharding-spec.md')
-    const prompt = turnPrompt(compacted, { ...roster[2]!, cursor: 0 })
+    // GOXF 默认只给记忆索引行，不注入正文（含置顶笔记）；
+    expect(turnPrompt(compacted, { ...roster[2]!, cursor: 0 })).not.toContain('Keep pinned rule across reloads')
+    // 设了 promptBudget 时按上游 #238 注入。
+    const prompt = turnPrompt({ ...compacted, promptBudget: { preset: 'default' } }, { ...roster[2]!, cursor: 0 })
     expect(prompt).toContain('Use per-room sharded keys.')
     expect(prompt).toContain('docs/sharding-spec.md')
     expect(prompt).toContain('Keep pinned rule across reloads')

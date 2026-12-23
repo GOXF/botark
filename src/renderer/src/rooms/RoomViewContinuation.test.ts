@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { adapterRegistry } from '@adapters/registry'
 import type { IncomingMessage, OutgoingMessage, PlatformAdapter, SendReceipt } from '@adapters/types'
-import { translate } from '@/lib/i18n'
+import { desktopCopy } from '@/lib/desktopCopy'
 import { useBotStore } from '@/store/botStore'
 import { usePrefsStore, type Locale } from '@/store/prefsStore'
 import type { Bot } from '@/types'
@@ -47,6 +47,7 @@ vi.mock('@/components/ui/Menu', () => ({
   MenuTrigger: () => null,
   MenuContent: () => null,
   MenuItem: () => null,
+  MenuSeparator: () => null,
   MENU_SURFACE: ''
 }))
 
@@ -238,9 +239,14 @@ function findByAttr(root: TestNode, name: string): TestNode | undefined {
   return undefined
 }
 
+/**
+ * GOXF #69：到上限时显示的是本轮的上限卡片（RoomRoundCap：「继续 / 调高并继续」），
+ * 不是上游 #249 的「Continue for N more rounds」横幅；这里找卡片里的「继续」按钮。
+ */
 function findContinueButton(root: TestNode): TestNode | undefined {
+  const label = desktopCopy('继续', 'Continue')
   const walk = (node: TestNode): TestNode | undefined => {
-    if (node.attributes?.['data-testid'] === 'room-continue-rounds') return node
+    if (node.nodeName === 'BUTTON' && node.textContent.trim() === label) return node
     for (const child of node.childNodes) {
       const found = walk(child)
       if (found) return found
@@ -255,7 +261,7 @@ const members: RoomMember[] = [
   { botId: 'dot', accountId: 'acc_dot', platform: 'dot', name: 'Dot', cursor: 0 }
 ]
 
-describe('RoomView round-limit continuation banner (#249)', () => {
+describe('RoomView round-limit continuation (#249, GOXF limit card)', () => {
   const initialLocale = usePrefsStore.getState().locale
   let container: TestNode
   let root: Root | undefined
@@ -296,7 +302,9 @@ describe('RoomView round-limit continuation banner (#249)', () => {
       sendMessage: async (msg: OutgoingMessage): Promise<SendReceipt> => {
         sent.push(msg)
         const n = sent.length
-        const text = n >= 3
+        // GOXF：只有回复另一位成员的发言才计入上限（isAutoTurn），回用户的第一句不算；
+        // limit=2 时第 1 句回用户、第 2、3 句是两次自动来回，第 4 句要等上限卡片放行。
+        const text = n >= 4
           ? '[FINAL]\nContinuation finished.'
           : `@${msg.accountId === 'acc_muse' ? 'Dot' : 'Muse'} keep going ${n}`
         emit({ id: `r_${n}`, conversationId: msg.conversationId, accountId: msg.accountId, text, createdAt: n })
@@ -330,17 +338,17 @@ describe('RoomView round-limit continuation banner (#249)', () => {
     await act(async () => {
       await submitBrief('room-cont', '@Muse start a three-step exchange')
     })
-    expect(sent).toHaveLength(2)
+    expect(sent).toHaveLength(3)
     const continueBtn = findContinueButton(container)
     expect(continueBtn).toBeDefined()
-    expect(continueBtn!.textContent).toBe('Continue for 2 more rounds')
-    expect(container.textContent).toContain('Round limit reached (2)')
+    expect(container.textContent).toContain('Members went back and forth 2 times (the limit) and stopped.')
     expect(container.textContent).not.toContain('Retry round')
 
     await act(async () => {
       continueBtn!.dispatchEvent(new Event('click'))
+      await vi.waitFor(() => expect(useRooms.getState().rooms[0]?.finalId).toBeDefined())
     })
-    expect(sent).toHaveLength(3)
+    expect(sent).toHaveLength(4)
     expect(useRooms.getState().rooms[0]?.finalId).toBe(useRooms.getState().rooms[0]?.messages.at(-1)?.id)
     expect(findContinueButton(container)).toBeUndefined()
     const loopErrors = errorSpy.mock.calls.filter((args) => /#185|Maximum update depth|getSnapshot should be cached/i.test(String(args[0])))
@@ -358,7 +366,7 @@ describe('RoomView round-limit continuation banner (#249)', () => {
     })
     const button = findContinueButton(container)
     expect(button).toBeDefined()
-    expect(button!.textContent).toBe(translate(locale, 'Continue for {count} more rounds', { count: 2 }))
+    expect(button!.textContent).toBe(locale === 'zh' ? '继续' : desktopCopy('继续', 'Continue'))
   })
 
   it('shows @speaker Replying… in the room header capsule instead of the member count while a member is speaking', async () => {

@@ -19,6 +19,11 @@ export interface GatewayMountOptions {
   strip?: boolean
   /** 网关被整体停掉（换方式、隧道断开）时通知挂载方。 */
   onClosed?: () => void
+  /**
+   * 挂载方放弃（停止、切换方式、清除账号）：还没挂上时立刻撤下这个前缀；
+   * 撤完没有别的入口就取消网关启动（结束隧道进程、关掉本地监听），mount 随之失败。
+   */
+  signal?: AbortSignal
 }
 
 export interface GatewayMount {
@@ -31,8 +36,8 @@ export interface GatewayMount {
 }
 
 export interface GatewayDeps {
-  /** 起隧道；返回 null 表示只在本机（测试）。 */
-  startTunnel: (localUrl: string) => Promise<TunnelHandle | null>
+  /** 起隧道；返回 null 表示只在本机（测试）。signal 中止时应尽快结束隧道进程并失败。 */
+  startTunnel: (localUrl: string, signal?: AbortSignal) => Promise<TunnelHandle | null>
   port?: () => number | undefined
   /** 每个转发出去的请求，供本机用量计数。 */
   onRequest?: (info: { prefix: string; bytesIn: number }) => void
@@ -76,10 +81,20 @@ export function matchMount<T extends { prefix: string }>(mounts: Iterable<T>, ra
   return { mount: best, rest: `${rest}${query}` }
 }
 
+/** 关监听并断开保持中的连接（否则 keep-alive 连接会让 close 等到超时）。 */
+function closeServer(server: Server): Promise<void> {
+  return new Promise<void>((resolve) => {
+    server.close(() => resolve())
+    server.closeAllConnections?.()
+  })
+}
+
 export class PublicGateway {
   private readonly mounts = new Map<string, Mounted>()
   private running: Running | null = null
   private starting: Promise<Running> | null = null
+  /** 正在进行的启动；所有挂载方都放弃时用它取消。 */
+  private startAbort: AbortController | null = null
   private seq = 0
   /** 连通测试用的一次性探针。 */
   probeNonce: string | undefined
@@ -105,14 +120,29 @@ export class PublicGateway {
   async mount(opts: GatewayMountOptions): Promise<GatewayMount> {
     const prefix = normalizePrefix(opts.prefix)
     if (this.mounts.has(prefix)) throw new Error(`gateway prefix already mounted: ${prefix}`)
+    const { signal } = opts
+    if (signal?.aborted) throw new Error('网关挂载已取消')
     const entry: Mounted = { ...opts, prefix, id: ++this.seq }
     this.mounts.set(prefix, entry)
+    const onAbort = (): void => {
+      if (this.mounts.get(prefix)?.id === entry.id) this.mounts.delete(prefix)
+      if (this.mounts.size === 0) this.startAbort?.abort()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
     let run: Running
     try {
       run = await this.ensureRunning()
     } catch (error) {
       if (this.mounts.get(prefix)?.id === entry.id) this.mounts.delete(prefix)
       throw error
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+    }
+    if (signal?.aborted) {
+      // 启动在别的入口还在时照常完成了，但这个挂载方已经放弃。
+      if (this.mounts.get(prefix)?.id === entry.id) this.mounts.delete(prefix)
+      if (this.mounts.size === 0) await this.stop(false)
+      throw new Error('网关挂载已取消')
     }
     this.deps.onChange?.()
     return {
@@ -141,10 +171,7 @@ export class PublicGateway {
     if (notify) this.mounts.clear()
     if (run) {
       run.tunnel?.stop()
-      await new Promise<void>((resolve) => {
-        run.server.closeAllConnections?.()
-        run.server.close(() => resolve())
-      })
+      await closeServer(run.server)
     }
     if (notify) for (const m of mounted) m.onClosed?.()
     this.deps.onChange?.()
@@ -161,6 +188,16 @@ export class PublicGateway {
   }
 
   private async start(): Promise<Running> {
+    const abort = new AbortController()
+    this.startAbort = abort
+    try {
+      return await this.startOnce(abort.signal)
+    } finally {
+      if (this.startAbort === abort) this.startAbort = null
+    }
+  }
+
+  private async startOnce(signal: AbortSignal): Promise<Running> {
     const server = createServer((req, res) => {
       void this.route(req, res)
     })
@@ -176,9 +213,14 @@ export class PublicGateway {
     const localUrl = `http://127.0.0.1:${address.port}`
     let tunnel: TunnelHandle | null
     try {
-      tunnel = await this.deps.startTunnel(localUrl)
+      if (signal.aborted) throw new Error('网关启动已取消')
+      tunnel = await this.deps.startTunnel(localUrl, signal)
+      if (signal.aborted) {
+        tunnel?.stop()
+        throw new Error('网关启动已取消')
+      }
     } catch (error) {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await closeServer(server)
       throw error
     }
     const run: Running = {

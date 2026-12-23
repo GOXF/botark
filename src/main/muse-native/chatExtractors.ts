@@ -1307,13 +1307,20 @@ export function parseMediaParts(payload: Record<string, unknown>): MuseMediaPart
       if (!directPath && depth + 2 <= 4) {
         const pushesBefore = pushCount
         const payloadObj = asObj(c['payload'])
+        // GOXF (02712a8): Muse also sends a single object under data.audio / data.video / data.file
+        // ({ path: 'sandbox://workspace/…', mime, label }); treat it like a one-item list. data.file
+        // carries no media kind, so it is read untyped (the path's own filename wins over the label).
+        const childKinds: Array<[string, string]> = [
+          ['videos', 'video'], ['audios', 'audio'], ['video', 'video'], ['audio', 'audio'], ['file', ''], ['files', '']
+        ]
         for (const holder of [c, nestedData, payloadObj, asObj(payloadObj?.['data'])]) {
-          for (const key of ['videos', 'audios'] as const) {
-            const list = holder?.[key]
-            if (!Array.isArray(list) || !list.some((v) => museString(asObj(v)?.['path']))) continue
+          for (const [key, childType] of childKinds) {
+            const v = holder?.[key]
+            const items = Array.isArray(v) ? v : asObj(v) ? [v] : []
+            if (!items.some((item) => museString(asObj(item)?.['path']))) continue
             // Duplicate paths are merged by push(), so re-reading lists the recursion
             // below also visits is harmless.
-            inspectObject(list, depth + 1, key === 'videos' ? 'video' : 'audio')
+            inspectObject(v, depth + 1, childType)
           }
         }
         listsChildMedia = pushCount > pushesBefore

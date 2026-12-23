@@ -23,7 +23,9 @@ describe('Muse generated image deduplication & card layout (#169)', () => {
       text: '公园的照片\n![公园的照片](/fs/raw/workspace/generated/park.png)'
     })
     expect(parts.map((p) => p.path)).toEqual(['workspace/generated/park.png', 'workspace/generated/park-2.png'])
-    expect(getMessageMedia({ role: 'user', media, text: '' })).toEqual([])
+    // GOXF: a user message shows its media only when the local attachments are gone (history reload).
+    expect(getMessageMedia({ role: 'user', media, text: '', attachments: [{ id: 'a1', name: 'park.png', mimeType: 'image/png', size: 1 } as never] })).toEqual([])
+    expect(getMessageMedia({ role: 'user', media, text: '' })).toEqual(media)
   })
 
   it('preserves video/audio kind when inline workspace markdown repeats an AV path', () => {
@@ -107,7 +109,8 @@ describe('Muse generated image deduplication & card layout (#169)', () => {
         parts: [{ kind: 'image', path: PNG_DATA, name: 'park.png', mimeType: 'image/png' }]
       })
     )
-    expect(html).toContain('w-fit max-w-[78%]')
+    // GOXF renders its own picture tiles in the chat (shrink-wrapped, self-start) instead of the upstream 78% list.
+    expect(html).toContain('w-fit max-w-full self-start')
     expect(html).toContain('block w-fit max-w-full cursor-zoom-in')
     expect(html).not.toContain('block w-full cursor-zoom-in')
   })
@@ -181,6 +184,7 @@ describe('Muse generated image rendering after history rehydration (#173)', () =
 
     const afterPoll = renderBubbles()
     expect(afterPoll.join('').match(/<img\b/g)).toHaveLength(1)
-    expect(afterPoll.join('')).toContain('w-fit max-w-[78%]')
+    // GOXF picture tile layout (see the layout test above).
+    expect(afterPoll.join('')).toContain('w-fit max-w-full self-start')
   })
 })

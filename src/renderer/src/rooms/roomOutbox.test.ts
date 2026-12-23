@@ -33,7 +33,7 @@ function setup(opts: {
     limit: opts.limit ?? 4,
     messages: []
   }
-  useRooms.setState({ rooms: [room], speakers: {}, liveReplies: {}, turnProgress: {}, errors: {}, roundLimitPauses: {} })
+  useRooms.setState({ rooms: [room], speakers: {}, liveReplies: {}, turnProgress: {}, errors: {}, roundLimitPauses: {}, roundCaps: {} })
   const accounts: Record<string, BotAccount> = {}
   const bots: Bot[] = opts.roster.map((m) => {
     accounts[m.accountId] = {
@@ -185,7 +185,7 @@ describe('Collaboration room busy/offline member outbox (#244)', () => {
     })
   })
 
-  it('preserves room.limit accounting for deferred turns and resumes them on continueRoom', async () => {
+  it('preserves room.limit accounting for deferred turns and resumes them on continueRoom (GOXF counting)', async () => {
     const roster = [member('alpha', 'Alpha'), member('beta', 'Beta')]
     const calls: string[] = []
     let betaOffline = true
@@ -207,9 +207,11 @@ describe('Collaboration room busy/offline member outbox (#244)', () => {
     })
 
     await submitBrief('room-outbox', '@Alpha start')
-    // Alpha used round 1 of limit=1; Beta's handoff must hit the round cap, not fire a free extra round.
+    // GOXF：回用户的第一句不计入上限（isAutoTurn），Alpha 免费；Beta 的接力是第 1 次自动来回，
+    // 离线时进 outbox 并带上剩下的 1 次预算（上游这里会直接撞上限）。
     expect(calls).toEqual(['acc_alpha'])
-    expect(useRooms.getState().roundLimitPauses['room-outbox']?.pending.map((p) => p.botId)).toEqual(['beta'])
+    expect(useOutboxStore.getState().queues['room:room-outbox:beta']?.items[0]?.roomRoundBudget).toBe(1)
+    expect(useRooms.getState().roundCaps['room-outbox']).toBeUndefined()
 
     betaOffline = false
     await continueRoom('room-outbox', 1)
@@ -222,7 +224,8 @@ describe('Collaboration room busy/offline member outbox (#244)', () => {
     let betaOffline = true
     setup({
       roster,
-      limit: 2,
+      // GOXF：第一句回用户不计数，所以 limit=1 才等于上游 limit=2 时「只剩 1 次预算」的情形。
+      limit: 1,
       getStatus: (acc) => (acc === 'acc_beta' && betaOffline ? 'offline' : 'online'),
       sendMessage: async (msg, emit) => {
         calls.push(msg.accountId)
@@ -256,7 +259,8 @@ describe('Collaboration room busy/offline member outbox (#244)', () => {
     let betaReplies = 0
     setup({
       roster,
-      limit: 2,
+      // GOXF：第一句回用户不计数，limit=1 对应上游的 limit=2。
+      limit: 1,
       getStatus: (acc) => (acc === 'acc_beta' && betaOffline ? 'offline' : 'online'),
       sendMessage: async (msg, emit) => {
         calls.push(msg.accountId)
@@ -304,9 +308,10 @@ describe('Collaboration room busy/offline member outbox (#244)', () => {
     expect(queue?.items.map((i) => i.id)).toEqual(['out_beta_2', 'out_beta_3'])
 
     const pause = useRooms.getState().roundLimitPauses['room-outbox']
-    expect(pause?.limit).toBe(2)
+    expect(pause?.limit).toBe(1)
     expect(pause?.pending.map((p) => p.botId)).toEqual(['alpha'])
-    expect(useRooms.getState().errors['room-outbox']).toContain('已达 2 轮上限')
+    // GOXF #69：停在上限显示上限卡片，不写 errors。
+    expect(useRooms.getState().roundCaps['room-outbox']).toMatchObject({ limit: 1, waiting: ['Alpha'] })
 
     // Direct delivery while roundLimitPauses is active must also be gated.
     const blocked = await deliverQueuedRoomMemberTurn(queue!.items[0]!)

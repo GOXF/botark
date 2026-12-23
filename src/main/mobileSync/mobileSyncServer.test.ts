@@ -514,7 +514,8 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
     const sockets: WebSocket[] = []
     try {
       const { base, deviceToken } = await pairTestDevice(server)
-      expect(vi.getTimerCount()).toBe(1)
+      // GOXF (#95): besides the heartbeat, a running server keeps its hostRescan interval.
+      expect(vi.getTimerCount()).toBe(2)
       const url = `${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`
 
       const first = new WebSocket(url)
@@ -533,7 +534,7 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       await Promise.all([firstClosed, disconnected])
       await tick(2)
       expect(firstPing).not.toHaveBeenCalled()
-      expect(vi.getTimerCount()).toBe(1)
+      expect(vi.getTimerCount()).toBe(2)
 
       const second = new WebSocket(url, { autoPong: false })
       sockets.push(second)
@@ -1182,7 +1183,10 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
         sockets.push(ws)
         const frames: Array<{ json: Record<string, unknown>; isBinary: boolean }> = []
         ws.on('message', (raw, isBinary) => {
-          frames.push({ json: JSON.parse(String(raw)) as Record<string, unknown>, isBinary })
+          const json = JSON.parse(String(raw)) as Record<string, unknown>
+          // GOXF: hosts / mcp side frames ride beside snapshots; this fan-out check skips them.
+          if (SIDE_FRAMES.has(String(json['type'] ?? ''))) return
+          frames.push({ json, isBinary })
         })
         await once(ws, 'open')
         await vi.waitFor(() => expect(frames.length).toBe(1))
@@ -1190,8 +1194,9 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       }
 
       const legacy = await connect('')
-      const patchOnly = await connect('snapshot-patch-v1')
-      const modern = await connect('snapshot-patch-v1,orca-platform-v1,room-create-v1,decisions-v1')
+      // GOXF: patches also need open-platforms + sessions-widgets (the full snapshot is what gets diffed).
+      const patchOnly = await connect('open-platforms,sessions-widgets,snapshot-patch-v1')
+      const modern = await connect('open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1,room-create-v1,decisions-v1')
 
       server.applySnapshotPatch({
         epoch: 'ep1',

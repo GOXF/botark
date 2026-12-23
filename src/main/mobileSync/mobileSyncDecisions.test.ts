@@ -398,7 +398,8 @@ describe('decisions-v1 authenticated idempotent decide endpoint', () => {
           body: JSON.stringify({ platformId: 'hermes', decision: 'allow_once' })
         })
         expect(res.status).toBe(200)
-        expect(await res.json()).toEqual({ ok: true })
+        // GOXF (#94): first answer wins, so the legacy route also reports already/record.
+        expect(await res.json()).toMatchObject({ ok: true, already: false })
         expect(legacyCommand).toEqual({
           kind: 'decideApproval',
           accountId: 'acc_h1',
@@ -508,7 +509,12 @@ describe('decisions-v1 authenticated idempotent decide endpoint', () => {
       )
       sockets.push(ws)
       const frames: Array<{ type: string; snapshot?: MobileWorkspaceSnapshot; patch?: MobileWorkspaceSnapshotPatch; capabilities?: string[] }> = []
-      ws.on('message', (raw) => frames.push(JSON.parse(String(raw))))
+      ws.on('message', (raw) => {
+        const frame = JSON.parse(String(raw)) as (typeof frames)[number]
+        // GOXF: the hosts side frame follows the first snapshot; this check is about snapshots only.
+        if (frame.type === 'hosts' || frame.type === 'mcp' || frame.type === 'interaction') return
+        frames.push(frame)
+      })
       await vi.waitFor(() => expect(frames).toHaveLength(1))
       expect(frames[0]?.snapshot?.decisions).toBeUndefined()
 

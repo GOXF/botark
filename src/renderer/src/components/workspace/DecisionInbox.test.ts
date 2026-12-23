@@ -1,6 +1,7 @@
 import { createElement, isValidElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatRelativeTime } from '@/components/canvas/canvasView'
 import { usePrefsStore, type Locale } from '@/store/prefsStore'
 import {
   buildDecisionInboxRows,
@@ -85,8 +86,15 @@ describe('DecisionInbox harness', () => {
     expect(html).toContain('Muse Sentinel')
     expect(html).toContain('Hermes Coder')
     expect(html).toContain('Allow command: git push origin main')
-    expect(html).toContain('3m ago')
-    expect(html).toContain('1h ago')
+    // The elapsed label reads the locale through the store hook, which SSR takes from the initial snapshot
+    // (GOXF defaults to Chinese), so compare against that locale's formatting.
+    const ssrLocale = usePrefsStore.getInitialState().locale
+    expect(html).toContain(formatRelativeTime(NOW - 3 * 60_000, NOW, ssrLocale))
+    expect(html).toContain(formatRelativeTime(NOW - 60 * 60_000, NOW, ssrLocale))
+    if (ssrLocale === 'en') {
+      expect(html).toContain('3m ago')
+      expect(html).toContain('1h ago')
+    }
     expect(html).toContain('data-decision-option="allow_once"')
     expect(html).toContain('data-decision-option="deny"')
     expect(html).toContain('Open conversation')

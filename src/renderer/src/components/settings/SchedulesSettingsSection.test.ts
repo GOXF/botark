@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ScheduleItem } from '@shared/schedules'
 import { translate } from '@/lib/i18n'
+import { usePrefsStore } from '@/store/prefsStore'
 import { ScheduleEditorForm, SchedulesSectionView } from './SchedulesSettingsSection'
 import { ScheduledPromptsCardView } from '../schedules/ScheduledPromptsCard'
 
@@ -137,8 +138,10 @@ describe('ScheduleEditorForm', () => {
         html = renderToStaticMarkup(createElement(ScheduleEditorForm, { initial: broken, onClose: vi.fn() }))
       }).not.toThrow()
       expect(html).toContain('role="alert"')
-      expect(html).toContain('Timezone must be a valid IANA zone')
-      expect(html).toMatch(/<button[^>]*disabled[^>]*>Save schedule/)
+      // SSR reads the initial locale snapshot (GOXF defaults to Chinese), so assert in that locale.
+      const initial = (key: string) => translate(usePrefsStore.getInitialState().locale, key)
+      expect(html).toContain(initial('Timezone must be a valid IANA zone'))
+      expect(html).toMatch(new RegExp(`<button[^>]*disabled[^>]*>${initial('Save schedule')}`))
     }
   })
 })

@@ -61,6 +61,8 @@ describe('dispatchDecisionSource', () => {
 
   it('localizes approval card copy across all six supported locales', () => {
     const locales: Locale[] = ['zh', 'en', 'ja', 'es', 'ko', 'ca']
+    // GOXF defaults to Chinese, so pin English before taking the reference title.
+    usePrefsStore.setState({ locale: 'en' })
     const englishTitle = mapDispatchApprovalToDecision(sampleCard()).title
     for (const locale of locales) {
       usePrefsStore.setState({ locale })

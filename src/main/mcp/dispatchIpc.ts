@@ -80,6 +80,12 @@ export const DISPATCH_CLOUDFLARED_TOKEN_VAULT_KEY = 'internal.dispatch.cloudflar
 const PATH_KEY_NAME = 'dispatch'
 /** How long a stopped gateway start may still finish (and be torn down in order) before stop stops waiting. */
 const GATEWAY_ABORT_GRACE_MS = 1_500
+/**
+ * How long closing a connector waits for its canceled gateway start to tear down (tunnel process killed,
+ * local listener closed). Cancellation is immediate in practice; the cap only matters when another
+ * gateway entry keeps the start going.
+ */
+const GATEWAY_CANCEL_WAIT_MS = 300
 
 /**
  * Optional environment variables for server / headless deployments (ignored for manual UI starts):
@@ -826,6 +832,10 @@ async function startOnGateway(
   const handler = createDispatchMcpHandler({ ...serverDeps, getPathKeyHash: () => pathKey?.hash })
   const gw = sharedGateway()
   const mounts: GatewayMount[] = []
+  // Stop / mode switch / account purge abort this: a mount still waiting on the gateway is withdrawn and,
+  // when nothing else uses the gateway, its startup (tunnel process + local listener) is canceled.
+  const signal = pending.abortController.signal
+  let mountsSettling: Promise<unknown> | undefined
   let connectorRef: ActiveConnector | undefined
   const onClosed = (): void => {
     if (connectorRef && active === connectorRef) void stopDispatchConnector()
@@ -835,6 +845,18 @@ async function startOnGateway(
     isCredentialRevoked: (key) => handler.isCredentialRevoked(key),
     async close(): Promise<void> {
       handler.close()
+      if (mountsSettling) {
+        // Let a canceled gateway start finish its teardown (bounded: another entry may keep it starting).
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([
+          mountsSettling,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, GATEWAY_CANCEL_WAIT_MS)
+            timer.unref?.()
+          })
+        ])
+        if (timer) clearTimeout(timer)
+      }
       await Promise.allSettled(mounts.splice(0).map((m) => m.unmount()))
     },
     get healthUrl(): string | undefined {
@@ -844,16 +866,16 @@ async function startOnGateway(
   }
   pending.server = backend
   try {
-    const mainMount = gw.mount({ prefix: '/mcp', handler: (req, res) => handler.handle(req, res), onClosed })
+    const mainMount = gw.mount({ prefix: '/mcp', handler: (req, res) => handler.handle(req, res), onClosed, signal })
     // #213 /healthz on the shared gateway too (unauthenticated liveness; no secrets). Mounted alongside /mcp so it
     // answers while the tunnel is still starting.
     const healthMount = gw.isMounted('/healthz')
       ? undefined
-      : gw.mount({ prefix: '/healthz', handler: (req, res) => handler.handle(req, res), onClosed })
+      : gw.mount({ prefix: '/healthz', handler: (req, res) => handler.handle(req, res), onClosed, signal })
     const settled = Promise.allSettled([mainMount, healthMount ?? Promise.resolve(undefined)])
+    mountsSettling = settled
     // Stop / quit must not hang on a slow tunnel: once aborted, wait at most a short grace period
     // (so a tunnel that is about to land is torn down in order), then unmount whatever lands later.
-    const signal = pending.abortController.signal
     const aborted = new Promise<'aborted'>((resolve) => {
       const giveUp = (): void => {
         const timer = setTimeout(() => resolve('aborted'), GATEWAY_ABORT_GRACE_MS)

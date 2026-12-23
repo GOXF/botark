@@ -244,7 +244,8 @@ describe('MediaPreview download guards, filename sanitization & data URL handlin
         parts: [{ kind: 'file', path: 'workspace/archive.zip', name: 'archive.zip', mimeType: 'application/zip' }]
       }))
     })
-    const downloadBtn = allNodes(container).find((n) => n.nodeName === 'BUTTON' && n.textContent.includes('Download'))!
+    // GOXF file card: the download action is an icon button labelled via aria-label/title.
+    const downloadBtn = allNodes(container).find((n) => n.nodeName === 'BUTTON' && (n.attributes['aria-label'] === 'Download' || n.textContent.includes('Download')))!
     expect(downloadBtn).toBeDefined()
 
     act(() => {

@@ -440,7 +440,7 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
       removeItem: () => {}
     })
     const room = makeRoom([])
-    useRooms.setState({ rooms: [room], speakers: {}, liveReplies: {}, turnProgress: {}, errors: {}, roundLimitPauses: {} })
+    useRooms.setState({ rooms: [room], speakers: {}, liveReplies: {}, turnProgress: {}, errors: {}, roundLimitPauses: {}, roundCaps: {} })
     useBotStore.setState({
       bots: roster.map((m) => ({
         id: m.botId, name: m.name, emoji: '', description: '', platformId: m.platform, groupId: 'g1',
@@ -491,14 +491,16 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
     return sent
   }
 
+  // GOXF #69：到上限停下时显示本轮的上限卡片（roundCaps，「继续 / 调高并继续」），不是上游的 errors 文案；
+  // 回用户的第一句不计入上限（isAutoTurn），所以 limit=4 时停在第 5 次发送。上游 roundLimitPauses 只作镜像。
   it('surfaces a round-limit pause and continues preserving brief, cursors, sessions, and memory without duplicate dispatch', async () => {
-    const sent = mockPingPong(5)
+    const sent = mockPingPong(6)
     await submitBrief('room_budget', '@Muse design the rollout in five steps')
 
     const pausedRoom = useRooms.getState().rooms[0]!
-    expect(sent).toHaveLength(4)
-    expect(useRooms.getState().errors['room_budget']).toContain('已达 4 轮上限')
-    expect(useRooms.getState().roundLimitPauses['room_budget']?.pending.map((p) => p.botId)).toEqual(['muse'])
+    expect(sent).toHaveLength(5)
+    expect(useRooms.getState().roundCaps['room_budget']).toMatchObject({ limit: 4, waiting: ['Dot'] })
+    expect(useRooms.getState().roundLimitPauses['room_budget']?.pending.map((p) => p.botId)).toEqual(['dot'])
 
     const briefBefore = pausedRoom.brief
     const messageCountBefore = pausedRoom.messages.length
@@ -509,11 +511,12 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
 
     // Calling continueRoom concurrently must not double-dispatch.
     await Promise.all([continueRoom('room_budget'), continueRoom('room_budget')])
+    await roomRunFinished('room_budget')
 
     const finalRoom = useRooms.getState().rooms[0]!
-    expect(sent).toHaveLength(5)
-    expect(sent[4]!.accountId).toBe('acc_muse')
-    expect(sent[4]!.sessionId).toBe('muse-sess-1')
+    expect(sent).toHaveLength(6)
+    expect(sent[5]!.accountId).toBe('acc_dot')
+    expect(sent[5]!.sessionId).toBe('dot-sess-1')
     expect(finalRoom.brief).toBe(briefBefore)
     // Exactly one new bot post (the final reply), no extra synthetic User brief message.
     expect(finalRoom.messages.length).toBe(messageCountBefore + 1)
@@ -525,29 +528,31 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
 
     // Further continueRoom calls after completion are no-ops.
     await continueRoom('room_budget')
-    expect(sent).toHaveLength(5)
+    expect(sent).toHaveLength(6)
   })
 
   it('continues repeatedly across multiple round-limit pauses until completion', async () => {
-    const sent = mockPingPong(11)
+    const sent = mockPingPong(12)
     await submitBrief('room_budget', '@Muse run an eleven-step review')
-    expect(sent).toHaveLength(4)
-    expect(useRooms.getState().roundLimitPauses['room_budget']).toBeDefined()
+    expect(sent).toHaveLength(5)
+    expect(useRooms.getState().roundCaps['room_budget']).toBeDefined()
 
-    const firstContinue = continueRoom('room_budget')
-    await firstContinue
+    await continueRoom('room_budget')
     await roomRunFinished('room_budget')
-    expect(sent).toHaveLength(8)
-    expect(useRooms.getState().errors['room_budget']).toContain('已达 4 轮上限')
+    expect(sent).toHaveLength(9)
+    expect(useRooms.getState().roundCaps['room_budget']).toMatchObject({ limit: 4 })
     expect(useRooms.getState().roundLimitPauses['room_budget']).toBeDefined()
 
     await continueRoom('room_budget')
-    expect(sent).toHaveLength(11)
+    await roomRunFinished('room_budget')
+    expect(sent).toHaveLength(12)
     expect(useRooms.getState().rooms[0]?.finalId).toBe(useRooms.getState().rooms[0]?.messages.at(-1)?.id)
     expect(useRooms.getState().roundLimitPauses['room_budget']).toBeUndefined()
   })
 
-  it('executes a blocked workspace tool when continuing after the round limit', async () => {
+  // GOXF：工具结果的回合（trigger 作者为 Tool）不计入上限，所以在最后一次允许的发言里请求的工具当场执行，
+  // 不会像上游 #249 那样挂成 pendingTool 等 continueRoom。
+  it('runs a workspace tool requested on the last allowed turn without waiting for a continuation', async () => {
     const sent: OutgoingMessage[] = []
     let emit!: (msg: IncomingMessage) => void
     vi.spyOn(adapterRegistry, 'get').mockReturnValue({
@@ -556,9 +561,9 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
       sendMessage: async (msg: OutgoingMessage): Promise<SendReceipt> => {
         sent.push(msg)
         const n = sent.length
-        const text = n === 4
+        const text = n === 5
           ? '[TOOL] {"name":"read","args":{"path":"notes.md"}}'
-          : n === 5
+          : n === 6
             ? '[FINAL]\nRead notes and finished.'
             : `@${msg.accountId === 'acc_muse' ? 'Dot' : 'Muse'} step ${n}`
         emit({ id: `tool_reply_${n}`, conversationId: msg.conversationId, accountId: msg.accountId, text, createdAt: n })
@@ -567,18 +572,13 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
     } as unknown as PlatformAdapter)
 
     await submitBrief('room_budget', '@Muse inspect the workspace notes')
-    expect(sent).toHaveLength(4)
-    expect(useRooms.getState().errors['room_budget']).toContain('工具 read 尚未执行')
-    const pause = useRooms.getState().roundLimitPauses['room_budget']
-    expect(pause?.pendingTool).toMatchObject({ botId: 'dot', name: 'read', args: { path: 'notes.md' } })
-
     const workspaceRun = vi.mocked((window as unknown as { electron: { workspace: { run: unknown } } }).electron.workspace.run)
-    expect(workspaceRun).not.toHaveBeenCalled()
-
-    await continueRoom('room_budget')
     expect(workspaceRun).toHaveBeenCalledOnce()
-    expect(sent).toHaveLength(5)
-    expect(sent[4]!.text).toContain('[Tool] file body')
+    expect(sent).toHaveLength(6)
+    expect(sent[5]!.accountId).toBe('acc_muse')
+    expect(sent[5]!.text).toContain('[Tool] file body')
+    expect(useRooms.getState().roundCaps['room_budget']).toBeUndefined()
+    expect(useRooms.getState().roundLimitPauses['room_budget']).toBeUndefined()
     expect(useRooms.getState().rooms[0]?.finalId).toBe(useRooms.getState().rooms[0]?.messages.at(-1)?.id)
   })
 
@@ -598,12 +598,16 @@ describe('Issue #249: progress-aware round-limit continuation', () => {
     } as unknown as PlatformAdapter)
 
     await submitBrief('room_budget', '@Muse check auth')
-    expect(useRooms.getState().errors['room_budget']).toContain('Admin session expired')
+    // GOXF #61/#67：失败写成群里的一条通知（「本轮未送达」），不放 errors。
+    expect(useRooms.getState().rooms[0]?.messages.at(-1)).toMatchObject({ notice: true })
+    expect(useRooms.getState().roundCaps['room_budget']).toBeUndefined()
     expect(useRooms.getState().roundLimitPauses['room_budget']).toBeUndefined()
 
     mode = 'timeout'
+    const before = useRooms.getState().rooms[0]!.messages.length
     await submitBrief('room_budget', '@Muse check timeout', { timeouts: { turnMs: 30 } })
-    expect(useRooms.getState().errors['room_budget']).toBeTruthy()
+    expect(useRooms.getState().rooms[0]!.messages.slice(before).some((m) => m.notice)).toBe(true)
+    expect(useRooms.getState().roundCaps['room_budget']).toBeUndefined()
     expect(useRooms.getState().roundLimitPauses['room_budget']).toBeUndefined()
 
     // Explicit stop during an active run never leaves a continuable pause behind.
