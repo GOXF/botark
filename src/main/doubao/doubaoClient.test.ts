@@ -51,6 +51,73 @@ describe('Doubao Ark client', () => {
     expect(JSON.parse(String(fetch.mock.calls[0]?.[2]?.body))).not.toHaveProperty('thinking')
   })
 
+  it('settles at [DONE] without waiting for EOF or the idle timeout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const cancel = vi.fn()
+      const frames = [
+        'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n',
+        'data: [DONE]\n\n',
+        'data: {"choices":[{"delta":{"content":"ignored"}}]}\n\n'
+      ].join('')
+      fetch.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(frames))
+        },
+        cancel
+      })))
+      let settled = false
+      const run = streamChat({ accountId: 'a', conversationId: 'c', requestId: 'r-done', text: 'hi' }, () => undefined)
+        .finally(() => { settled = true })
+      await vi.advanceTimersByTimeAsync(1_000)
+      const settledEarly = settled
+      await vi.advanceTimersByTimeAsync(120_000)
+      await run.catch(() => undefined)
+      expect(settledEarly).toBe(true)
+      await expect(run).resolves.toMatchObject({ message: { text: 'hello' } })
+      expect(cancel).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recognizes [DONE] with trailing spaces or tabs in both streamed and flushed frames', async () => {
+    for (const [index, sentinel] of ['data: [DONE]   \n\n', 'data: [DONE]\t', 'data: [DONE]  \r\n\r\n'].entries()) {
+      const cancel = vi.fn()
+      const frames = `data: {"choices":[{"delta":{"content":"hello ${index}"}}]}\n\n${sentinel}`
+      fetch.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(frames))
+          if (sentinel.endsWith('\n\n')) {
+            // Keep the connection open: only [DONE] ends the turn.
+          } else {
+            controller.close()
+          }
+        },
+        cancel
+      })))
+      await expect(
+        streamChat({ accountId: 'a', conversationId: `c-ws-${index}`, requestId: `r-ws-${index}`, text: 'hi' }, () => undefined)
+      ).resolves.toMatchObject({ message: { text: `hello ${index}` } })
+      if (sentinel.endsWith('\n\n')) expect(cancel).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('still resolves on [DONE] when reader.cancel rejects', async () => {
+    const cancel = vi.fn(() => Promise.reject(new Error('cancel failed')))
+    const frames = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n'
+    fetch.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(frames))
+      },
+      cancel
+    })))
+    await expect(
+      streamChat({ accountId: 'a', conversationId: 'c', requestId: 'r-cancel', text: 'hi' }, () => undefined)
+    ).resolves.toMatchObject({ message: { text: 'done' } })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it('sends an isolated run as one user message with no tools, system prompt, history, or attachments', async () => {
     const session = store.createSession('a', 'keep')
     store.appendTurn('a', session.id, [
