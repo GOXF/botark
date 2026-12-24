@@ -55,6 +55,16 @@ vi.hoisted(() => {
       this.ownerDocument = ownerDocument
     }
 
+    // GOXF：侧栏多了会话/协作/任务分段控件（SegmentedControl → useGlide 会 querySelector），
+    // 假 DOM 补一个空实现；本用例只测设置齿轮的默认页签。
+    querySelector(): null {
+      return null
+    }
+
+    querySelectorAll(): FakeNode[] {
+      return []
+    }
+
     get className(): string {
       return this.attributes.class ?? ''
     }

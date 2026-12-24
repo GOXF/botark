@@ -1297,7 +1297,12 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
 
       const frames: Array<{ raw: string; isBinary: boolean }> = []
       socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${encodeURIComponent(deviceToken)}&caps=decisions-v1`)
-      socket.on('message', (data, isBinary) => frames.push({ raw: String(data), isBinary }))
+      // GOXF：连上后桌面会多推 hosts / mcp 旁路帧（线路切换用），这里只数快照与实时事件帧。
+      socket.on('message', (data, isBinary) => {
+        const raw = String(data)
+        if (SIDE_FRAMES.has(String((JSON.parse(raw) as { type?: unknown }).type ?? ''))) return
+        frames.push({ raw, isBinary })
+      })
       await vi.waitFor(() => expect(frames.length).toBe(1))
       server.broadcastLiveEvent({
         type: 'message_delta',
@@ -1359,7 +1364,12 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
 
       const frames: Array<{ raw: Buffer; isBinary: boolean }> = []
       socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${encodeURIComponent(deviceToken)}&caps=decisions-v1`)
-      socket.on('message', (data, isBinary) => frames.push({ raw: Buffer.from(data as Buffer), isBinary }))
+      // GOXF：跳过 hosts / mcp 旁路帧，只看首个快照帧。
+      socket.on('message', (data, isBinary) => {
+        const raw = Buffer.from(data as Buffer)
+        if (raw.byteLength < 64 * 1024 && SIDE_FRAMES.has(String((JSON.parse(raw.toString('utf8')) as { type?: unknown }).type ?? ''))) return
+        frames.push({ raw, isBinary })
+      })
       await vi.waitFor(() => expect(frames.length).toBe(1))
 
       expect(frames[0]!.isBinary).toBe(false)
