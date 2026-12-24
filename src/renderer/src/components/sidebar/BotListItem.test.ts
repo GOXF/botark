@@ -638,6 +638,7 @@ describe('sidebar overlay lock and inline rename', () => {
       unread: 2
     }
     peerMock.state = {
+      peerId: 'peer-local',
       running: true,
       disabledReason: null,
       port: 1,
@@ -748,6 +749,7 @@ describe('sidebar overlay lock and inline rename', () => {
     }
     ;(globalThis.window as unknown as { electron?: unknown }).electron = { peerSync: sync }
     peerMock.state = {
+      peerId: 'peer-local',
       running: true,
       disabledReason: null,
       port: 1,
@@ -827,6 +829,7 @@ describe('sidebar overlay lock and inline rename', () => {
     }
     ;(globalThis.window as unknown as { electron?: unknown }).electron = { peerSync: sync }
     peerMock.state = {
+      peerId: 'peer-local',
       running: true,
       disabledReason: null,
       port: 1,
@@ -881,6 +884,8 @@ describe('sidebar overlay lock and inline rename', () => {
   it('keeps the new PeerSync room entry accessible from the 协作 group rooms section', async () => {
     peerMock.state = {
       running: true,
+      // 上游 #280 起 PeerSyncStateView 必带 peerId（自邀判断用），GOXF 这条用例补上。
+      peerId: null,
       disabledReason: null,
       port: 1,
       hosts: [],
@@ -961,6 +966,7 @@ describe('sidebar overlay lock and inline rename', () => {
       bots: []
     })
     peerMock.state = {
+      peerId: 'peer-local',
       running: true,
       disabledReason: null,
       port: 1,

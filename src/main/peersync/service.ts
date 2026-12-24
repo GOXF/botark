@@ -233,6 +233,7 @@ export class PeerSyncService {
         this.flush(peerId)
       },
       queuedRosterEpochs: (peerId, roomId) => this.files.queuedRosterEpochs(peerId, roomId),
+      directoryRevision: () => this.store.revision + this.files.sessionRevision,
       enqueueRosterInOrder: (peerId, frame) => {
         if (frame.type !== 'room.roster') throw new PeerSyncError('room-invalid', 'Only roster frames can be slotted')
         const body = Buffer.from(encodeFrame(frame)).toString('utf8')
@@ -262,6 +263,7 @@ export class PeerSyncService {
     })
     const rooms = this.rooms.snapshot()
     return {
+      peerId: this.options.identity.peerId,
       running: this.running,
       disabledReason: null,
       port: this.port,
@@ -349,8 +351,9 @@ export class PeerSyncService {
       perMessageDeflate: false,
       skipUTF8Validation: true
     })
+    const boundHosts: string[] = []
     let port = requested
-    let assigned = false
+    let firstBindError: unknown = null
     try {
       for (const host of hosts) {
         const server = createServer((_req, res) => {
@@ -358,10 +361,22 @@ export class PeerSyncService {
           res.end()
         })
         server.on('upgrade', (req, socket, head) => this.onUpgrade(req, socket, head))
-        this.http.push(server)
-        // Later hosts share the port the first bind actually received, including a second 127.0.0.1.
-        port = await listen(server, assigned ? port : requested, host)
-        assigned = true
+        const targetPort = boundHosts.length > 0 ? port : requested
+        try {
+          // Later hosts share the port the first successful bind actually received.
+          port = await listen(server, targetPort, host)
+          this.http.push(server)
+          boundHosts.push(host)
+        } catch (error) {
+          server.removeAllListeners()
+          server.close()
+          if (firstBindError === null) firstBindError = error
+          console.warn(`[peersync] skipping bind ${host}:${targetPort}`, error instanceof Error ? error.message : error)
+        }
+      }
+      if (boundHosts.length === 0) {
+        if (firstBindError !== null) throw firstBindError
+        throw new PeerSyncError('dial', 'PeerSync found no LAN or Tailscale address to bind')
       }
     } catch (error) {
       await this.closeListeners()
@@ -376,8 +391,8 @@ export class PeerSyncService {
       await this.closeListeners()
       return this.getState()
     }
-    this.port = hosts.length > 0 ? port : null
-    this.hosts = hosts
+    this.port = port
+    this.hosts = boundHosts
     this.running = true
     this.dispatchAbort = new AbortController()
     await this.enqueueRelay(() => this.syncRelay())
@@ -559,7 +574,7 @@ export class PeerSyncService {
   }
 
   attachBot(roomId: string, displayName: string, accountId: string, platformId: string = DEFAULT_ISOLATED_PLATFORM): { certId: string; botRef: string; admitted: boolean } {
-    const view = this.rooms.snapshot().rooms.find((room) => room.roomId === roomId)
+    const view = this.rooms.roomView(roomId)
     if (!view || view.left || view.conflict) throw new PeerSyncError('room-forbidden', 'That room cannot take a bot')
     this.rooms.assertBotSlot(roomId, this.options.identity.peerId)
     const issued = this.certs.issue({
@@ -600,7 +615,7 @@ export class PeerSyncService {
     }
     const unsupported = isolatedAdapterReason(local.platformId)
     if (unsupported) throw new PeerSyncError('unsupported', unsupported)
-    const view = this.rooms.snapshot().rooms.find((room) => room.roomId === roomId)
+    const view = this.rooms.roomView(roomId)
     if (!view || view.left || view.conflict) throw new PeerSyncError('room-forbidden', 'That room cannot dispatch')
     if (!view.bots.some((bot) => bot.certId === certId)) throw new PeerSyncError('room-forbidden', 'Bot is not on the roster')
     const inflightKey = `${roomId}\0${certId}`
@@ -1397,7 +1412,7 @@ export class PeerSyncService {
     const delay = link?.via === 'relay' ? 1000 : 200
     const timer = setTimeout(() => {
       this.timers.delete(timer)
-      if (!this.files.listOutbox().some((item) => item.peerId === peerId && item.id === id)) return
+      if (!this.files.hasQueued(peerId, id)) return
       this.files.deferInflight(peerId, id)
       this.pump(peerId)
     }, delay)

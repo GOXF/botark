@@ -18,16 +18,21 @@ function isTransientRenameError(error: unknown): boolean {
  * tracking a file snapshot do not have to serialize the payload twice.
  */
 export function writeJsonAtomic(path: string, data: unknown, mode = 0o600): string {
+  return writeTextAtomic(path, JSON.stringify(data, null, 2), mode)
+}
+
+/** Atomic mode-0600 write for callers that already hold the exact serialized JSON text. */
+export function writeTextAtomic(path: string, payload: string, mode = 0o600): string {
+  // GOXF：保留写盘耗时统计（goxfBlocking.noteSave），上游新增的 writeTextAtomic 也计入。
   const started = performance.now()
   try {
-    return writeJsonAtomicNow(path, data, mode)
+    return writeTextAtomicNow(path, payload, mode)
   } finally {
     noteSave(performance.now() - started)
   }
 }
 
-function writeJsonAtomicNow(path: string, data: unknown, mode: number): string {
-  const payload = JSON.stringify(data, null, 2)
+function writeTextAtomicNow(path: string, payload: string, mode: number): string {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = `${path}.${randomUUID()}.tmp`
   try {
