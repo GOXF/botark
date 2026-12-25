@@ -8,7 +8,7 @@ import { livePhrase } from './roomReading'
 import { RoomReadingLayout } from './RoomReadingPane'
 import { RoomJumpToLatest, RoomLoadEarlier } from './RoomScrollControls'
 import { useRoomScroll } from './useRoomScroll'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Bell,
   BellRing,
@@ -24,12 +24,13 @@ import { PaneHeader } from '@/components/layout/PaneHeader'
 import {
   ArkComposeNewSvg,
   ArkDrawerToggleSvg,
-  ArkExportDocSvg,
   ArkSlackWeaveSvg
 } from '@/components/ui/ArkGlyphs'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/Menu'
+import { MenuItem } from '@/components/ui/Menu'
+import { TranscriptExportMenu } from '@/components/chat/TranscriptExportMenu'
+import { buildRoomTranscript } from '@/lib/conversationExport'
 import { cn } from '@/lib/cn'
 import { useLocale, useT } from '@/lib/i18n'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -39,10 +40,13 @@ import { VIEW_TRACK, ViewTab } from '@/components/workspace/ViewTab'
 import { selectIsWatched, useWatchStore } from '@/store/watchStore'
 import { toggleRoomWatch } from '@/services/turnWatch'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
+import { RoomBranchBanner, SendConclusionDialog } from './RoomBranchControls'
+import { canBranchRoom } from './roomBranch'
 import { RoomGoalStrip } from './RoomGoalStrip'
 import { RoomDispatchLine } from './RoomDispatchLine'
-import { exportRoomJsonFile, exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
+import { exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
 import {
+  branchRoom,
   continueRoom,
   markRoomReadIfViewing,
   roomSlackDestination,
@@ -121,6 +125,10 @@ function RoomConversation({ id }: { id: string }) {
   const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
   const audience = useRooms((s) => s.externalAudiences[id])
+  const slackBound = useRooms((s) => Boolean(s.slackDestinations[id]))
+  const branchParentExists = useRooms((s) =>
+    Boolean(room?.branchOrigin && s.rooms.some((r) => r.id === room.branchOrigin!.parentRoomId))
+  )
 
   // Upstream #244: 「完成时通知我」 for the round that is running.
   const roomWatched = useWatchStore(selectIsWatched(`room:${id}`))
@@ -131,6 +139,15 @@ function RoomConversation({ id }: { id: string }) {
   const scroll = useRoomScroll(id, room?.messages ?? NO_MESSAGES)
 
   const insertMention = useCallback((memberName: string) => insertRoomMention(id, memberName), [id])
+  const [conclusionOpen, setConclusionOpen] = useState(false)
+  const [conclusionMessageId, setConclusionMessageId] = useState<string | undefined>(undefined)
+  const [sentToParent, setSentToParent] = useState<{ parentRoomId: string; title: string } | null>(null)
+
+  useEffect(() => {
+    setConclusionOpen(false)
+    setConclusionMessageId(undefined)
+    setSentToParent(null)
+  }, [id])
 
   // Upstream #265: a room that is on screen (focused, visible) keeps no unread count.
   useEffect(() => {
@@ -146,12 +163,30 @@ function RoomConversation({ id }: { id: string }) {
 
   const exportMessage = useCallback((messageId: string) => {
     const current = useRooms.getState().rooms.find((r) => r.id === id)
-    if (current) exportRoomMarkdownFile(current, messageId)
+    if (current) void exportRoomMarkdownFile(current, messageId)
   }, [id])
 
   useEffect(() => {
     if (room?.handoffUnread) markHandoffRead(id)
   }, [id, room?.handoffUnread])
+
+  const branchable = Boolean(
+    room &&
+    canBranchRoom(room, {
+      slackDestinations: slackBound ? { [id]: true } : undefined,
+      externalAudiences: audience ? { [id]: audience } : undefined
+    })
+  )
+  const handleBranch = useCallback((messageId: string) => {
+    const created = branchRoom(id, messageId)
+    if (created) selectBot(created.id)
+  }, [id, selectBot])
+
+  const handleOpenConclusion = useCallback((messageId?: string) => {
+    setConclusionMessageId(messageId)
+    setConclusionOpen(true)
+  }, [])
+
 
   if (!room) return <CreateRoom />
 
@@ -254,17 +289,14 @@ function RoomConversation({ id }: { id: string }) {
           </IconButton>
           <TranscriptSearchButton />
           {room.messages.length > 0 && (
-            <Menu>
-              <MenuTrigger asChild>
-                <IconButton label={t('Export conversation')}><ArkExportDocSvg /></IconButton>
-              </MenuTrigger>
-              <MenuContent align="end">
-                <MenuItem onSelect={() => exportRoomMarkdownFile(room)}>{t('Download Markdown (.md)')}</MenuItem>
-                <MenuItem onSelect={() => exportRoomJsonFile(room)}>{t('Download JSON (.json)')}</MenuItem>
-                <MenuSeparator />
-                <MenuItem onSelect={() => openRoomShare(id)}>{desktopCopy("生成分享页…", "Create share page…")}</MenuItem>
-              </MenuContent>
-            </Menu>
+            <TranscriptExportMenu
+              getDocument={() => {
+                const current = useRooms.getState().rooms.find((item) => item.id === room.id) ?? room
+                return buildRoomTranscript(current, locale)
+              }}
+            >
+              <MenuItem onSelect={() => openRoomShare(id)}>{desktopCopy("生成分享页…", "Create share page…")}</MenuItem>
+            </TranscriptExportMenu>
           )}
           <IconButton
             label={t(room.pinned ? 'Unpin from sidebar' : 'Pin to sidebar')}
@@ -289,6 +321,13 @@ function RoomConversation({ id }: { id: string }) {
       {/* GOXF #68: 现在怎么派人（总控页不显示） */}
       {!isGlobalAdmin(room) && <RoomDispatchLine room={room} />}
 
+      {room.branchOrigin && (
+        <RoomBranchBanner
+          room={room}
+          sentTo={sentToParent}
+          onOpenSendConclusion={() => handleOpenConclusion()}
+        />
+      )}
       <TranscriptSearchBar conversationId={id} messages={room.messages} focusMessage={focusRoomMessage} />
       <RoomContextFlash roomId={room.id} />
       <RoomGoalStrip room={room} />
@@ -363,6 +402,8 @@ function RoomConversation({ id }: { id: string }) {
                 finalId={room.finalId}
                 onMentionReply={insertMention}
                 onExport={exportMessage}
+                onBranch={branchable ? handleBranch : undefined}
+                onSendToParent={room.branchOrigin && branchParentExists ? handleOpenConclusion : undefined}
               />
 
               {speaker && (
@@ -383,6 +424,15 @@ function RoomConversation({ id }: { id: string }) {
       <RoomOutboxPanel roomId={id} />
       <RoomComposer key={id} room={room} speaker={speaker} audience={audience} />
       <RoomShareDialog room={room} />
+      {room.branchOrigin && (
+        <SendConclusionDialog
+          branch={room}
+          open={conclusionOpen}
+          initialMessageId={conclusionMessageId}
+          onOpenChange={setConclusionOpen}
+          onSent={(parentRoomId, title) => setSentToParent({ parentRoomId, title })}
+        />
+      )}
     </div>
   )
 }

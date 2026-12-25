@@ -470,4 +470,5 @@ export interface BotHubBridge {
   readonly goxfProxySubs?: GoxfProxySubsBridge
   /** GOXF: 群聊存储在主进程文件里（旧版本没有这个桥时退回 localStorage）。 */
   readonly rooms?: RoomsBridge
+  readonly transcriptExport?: import('./transcriptExport').TranscriptExportBridge
 }

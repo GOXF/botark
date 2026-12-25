@@ -95,6 +95,7 @@ describe('dispatchDecisionSource', () => {
               read: 'allow',
               send: 'ask',
               manage: 'deny',
+              tools: 'ask',
               file: 'deny',
               credentials: 'deny',
               payment: 'deny'
@@ -115,6 +116,7 @@ describe('dispatchDecisionSource', () => {
               read: 'allow',
               send: 'ask',
               manage: 'deny',
+              tools: 'ask',
               file: 'deny',
               credentials: 'deny',
               payment: 'deny'
