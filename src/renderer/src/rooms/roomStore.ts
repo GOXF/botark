@@ -382,6 +382,36 @@ interface RoomRun {
 const pendingTurns = new Map<string, Promise<unknown>>()
 const runs = new Map<string, RoomRun>()
 
+export type RoomRunLifecyclePhase = 'queued' | 'connecting' | 'streaming' | 'waiting_tool' | 'retrying'
+
+export interface RoomRunLifecycleEvent {
+  type: 'start' | 'phase' | 'activity' | 'end'
+  roomId: string
+  phase?: RoomRunLifecyclePhase
+  botId?: string
+  /** Short non-sensitive status label (phase or tool name) — never prompt or message text. */
+  summary?: string
+}
+
+/** Only plain tool identifiers may surface in `list_active_runs[].lastSummary`, never arbitrary bot prose. */
+const SAFE_ROOM_TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/
+
+let roomRunObserver: ((event: RoomRunLifecycleEvent) => void) | undefined
+
+/** Observe local room-turn lifecycle transitions (used by the Dispatch MCP Active Runs bridge). */
+export function setRoomRunObserver(observer: ((event: RoomRunLifecycleEvent) => void) | undefined): void {
+  roomRunObserver = observer
+}
+
+function emitRoomRun(event: RoomRunLifecycleEvent): void {
+  if (!roomRunObserver) return
+  try {
+    roomRunObserver(event)
+  } catch {
+    /* observers must never break a room turn */
+  }
+}
+
 /** True while a room loop is active (used by scheduled prompts to avoid interrupting a turn). */
 export function isRoomRunning(id: string): boolean {
   return runs.has(id) || Boolean(useRooms.getState().speakers[id])
@@ -540,6 +570,7 @@ export function stopRoom(id: string) {
   runs.delete(id)
   run?.controller.abort()
   run?.finish()
+  if (run) emitRoomRun({ type: 'end', roomId: id })
   void useOutboxStore.getState().pauseRoom(id, 'room-stopped').catch(() => undefined)
   useRooms.setState((s) => ({
     speakers: { ...s.speakers, [id]: undefined },
@@ -1128,6 +1159,7 @@ async function memberReply(
   const live = new Map<string, RoomIncomingReply>()
   const publishLiveReply = () => {
     const draft = collectRoomReply(live.values(), member, sessionId)
+    emitRoomRun({ type: 'activity', roomId: room.id, botId: member.botId })
     useRooms.setState((s) => ({ liveReplies: { ...s.liveReplies, [room.id]: live.size
       ? { id: postId, author: member.name, authorBotId: member.botId, ...draft }
       : undefined } }))
@@ -1370,6 +1402,7 @@ function createRoomRun(id: string, destination?: SlackDestination): RoomRun {
   const finished = new Promise<void>((resolve) => { finish = resolve })
   const run: RoomRun = { controller, finished, finish, slackDestination: destination }
   runs.set(id, run)
+  emitRoomRun({ type: 'start', roomId: id, phase: 'queued' })
   return run
 }
 
@@ -1393,6 +1426,13 @@ async function executeWorkspaceTool(
 ): Promise<{ result: RoomMessage; toolFailed: boolean }> {
   let resultText: string
   let toolFailed = false
+  emitRoomRun({
+    type: 'phase',
+    roomId: id,
+    phase: 'waiting_tool',
+    botId: member.botId,
+    summary: toolName && SAFE_ROOM_TOOL_NAME_RE.test(toolName) ? `Tool: ${toolName}` : 'Running tool'
+  })
   try {
     signal.throwIfAborted()
     if (parseError !== undefined) throw parseError
@@ -1513,6 +1553,7 @@ async function runRoomLoop(
       const isCoordinator = member.botId === coordinator?.botId
       if (next.handoff) recordHandoff(id, next.handoff, member.botId)
       const pendingKey = JSON.stringify([id, turnLockKey(member)])
+      emitRoomRun({ type: 'phase', roomId: id, phase: 'connecting', botId: member.botId })
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: member.name },
         turnProgress: { ...s.turnProgress, [id]: { turn: turn + 1, limit } }
@@ -1554,6 +1595,7 @@ async function runRoomLoop(
           }
           if (options.trackedBotId === member.botId) options.onTurnAccepted?.()
         }
+        emitRoomRun({ type: 'phase', roomId: id, phase: 'streaming', botId: currentMember.botId })
         pending = memberReply(
           active,
           currentMember,
@@ -1593,6 +1635,7 @@ async function runRoomLoop(
               failureKind: 'busy-offline'
             })
           }
+          emitRoomRun({ type: 'phase', roomId: id, phase: 'retrying', botId: member.botId })
           useRooms.setState((s) => ({
             speakers: clearRoomSpeaker(s, id, member.name),
             liveReplies: { ...s.liveReplies, [id]: undefined }
@@ -1753,6 +1796,7 @@ async function runRoomLoop(
   } finally {
     if (runs.get(id) === run) {
       runs.delete(id)
+      emitRoomRun({ type: 'end', roomId: id })
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: undefined },
         liveReplies: { ...s.liveReplies, [id]: undefined },
@@ -1954,6 +1998,7 @@ export async function submitBrief(
   } finally {
     if (runs.get(id) === run) {
       runs.delete(id)
+      emitRoomRun({ type: 'end', roomId: id })
       useRooms.setState((s) => ({
         speakers: { ...s.speakers, [id]: undefined },
         liveReplies: { ...s.liveReplies, [id]: undefined },

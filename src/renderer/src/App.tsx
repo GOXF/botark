@@ -19,6 +19,7 @@ import { useRooms } from '@/rooms/roomStore'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
 import { startDesktopNotifications } from '@/services/desktopNotifications'
+import { startDispatchRuntimeBridge } from '@/services/dispatchRuntimeBridge'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
 import { startSchedulesBridge } from '@/services/schedulesBridge'
 import { startOutboxBridge } from '@/services/outboxBridge'
@@ -88,6 +89,7 @@ export default function App() {
     const stop = startAdapterBridge()
     const stopNotifications = startDesktopNotifications()
     const stopMobileSync = startMobileSyncBridge()
+    const stopDispatchRuntime = startDispatchRuntimeBridge()
     const stopSchedules = startSchedulesBridge()
     const stopOutbox = startOutboxBridge()
     const stopPromptTemplates = startPromptTemplatesBridge()
@@ -201,6 +203,7 @@ export default function App() {
       stopOutbox()
       stopPromptTemplates()
       stopSchedules()
+      stopDispatchRuntime()
       stopMobileSync()
       stopNotifications()
       stop()
