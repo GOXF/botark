@@ -69,6 +69,24 @@ export interface RoomReference {
   fromBotId?: string
 }
 
+/** Lightweight parent link stored on a room branched from another local room (#272). */
+export interface RoomBranchOrigin {
+  parentRoomId: string
+  parentMessageId: string
+  branchedAtMessageCount: number
+  branchedAt: number
+  /** Parent title captured at branch time, shown as a fallback after the parent is deleted. */
+  parentRoomTitle?: string
+}
+
+/** Provenance attached to a user-attributed conclusion sent from a branch back to its parent room. */
+export interface RoomMessageBranchSource {
+  roomId: string
+  roomTitle: string
+  messageId: string
+  author: string
+}
+
 export interface RoomMessage {
   id: string
   author: string
@@ -94,6 +112,8 @@ export interface RoomMessage {
   sourceMessageId?: string
   /** Local schedule ID when this human brief was sent by a scheduled automation. */
   scheduleId?: string
+  /** Present when this user-attributed message was sent back from a branched room. */
+  branchSource?: RoomMessageBranchSource
   createdAt?: number
   /** Requirement handed over from another group's [FINAL]; points back to it. */
   handoff?: { roomId: string; messageId: string }
@@ -202,6 +222,8 @@ export interface CollabRoom {
   memory?: RoomMemory
   /** Upstream #249: optional per-room per-turn prompt budget (defaults to GOXF's window when unset). */
   promptBudget?: RoomPromptBudget
+  /** Present on a local room branched from a parent room message; never injected into prompts or mobile snapshots. */
+  branchOrigin?: RoomBranchOrigin
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */

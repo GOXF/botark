@@ -19,6 +19,7 @@ import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
 import { getBridge } from '@/lib/bridge'
 import { usePeerSelection } from '@/services/peerSelection'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
+import { ToastHost } from '@/components/ui/ToastHost'
 import { openSettingsFromMenu, useGlobalShortcuts } from '@/lib/shortcuts'
 import { addRoom, stopRoom, submitBrief, updateRoomConfig, useRooms } from '@/rooms/roomStore'
 import { retryRoomMember } from '@/rooms/roomRetry'
@@ -326,6 +327,7 @@ export default function App() {
       <div className="relative isolate h-full">
         {/* GOXF: in Electron the notices render in their own overlay view (NoticeOverlayApp). */}
         {!getBridge()?.goxfNotice && <GoxfUpdateBanner />}
+        <ToastHost />
         <AppShell
           asideOpen={infoOpen || boardAside}
           sidebar={<Sidebar onAddBot={() => setAddBotOpen(true)} />}

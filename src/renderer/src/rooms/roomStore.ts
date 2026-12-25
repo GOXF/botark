@@ -18,6 +18,7 @@ import { createId } from '@shared/id'
 import { handoffPack, rebindMember } from './roomRebind'
 import { classifyOutboxSendError, type OutboxItem } from '@shared/outbox'
 import { getBridge } from '@/lib/bridge'
+import { t } from '@/lib/i18n'
 import { cancelPlatformTurn, useBotStore, type DeliverOutcome } from '@/store/botStore'
 import { useOutboxStore } from '@/store/outboxStore'
 import { createSafeStorage, isSupersededTurnError, SEND_HARD_TIMEOUT_MS, SEND_TIMEOUT_TEXT, SendTimeoutError, withTimeout } from '@/store/delivery'
@@ -48,6 +49,13 @@ import {
   type RoomReference
 } from './model'
 import { requestedTool } from './toolRequests'
+import {
+  buildBranchConclusionMessage,
+  canBranchRoom,
+  createBranchedRoom,
+  normalizeRoomBranchOrigin,
+  type SendBranchConclusionResult
+} from './roomBranch'
 import {
   MEMORY_CALLS_PER_TURN,
   advanceRoomMemory,
@@ -310,7 +318,8 @@ export const useRooms = create<RoomState>()(
                 workflow: storedWorkflow(r.workflow),
                 relayHops: clampRelayHops(r.relayHops),
                 memory: r.memory !== undefined ? normalizeRoomMemory(r.memory) : undefined,
-                promptBudget: r.promptBudget !== undefined ? normalizeRoomPromptBudget(r.promptBudget) : undefined
+                promptBudget: r.promptBudget !== undefined ? normalizeRoomPromptBudget(r.promptBudget) : undefined,
+                branchOrigin: r.branchOrigin !== undefined ? normalizeRoomBranchOrigin(r.branchOrigin) : undefined
               }))
           : []
         return { ...current, rooms: safeRooms }
@@ -1306,6 +1315,56 @@ const dropAdmin = (r: CollabRoom, botId: string) =>
 function withoutMember(r: CollabRoom, botId: string): CollabRoom {
   const members = r.members.filter((m) => m.botId !== botId)
   return { ...r, members, ...dropAdmin(r, botId), handoffAllow: normalizeHandoffAllow(r.handoffAllow, members) }
+}
+
+export function canBranchRoomById(roomId: string): boolean {
+  const state = useRooms.getState()
+  return canBranchRoom(state.rooms.find((r) => r.id === roomId), state)
+}
+
+/**
+ * Creates an independent local room branched from `messageId` in `roomId` (#272).
+ * Leaves the parent room untouched and never starts a turn in the new branch.
+ */
+export function branchRoom(
+  roomId: string,
+  messageId: string,
+  options: { title?: string } = {}
+): CollabRoom | undefined {
+  const state = useRooms.getState()
+  const parent = state.rooms.find((r) => r.id === roomId)
+  if (!parent || !canBranchRoom(parent, state)) return undefined
+  const title = options.title?.trim() || t('Branch of {room}', { room: parent.title })
+  const branched = createBranchedRoom(parent, messageId, { title })
+  if (!branched) return undefined
+  useRooms.setState((s) => ({ rooms: [...s.rooms, branched] }))
+  return branched
+}
+
+/** Resolves the live parent room for a branch, or `undefined` if unbranched or deleted. */
+export function getBranchParentRoom(room: CollabRoom | undefined): CollabRoom | undefined {
+  const parentId = room?.branchOrigin?.parentRoomId
+  if (!parentId) return undefined
+  return roomById(parentId)
+}
+
+/**
+ * Posts a user-confirmed assistant conclusion from a branched room back into its
+ * parent room as a user-attributed message. Appends to the transcript without
+ * triggering any bot turn in either room.
+ */
+export function sendBranchConclusionToParent(
+  branchRoomId: string,
+  messageId: string
+): SendBranchConclusionResult {
+  const branch = roomById(branchRoomId)
+  if (!branch?.branchOrigin?.parentRoomId) return { ok: false, reason: 'not-a-branch' }
+  const parent = roomById(branch.branchOrigin.parentRoomId)
+  if (!parent) return { ok: false, reason: 'parent-missing' }
+  const built = buildBranchConclusionMessage(branch, messageId)
+  if (!built.ok) return built
+  update(parent.id, (r) => advanceRoomMemory({ ...r, messages: [...r.messages, built.message] }))
+  return { ok: true, parentRoomId: parent.id, message: built.message }
 }
 
 export function removeMember(roomId: string, botId: string): { ok: boolean; error?: string } {

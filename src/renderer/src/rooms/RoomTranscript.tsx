@@ -2,16 +2,20 @@ import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { Fragment, memo, useState } from 'react'
 import {
   ArrowRight,
+  ArrowUpLeft,
   CalendarClock,
   Check,
   Copy,
   CornerDownRight,
+  GitBranch,
   Hourglass,
   Maximize2,
   Quote,
   Undo2
 } from 'lucide-react'
 import { MarkdownText } from '@/components/chat/MarkdownText'
+import { useT } from '@/lib/i18n'
+import { BranchSourceBadge } from './RoomBranchControls'
 import { blockedLine } from './handoffAllow'
 import { cappedLine, normalizeCapped } from './hourlyCap'
 import { collabChain } from './collabChain'
@@ -100,8 +104,11 @@ export const RoomMessageRow = memo(function RoomMessageRow({
   message,
   finalDeliverable,
   recallable = false,
+  isLive = false,
   onMentionReply,
-  onExport
+  onExport,
+  onBranch,
+  onSendToParent
 }: {
   roomId?: string
   members: RoomMember[]
@@ -109,10 +116,17 @@ export const RoomMessageRow = memo(function RoomMessageRow({
   finalDeliverable: boolean
   /** The newest human message: it can still be taken back. */
   recallable?: boolean
+  /** Upstream #299: the streaming reply has no branch / send-to-parent actions yet. */
+  isLive?: boolean
   onMentionReply: (memberName: string) => void
   onExport: (messageId: string) => void
+  /** Upstream #299: branch a local room from this message. */
+  onBranch?: (messageId: string) => void
+  /** Upstream #299: post this reply back to the parent room (branch rooms only). */
+  onSendToParent?: (messageId: string) => void
 }) {
   useDesktopLocale()
+  const t = useT()
   const member = members.find((m) => message.authorBotId ? m.botId === message.authorBotId : m.name === message.author)
   const authorBotId = message.authorBotId ?? member?.botId
   const bot = useBotStore((s) => authorBotId ? s.bots.find((b) => b.id === authorBotId) : undefined)
@@ -136,7 +150,7 @@ export const RoomMessageRow = memo(function RoomMessageRow({
   if (isHumanRoomMessage(message)) {
     const fromSlack = message.author.startsWith('Slack ')
     return (
-      <div className="mx-auto flex w-full max-w-[780px] flex-col items-end gap-1 animate-veil-in">
+      <div className="group mx-auto flex w-full max-w-[780px] flex-col items-end gap-1 animate-veil-in">
         {fromSlack && (
           <span className="inline-flex items-center gap-1 px-1 text-[11px] text-ink-muted">
             <ArkSlackWeaveSvg className="size-3" /> {message.author.replace(/^Slack\s+/, '')}
@@ -148,6 +162,7 @@ export const RoomMessageRow = memo(function RoomMessageRow({
             <CalendarClock className="size-3" aria-hidden /> {desktopCopy("定时任务", "Scheduled")}
           </span>
         )}
+        {message.branchSource && <BranchSourceBadge source={message.branchSource} />}
         <div className="max-w-[76%] rounded-[20px] bg-bubble-user px-4 py-2.5 text-[14px] leading-[22px] whitespace-pre-wrap break-words text-main">
           <HighlightMentions text={message.text} members={members} invert />
         </div>
@@ -168,6 +183,12 @@ export const RoomMessageRow = memo(function RoomMessageRow({
           {recallable && !fromSlack && (
             <button type="button" title="停掉这一轮，原文回到输入框" onClick={() => recallToComposer(roomId, message.id)} className={metaButton}>
               <Undo2 className="size-3" aria-hidden /> 撤回
+            </button>
+          )}
+          {onBranch && !isLive && (
+            <button type="button" data-testid="room-branch-from-here" onClick={() => onBranch(message.id)} className={metaButton}>
+              <GitBranch className="size-3" aria-hidden />
+              {t('Branch from here')}
             </button>
           )}
           <RoomDeliveryState roomId={roomId} message={message} members={members} />
@@ -231,6 +252,30 @@ export const RoomMessageRow = memo(function RoomMessageRow({
               >
                 <ArkExportDocSvg className="size-3.5" />
               </button>
+              {onSendToParent && !isLive && Boolean(cleanText.trim()) && (
+                <button
+                  type="button"
+                  data-testid="room-send-to-parent"
+                  onClick={() => onSendToParent(message.id)}
+                  title={t('Send conclusion to parent room')}
+                  aria-label={t('Send conclusion to parent room')}
+                  className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink"
+                >
+                  <ArrowUpLeft className="size-3.5" />
+                </button>
+              )}
+              {onBranch && !isLive && (
+                <button
+                  type="button"
+                  data-testid="room-branch-from-here"
+                  onClick={() => onBranch(message.id)}
+                  title={t('Branch from here')}
+                  aria-label={t('Branch from here')}
+                  className="press-icon grid size-7 place-items-center rounded-full text-ink-secondary hover:bg-hover hover:text-ink"
+                >
+                  <GitBranch className="size-3.5" />
+                </button>
+              )}
             </div>
           </div>
           <div className="px-5 py-4 text-[14px] leading-[23px] text-ink">
@@ -330,6 +375,18 @@ export const RoomMessageRow = memo(function RoomMessageRow({
               <ArkExportDocSvg className="size-3" aria-hidden />{desktopCopy("分享", "Share")}
             </button>
           )}
+          {onBranch && !isLive && (
+            <button type="button" data-testid="room-branch-from-here" onClick={() => onBranch(message.id)} className={metaButton}>
+              <GitBranch className="size-3" aria-hidden />
+              {t('Branch from here')}
+            </button>
+          )}
+          {onSendToParent && !isLive && Boolean(cleanText.trim()) && (
+            <button type="button" data-testid="room-send-to-parent" onClick={() => onSendToParent(message.id)} className={metaButton}>
+              <ArrowUpLeft className="size-3" aria-hidden />
+              {t('Send to parent')}
+            </button>
+          )}
           <RoomReactButtons roomId={roomId} message={message} />
         </div>
       </div>
@@ -338,14 +395,17 @@ export const RoomMessageRow = memo(function RoomMessageRow({
 })
 
 export const RoomTranscript = memo(function RoomTranscript({
-  roomId, members, messages, finalId, onMentionReply, onExport
+  roomId, members, messages, finalId, liveMessageId, onMentionReply, onExport, onBranch, onSendToParent
 }: {
   roomId: string
   members: RoomMember[]
   messages: RoomMessage[]
   finalId?: string
+  liveMessageId?: string
   onMentionReply: (name: string) => void
   onExport: (messageId: string) => void
+  onBranch?: (messageId: string) => void
+  onSendToParent?: (messageId: string) => void
 }) {
   const lastHumanId = messages.findLast((m) => isHumanRoomMessage(m) && !m.handoff)?.id
   const breaks = dayBreaks(messages)
@@ -362,8 +422,11 @@ export const RoomTranscript = memo(function RoomTranscript({
         message={message}
         finalDeliverable={message.final === true || message.id === finalId}
         recallable={message.id === lastHumanId}
+        isLive={message.id === liveMessageId}
         onMentionReply={onMentionReply}
         onExport={onExport}
+        onBranch={onBranch}
+        onSendToParent={onSendToParent}
       />
     </RoomMessageShell>
     {isHumanRoomMessage(message) && !message.handoff && !(running && message.id === lastHumanId) && (
