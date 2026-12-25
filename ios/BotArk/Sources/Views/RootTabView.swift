@@ -86,8 +86,16 @@ struct RootTabView: View {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                                 activeRoomId = nil
                             }
+                        },
+                        onSelectRoom: { targetRoomId in
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                activeRoomId = targetRoomId
+                            }
                         }
                     )
+                    // Reset per-room @State (draft, sendError, showTasks, conclusion state) when
+                    // jumping between rooms (e.g. branch banner -> parent room).
+                    .id(roomId)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     switch selectedTab {
