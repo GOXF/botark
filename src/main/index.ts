@@ -19,7 +19,8 @@ import { attachNoticeOverlay } from './goxfNoticeOverlay'
 import { attachMuseSessionManager, disposeAllMuseManagers, registerMuseIpc } from './muse/museIpc'
 // GOXF fork: fork-aware updater (upstream + portable prompts) instead of electron-updater.
 import { exitIfUpdating, registerUpdaterIpc, startAutoUpdater } from './goxfUpdater'
-import { startPerfLog } from './goxfPerf'
+import { logLine, startPerfLog } from './goxfPerf'
+import { startTrafficReport } from './muse-native/traffic'
 import { registerDownloadIpc } from './goxfDownload'
 import { registerOpenFileIpc } from './goxfOpenFile'
 import { registerImageIpc } from './goxfImage'
@@ -478,6 +479,7 @@ app.whenReady().then(async () => {
   mainWindow = createMainWindow()
   startTray(() => mainWindow)
   startPerfLog(mainWindow)
+  startTrafficReport(logLine)
   readyForDeepLinks = true
   const initialCueCallback = findCueCallbackArg(process.argv)
   if (initialCueCallback) pendingCueCallbacks.push(initialCueCallback)

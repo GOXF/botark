@@ -1,4 +1,5 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
+import { recordHttp, responseBytes } from '../muse-native/traffic'
 import { BrowserWindow, dialog, session as electronSession, shell, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
@@ -113,12 +114,53 @@ import type { MuseAutoLoginRequest, MuseAutoLoginResult } from '@shared/museBatc
 import { applyMuseKeepAlive, MUSE_HEALTH_SCRIPT, museWakeScript } from './museKeepAlive'
 
 const MUSE_ORIGIN = 'https://muse.ai'
-const QUOTA_POLL_MS = 60_000
+// GOXF 2026-12-28：后台额度轮询从每分钟一次改成 15 分钟一次（8 个账号挂机时每次都要抓 9 个设置页，一晚上 1G）。
+// 打开额度面板时渲染层会主动 refreshQuota，不受这个间隔影响。
+const QUOTA_POLL_MS = 15 * 60_000
+/** 连续失败时跳过的轮询次数上限（15 分钟 × 4 ≈ 1 小时一次）。 */
+const QUOTA_MAX_SKIP_TICKS = 3
+/** 12 秒会话巡检里顺带拉审批的最短间隔；有活动事件时另有即时刷新。 */
+const APPROVALS_BACKGROUND_MS = 60_000
+/** 文件/定时任务订阅事件触发的整表重拉，合并成最多每 15 秒一次。 */
+const SUBSCRIPTION_REFETCH_MS = 15_000
 const QUOTA_INVITE_TIMEOUT_MS = 5_000
 const QUOTA_INVITE_GRACE_MS = 800
 const AUTH_CONFIRM_DELAY_MS = 400
 const RECENT_MUSE_CHUNKS_LIMIT = 48
 const MUSE_CHUNK_URL_RE = /^https:\/\/(?:[a-z0-9-]+\.)?muse\.ai\/_next\/static\/[^?#]+\.js(?:\?.*)?$/i
+
+/**
+ * Leading + trailing throttle: the first call runs now, calls inside the window collapse into one run when it ends.
+ * Muse pushes an fs/tasks event per change, and each one used to refetch the whole list over the gateway.
+ */
+export function coalesce(windowMs: number, run: () => void): (() => void) & { cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pending = false
+  let lastRun = 0
+  const fire = () => {
+    timer = undefined
+    if (!pending) return
+    pending = false
+    lastRun = Date.now()
+    run()
+  }
+  const call = (() => {
+    const wait = lastRun + windowMs - Date.now()
+    if (wait <= 0 && !timer) {
+      lastRun = Date.now()
+      run()
+      return
+    }
+    pending = true
+    timer ??= setTimeout(fire, Math.max(0, wait))
+  }) as (() => void) & { cancel: () => void }
+  call.cancel = () => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
+    pending = false
+  }
+  return call
+}
 
 const museChunkListeners = new WeakMap<Electron.Session, Set<(url: string) => void>>()
 
@@ -224,6 +266,11 @@ interface AccountSession {
   /** Usage / quota snapshot (HTTPS Server Action). */
   quota?: MuseQuotaSnapshot
   quotaTimer?: ReturnType<typeof setInterval>
+  quotaFailures?: number
+  quotaSkipTicks?: number
+  approvalsLoadedAt?: number
+  connectFailures?: number
+  nextConnectAt?: number
   quotaRead?: Promise<MuseQuotaSnapshot>
   quotaReadChunkHead?: string
   subscriptions: Map<InspectorSubscription, InspectorWatch>
@@ -349,6 +396,8 @@ export class MuseSessionManager {
       }
     }
     const session = await this.prepareSession(botId, accountId, signal, opts)
+    // 用户主动打开时不受后台重连退避限制。
+    session.nextConnectAt = undefined
     await this.refreshSession(accountId)
     signal.throwIfAborted()
     return session.status
@@ -568,11 +617,17 @@ export class MuseSessionManager {
 
     const view = this.views.getView(session.viewId)
     if (view && !view.webContents.isDestroyed()) session.status.url = view.webContents.getURL()
-    if (signedIn && museTransportMode() === 'native' && !this.nativeReady(accountId)) {
+    if (signedIn && museTransportMode() === 'native' && !this.nativeReady(accountId) && Date.now() >= (session.nextConnectAt ?? 0)) {
       try {
         await this.native.get(accountId).gateway.connect()
+        session.connectFailures = 0
+        session.nextConnectAt = undefined
       } catch (error) {
         signal.throwIfAborted()
+        // GOXF 2026-12-28：连不上时不再每 12 秒重来一次（每次都要向 muse.ai 取凭据），按 12s→24s→…→5min 退避。
+        const failures = (session.connectFailures ?? 0) + 1
+        session.connectFailures = failures
+        session.nextConnectAt = Date.now() + Math.min(5 * 60_000, 12_000 * 2 ** Math.min(failures - 1, 5))
         if (error instanceof MuseGatewayError && error.code === 'signed_out') {
           await session.confirmingAuth?.catch(() => undefined)
           signal.throwIfAborted()
@@ -596,7 +651,7 @@ export class MuseSessionManager {
         this.ensureChatWatch(accountId)
         if (view) this.views.setPinned(session.viewId, false)
       }
-      void this.refreshApprovals(accountId)
+      if (Date.now() - (session.approvalsLoadedAt ?? 0) >= APPROVALS_BACKGROUND_MS) void this.refreshApprovals(accountId)
     } else {
       session.status.ready = false
       if (session.status.phase !== 'signed-out' || !session.status.phaseDetail) {
@@ -834,6 +889,7 @@ export class MuseSessionManager {
   async refreshApprovals(accountId: string): Promise<void> {
     const session = this.sessions.get(accountId)
     if (!session || (!this.nativeReady(accountId) && session.status.hook !== 'sendRequest')) return
+    session.approvalsLoadedAt = Date.now()
     try {
       await this.loadApprovals(session)
     } catch (error) {
@@ -1750,7 +1806,9 @@ export class MuseSessionManager {
           }
         }
         const headers = mergeMuseFetchHeaders(init?.headers, additions)
-        return await ses.fetch(url, { credentials: 'include', ...init, headers, signal: requestSignal })
+        const res = await ses.fetch(url, { credentials: 'include', ...init, headers, signal: requestSignal })
+        recordHttp(accountId, url, responseBytes(res))
+        return res
       } catch (error) {
         if (timeoutController?.signal.aborted && !signal?.aborted && !init?.signal?.aborted) {
           throw new MuseQuotaError('quota: request timed out', 'timeout')
@@ -1874,8 +1932,21 @@ export class MuseSessionManager {
     const session = this.sessions.get(accountId)
     if (!session || session.quotaTimer) return
     session.quotaTimer = setInterval(() => {
-      void this.refreshQuota(accountId).catch(() => undefined)
+      if ((session.quotaSkipTicks ?? 0) > 0) {
+        session.quotaSkipTicks = (session.quotaSkipTicks ?? 0) - 1
+        return
+      }
+      void this.refreshQuota(accountId).then((snap) => {
+        if (snap.success) {
+          session.quotaFailures = 0
+        } else if (snap.errorCode !== 'signed_out') {
+          const failures = (session.quotaFailures ?? 0) + 1
+          session.quotaFailures = failures
+          session.quotaSkipTicks = Math.min(QUOTA_MAX_SKIP_TICKS, 2 ** (failures - 1))
+        }
+      }, () => undefined)
     }, QUOTA_POLL_MS)
+    session.quotaTimer.unref?.()
   }
 
   async listSchedules(accountId: string): Promise<MuseSchedule[]> {
@@ -1923,9 +1994,11 @@ export class MuseSessionManager {
     if (!session || !client || !signal || session.subscriptions.has(method)) return
     const subscription: InspectorWatch = {}
     session.subscriptions.set(method, subscription)
-    void client.gateway.subscribe(method, {}, () => {
+    const refetch = coalesce(SUBSCRIPTION_REFETCH_MS, () => {
       if (!subscription.disposed && !signal.aborted && this.native.peek(accountId) === client) void onEvent().catch(() => undefined)
-    }, signal).then(async (handle: SubscriptionHandle) => {
+    })
+    signal.addEventListener('abort', refetch.cancel, { once: true })
+    void client.gateway.subscribe(method, {}, refetch, signal).then(async (handle: SubscriptionHandle) => {
       if (subscription.disposed || signal.aborted || this.native.peek(accountId) !== client) handle.cancel('disposed')
       else subscription.cancel = handle.cancel
       await handle.done
