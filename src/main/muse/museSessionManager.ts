@@ -119,8 +119,11 @@ const MUSE_ORIGIN = 'https://muse.ai'
 const QUOTA_POLL_MS = 15 * 60_000
 /** 连续失败时跳过的轮询次数上限（15 分钟 × 4 ≈ 1 小时一次）。 */
 const QUOTA_MAX_SKIP_TICKS = 3
-/** 12 秒会话巡检里顺带拉审批的最短间隔；有活动事件时另有即时刷新。 */
-const APPROVALS_BACKGROUND_MS = 60_000
+/**
+ * 12 秒会话巡检里顺带拉审批的最短间隔；有活动事件时另有即时刷新。
+ * 实测（2026-12-28 真机 8 账号）：egress.approvals 每次约 50KB（带 recent 列表），60 秒一次仍是网关流量大头，改 5 分钟。
+ */
+const APPROVALS_BACKGROUND_MS = 5 * 60_000
 /** 文件/定时任务订阅事件触发的整表重拉，合并成最多每 15 秒一次。 */
 const SUBSCRIPTION_REFETCH_MS = 15_000
 const QUOTA_INVITE_TIMEOUT_MS = 5_000
