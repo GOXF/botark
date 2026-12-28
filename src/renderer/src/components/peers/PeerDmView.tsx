@@ -1,25 +1,60 @@
-import { useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { PeerSyncPeerView } from '@shared/peerSync'
+import { JumpToLatest, ReadUpToHere } from '@/components/chat/JumpToLatest'
+import { MessageTime } from '@/components/chat/MessageTime'
+import { firstUnreadId, useTranscriptFollow } from '@/components/chat/useTranscriptFollow'
 import { Button } from '@/components/ui/Button'
 import { getBridge } from '@/lib/bridge'
+import { cn } from '@/lib/cn'
 import { useT } from '@/lib/i18n'
 import { usePeerSyncState } from '@/services/peerSyncBridge'
 import { usePeerDmDrafts } from './peerDmDrafts'
 import { PeerDmQueue } from './PeerDmQueue'
+import { peerConversation, usePeerMessageFocus } from './peerFocus'
+import { usePeerRoomPrefs } from './peerRoomPrefs'
+import { markPeerDmReadIfViewing } from './peerRoomRead'
 
 /** Human DM. Remote text is shown as a message, not routed through a bot or a collaboration room. */
 export function PeerDmView({ peerId }: { peerId: string }) {
   const tr = useT()
   const state = usePeerSyncState()
   const peer = state?.peers.find((item) => item.peerId === peerId)
+  if (!peer) {
+    return <div className="grid h-full place-items-center text-[13px] text-ink-muted">{tr('This peer is no longer available')}</div>
+  }
+  // Mounted only after PeerSync state hydrates, so the read marker sees the real transcript.
+  return <PeerDmConversation key={peer.peerId} peer={peer} />
+}
+
+function PeerDmConversation({ peer }: { peer: PeerSyncPeerView }) {
+  const tr = useT()
+  const peerId = peer.peerId
+  const state = usePeerSyncState()
   const messages = state?.transcripts[peerId] ?? []
   const draft = usePeerDmDrafts((drafts) => drafts.drafts[peerId])
   const body = draft?.text ?? ''
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
-  if (!peer) {
-    return <div className="grid h-full place-items-center text-[13px] text-ink-muted">{tr('This peer is no longer available')}</div>
-  }
+  const conversation = peerConversation.dm(peerId)
+  const list = useTranscriptFollow<HTMLDivElement>({
+    items: messages.map((message) => ({ id: message.id, counts: message.direction === 'in' })),
+    lastIsMine: messages.at(-1)?.direction === 'out',
+    // Read once, before this visit marks the messages as read.
+    initialMarker: () => firstUnreadId(messages, usePeerRoomPrefs.getState().lastRead[conversation])
+  })
+  usePeerMessageFocus(conversation, list.ref, list.following)
+  const lastAt = messages.at(-1)?.at
+  useEffect(() => {
+    if (lastAt === undefined) return
+    const markVisible = () => markPeerDmReadIfViewing(peerId, lastAt)
+    markVisible()
+    document.addEventListener('visibilitychange', markVisible)
+    window.addEventListener('focus', markVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', markVisible)
+      window.removeEventListener('focus', markVisible)
+    }
+  }, [peerId, lastAt])
   const open = peer.status === 'paired' && peer.remoteAccepted
   const sync = getBridge()?.peerSync
   const outbox = peer.dmOutbox
@@ -51,15 +86,24 @@ export function PeerDmView({ peerId }: { peerId: string }) {
         </div>
         <PeerActions peer={peer} />
       </header>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-        {messages.map((message) => (
-          <div
-            key={message.id}
-            className={message.direction === 'out' ? 'ml-auto max-w-[70%] rounded-2xl bg-accent-600 px-3 py-2 text-[13px] text-white' : 'max-w-[70%] rounded-2xl bg-surface px-3 py-2 text-[13px] text-ink'}
-          >
-            {message.body}
-          </div>
-        ))}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={list.ref} onScroll={list.onScroll} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+          {messages.map((message) => {
+            const mine = message.direction === 'out'
+            return (
+              <Fragment key={message.id}>
+                {list.markerId === message.id && <ReadUpToHere />}
+                <div data-peer-message-id={message.id} tabIndex={-1} className={cn('flex flex-col gap-0.5', mine ? 'items-end' : 'items-start')}>
+                  <div className={cn('max-w-[70%] rounded-2xl px-3 py-2 text-[13px] break-words', mine ? 'bg-accent-600 text-white' : 'bg-surface text-ink')}>
+                    {message.body}
+                  </div>
+                  <MessageTime at={message.at} />
+                </div>
+              </Fragment>
+            )
+          })}
+        </div>
+        {list.away && <JumpToLatest unseen={list.unseen} onClick={list.jumpToLatest} />}
       </div>
       {!open && (
         <p className="px-4 pb-2 text-[12px] text-ink-secondary">{tr('DMs stay blocked until both owners Accept')}</p>
