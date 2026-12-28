@@ -61,7 +61,6 @@ import {
 import { COORDINATOR_ROOM_SUFFIX } from './roomTitle'
 import { requestedTool } from './toolRequests'
 import { collectProjectResult, projectAccessFor, projectBriefText, projectsAvailable, useProjects } from '@/projects/projectsClient'
-import { isProjectTool } from '@shared/projects'
 
 export interface RoomTurnProgress {
   turn: number
@@ -1614,7 +1613,7 @@ async function executeWorkspaceTool(
     resultText = await bridge.run(id, toolName, toolArgs, recipient, {
       botId: member.botId,
       accountId: member.accountId,
-      ...(isProjectTool(toolName) && roomProjectTarget(room, destination).external ? { external: true } : {})
+      ...(roomProjectTarget(room, destination).external ? { external: true } : {})
     })
   } catch (error) {
     signal.throwIfAborted()

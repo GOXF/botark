@@ -275,6 +275,10 @@ export class PeerSyncService {
     })
   }
 
+  hasRoom(roomId: string): boolean {
+    return this.rooms.has(roomId)
+  }
+
   getState(): PeerSyncStateView {
     const transcripts: Record<string, ReturnType<PeerFiles['transcript']>> = {}
     const peers = this.store.listPeers().map((peer) => {

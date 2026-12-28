@@ -67,7 +67,12 @@ import {
   type TrayStatusReport
 } from '@shared/tray'
 import { SLACK_CHANNEL, SLACK_INBOUND, type SlackInbound } from '@shared/slack'
-import { WORKSPACE_CHANNEL } from '@shared/workspace'
+import {
+  WORKSPACE_CHANNEL,
+  WORKSPACE_RULE_PROMPT_CHANNEL,
+  WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL,
+  type WorkspaceRulePromptPayload
+} from '@shared/workspace'
 import { WORKSPACE_PORTAL_CHANNEL } from '@shared/workspacePortal'
 import { PROJECTS_CHANNEL } from '@shared/projects'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -419,7 +424,13 @@ const bridge: BotHubBridge = {
   },
   workspace: {
     manage: (scope, request) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, request),
-    run: (scope, tool, args, recipient, caller) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, { op: 'run', tool, args, recipient, ...(caller ? { caller } : {}) })
+    run: (scope, tool, args, recipient, caller) => ipcRenderer.invoke(WORKSPACE_CHANNEL, scope, { op: 'run', tool, args, recipient, ...(caller ? { caller } : {}) }),
+    respondRulePrompt: (response) => ipcRenderer.invoke(WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL, response),
+    onRulePrompt: (listener) => {
+      const handler = (_event: unknown, payload: WorkspaceRulePromptPayload) => listener(payload)
+      ipcRenderer.on(WORKSPACE_RULE_PROMPT_CHANNEL, handler)
+      return () => { ipcRenderer.removeListener(WORKSPACE_RULE_PROMPT_CHANNEL, handler) }
+    }
   },
   workspacePortal: {
     manage: (request) => ipcRenderer.invoke(WORKSPACE_PORTAL_CHANNEL, request)

@@ -5,7 +5,7 @@ import { constants, closeSync, existsSync, fstatSync, openSync, readFileSync, re
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -17,6 +17,8 @@ import { parseDocument } from 'yaml'
 import {
   MCP_USER_CANCELED_MESSAGE,
   WORKSPACE_CHANNEL,
+  WORKSPACE_RULE_PROMPT_CHANNEL,
+  WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL,
   type DetectedMcpConfig,
   type McpConfigScope,
   type McpServerConfigInput,
@@ -25,10 +27,15 @@ import {
   type WorkspaceApprovalView,
   type WorkspaceOptimizeReport,
   type WorkspaceRequest,
+  type WorkspaceRuleOpGroup,
+  type WorkspaceRulePersistence,
+  type WorkspaceRulePromptPayload,
+  type WorkspaceRulePromptResponse,
   type WorkspaceServerView,
   type WorkspaceTool,
   type WorkspaceView
 } from '@shared/workspace'
+import { workspaceApprovalCopy } from '@shared/workspaceApprovalCopy'
 import { createMutex } from '@shared/proxyPool'
 import {
   getCredentialWorkspaceTools,
@@ -61,9 +68,31 @@ import {
   setPersistedServerAutoStart
 } from './mcpStore'
 import { fileTools, projectFile, workspaceFile } from './workspaceFiles'
+import {
+  WORKSPACE_APPROVAL_AUDIT_FILE,
+  WORKSPACE_RULES_FILE,
+  WorkspaceApprovalAuditLog,
+  WorkspaceApprovalRuleStore,
+  workspaceToolOpGroup,
+  type WorkspaceApprovalRule
+} from './workspaceApprovalRules'
+import { isKnownPeerRoom } from '../peersync/peerRoomProbe'
+import { isKnownSlackRoom, onSlackRoomBound } from '../slack/slackRoomProbe'
 import { getProjectStore } from '../projects/projectIpc'
 import { setProjectToolReachProbe } from '../projects/projectReach'
-import { isProjectTool, projectBotForScope, projectFileTools, projectToolBase, type Project } from '@shared/projects'
+import {
+  isProjectTool,
+  projectBotForScope,
+  projectFileTools,
+  projectTargetForScope,
+  projectToolBase,
+  type Project
+} from '@shared/projects'
+
+function ruleCopy(en: string, values?: unknown[]): string {
+  const copy = workspaceApprovalCopy(en)
+  return nativeDisplayCopy(copy.zh, copy.en, values)
+}
 
 /**
  * The project a Hermes 1:1 chat may reach without a workspace folder: only
@@ -75,13 +104,80 @@ function hermesProjectFor(scopeId: string): Project | undefined {
 
 setProjectToolReachProbe((scope) => Boolean(scopes.get(scope)?.endpoint?.configPath))
 
-/** Whether the room behind a scope is known to mirror to an outside audience (e.g. Slack); never throws. */
+/**
+ * Whether the room behind a scope mirrors to an outside audience: either a
+ * persisted Slack binding (`slack-rooms.json`, survives restarts) or a room the
+ * renderer last reported as external. Never throws.
+ */
 function knownExternalRoom(scopeId: string): boolean {
+  if (isKnownSlackRoom(scopeId)) return true
   try {
     return getProjectStore().isExternalScope(scopeId)
   } catch {
     return false
   }
+}
+
+/**
+ * Auto-approval rules exist only for local collaboration rooms: never the
+ * global scope, never 1:1 chats, never PeerSync rooms, and never rooms mirrored
+ * to an outside audience (Slack or an explicit `external` caller).
+ */
+function approvalRulesEligible(scopeId: string, external = false): boolean {
+  if (external || scopeId === GLOBAL_SCOPE) return false
+  if (projectTargetForScope(scopeId)?.kind !== 'room') return false
+  if (isKnownPeerRoom(scopeId)) return false
+  return !knownExternalRoom(scopeId)
+}
+
+const approvalRules = new WorkspaceApprovalRuleStore({
+  filePath: () => join(dirname(getMcpRegistryPath()), WORKSPACE_RULES_FILE)
+})
+const approvalAudit = new WorkspaceApprovalAuditLog({
+  filePath: () => join(dirname(getMcpRegistryPath()), WORKSPACE_APPROVAL_AUDIT_FILE)
+})
+
+const RULE_PROMPT_TIMEOUT_MS = 5 * 60_000
+interface PendingRulePrompt {
+  scopeId: string
+  timer: ReturnType<typeof setTimeout>
+  resolve: (response: WorkspaceRulePromptResponse) => void
+}
+const pendingRulePrompts = new Map<string, PendingRulePrompt>()
+
+function cancelRulePrompts(scopeId?: string): void {
+  for (const [promptId, pending] of pendingRulePrompts) {
+    if (scopeId !== undefined && pending.scopeId !== scopeId) continue
+    clearTimeout(pending.timer)
+    pendingRulePrompts.delete(promptId)
+    pending.resolve({ promptId, decision: 'cancel' })
+  }
+}
+
+/** Ask the primary window to collect a rule definition; `undefined` when no renderer can receive it. */
+function requestRulePrompt(
+  win: BrowserWindow,
+  payload: Omit<WorkspaceRulePromptPayload, 'promptId'>
+): Promise<WorkspaceRulePromptResponse> | undefined {
+  const send = win.webContents?.send
+  if (typeof send !== 'function') return undefined
+  const promptId = randomUUID()
+  return new Promise<WorkspaceRulePromptResponse>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingRulePrompts.delete(promptId)
+      resolve({ promptId, decision: 'cancel' })
+    }, RULE_PROMPT_TIMEOUT_MS)
+    timer.unref?.()
+    pendingRulePrompts.set(promptId, { scopeId: payload.scopeId, timer, resolve })
+    try {
+      const message: WorkspaceRulePromptPayload = { ...payload, promptId }
+      send.call(win.webContents, WORKSPACE_RULE_PROMPT_CHANNEL, message)
+    } catch {
+      clearTimeout(timer)
+      pendingRulePrompts.delete(promptId)
+      resolve({ promptId, decision: 'cancel' })
+    }
+  })
 }
 
 /**
@@ -136,6 +232,8 @@ interface External {
 
 interface Binding {
   root?: string
+  /** `dev:ino:birthtimeMs` of the bound folder, so a deleted-and-recreated path is a new binding. */
+  rootIdentity?: string
   trusted: boolean
   revision: number
   servers: Map<string, External>
@@ -335,12 +433,16 @@ function view(
   const tools = binding?.root
     ? [...fileTools, ...projectTools, ...credentialTools, ...externalTools]
     : [...projectTools, ...credentialTools, ...externalTools]
+  const rulesAvailable = approvalRulesEligible(scopeId)
   return {
     ...(binding?.root ? { directory: binding.root, trusted: binding.trusted } : {}),
     persistedCount,
     servers: entries.map(toServerView),
     tools,
     rememberedApprovals: rememberedApprovalsForScope(scopeId),
+    approvalRules: rulesAvailable ? approvalRules.listForBinding(scopeId, binding?.root) : [],
+    autoApprovalAudit: approvalAudit.listForScope(scopeId),
+    approvalRulesAvailable: rulesAvailable,
     ...(extras?.detectedConfigs !== undefined ? { detectedConfigs: extras.detectedConfigs } : {}),
     ...(extras?.lastReport !== undefined || binding?.lastReport !== undefined
       ? { lastReport: extras?.lastReport ?? binding?.lastReport }
@@ -660,13 +762,22 @@ function invalidateServerApprovals(ownerScope: McpConfigScope, name: string): vo
 
 function invalidateScopeApprovals(scopeId: string): void {
   removeToolApprovals((_key, info) => info.scopeId === scopeId)
+  approvalRules.clearScope(scopeId)
+  cancelRulePrompts(scopeId)
 }
+
+// Binding a room to Slack revokes every remembered approval and directory rule it held.
+onSlackRoomBound((roomId) => invalidateScopeApprovals(roomId))
 
 function clearAllApprovals(): void {
   const set = loadToolApprovals()
-  if (!set.size) return
-  set.clear()
-  persistToolApprovals(set)
+  if (set.size) {
+    set.clear()
+    persistToolApprovals(set)
+  }
+  approvalRules.clearAll()
+  approvalAudit.clear()
+  cancelRulePrompts()
 }
 
 function rememberedApprovalsForScope(scopeId: string): WorkspaceApprovalView[] {
@@ -699,6 +810,184 @@ async function approve(
   if (choice.response === 1) return 'once'
   if (choice.response === 2 && keys.length) return 'always'
   throw new Error(MCP_USER_CANCELED_MESSAGE)
+}
+
+function rememberFileLabel(tool: string): string {
+  if (tool === 'read') return ruleCopy('Always allow reading this file')
+  if (tool === 'list') return ruleCopy('Always allow listing this folder')
+  return ruleCopy('Always allow this exact search')
+}
+
+/** The requested path's folder and every parent up to the workspace root, nearest first. */
+function ruleFolderChoices(rawPath: string, tool: string): { suggestedDir: string; ancestorDirs: string[] } {
+  const slashed = (rawPath || '.').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '')
+  const segments = slashed.split('/').filter((segment) => segment && segment !== '.' && segment !== '..')
+  const dirSegments = tool === 'list' || tool === 'search' ? segments : segments.slice(0, -1)
+  const ancestorDirs: string[] = []
+  for (let i = dirSegments.length; i >= 0; i--) {
+    ancestorDirs.push(i ? dirSegments.slice(0, i).join('/') : '.')
+  }
+  return { suggestedDir: ancestorDirs[0] ?? '.', ancestorDirs }
+}
+
+/**
+ * Create a directory rule after explicit user action. Any rule that includes
+ * `write` requires a separate, clearly-worded native warning confirmation, so a
+ * renderer can never enable automatic writes on its own.
+ */
+async function createApprovalRule(
+  win: BrowserWindow,
+  scopeId: string,
+  input: {
+    relativeDir: string
+    ops: readonly WorkspaceRuleOpGroup[]
+    persistence: WorkspaceRulePersistence
+    external?: boolean
+  }
+): Promise<WorkspaceApprovalRule> {
+  if (!approvalRulesEligible(scopeId, input.external === true)) {
+    throw new Error('自动审批规则仅适用于本地协作群')
+  }
+  const binding = scopes.get(scopeId)
+  if (!binding?.root) throw new Error('请先绑定工作区目录')
+  const workspaceRoot = binding.root
+  const ops = Array.from(new Set(input.ops))
+  if (!ops.length || !ops.every((op) => op === 'read' || op === 'write')) {
+    throw new Error('请至少选择一种操作')
+  }
+  if (input.persistence !== 'session' && input.persistence !== 'remembered') {
+    throw new Error('未知的规则生效时长')
+  }
+  if (typeof input.relativeDir !== 'string' || input.relativeDir.length > 1024) {
+    throw new Error('请选择工作区内的目录')
+  }
+  if (ops.includes('write')) {
+    const displayDir = input.relativeDir.trim() || '.'
+    const choice = await dialog.showMessageBox(win, {
+      type: 'warning',
+      message: ruleCopy('Allow automatic writes in this folder?'),
+      detail: ruleCopy(
+        'Folder: {0}\nWorkspace: {1}\n\nBots in this room will be able to create and modify files (write / patch) in this folder and its subfolders without asking each time. This never covers paths outside the workspace, shell tools, or credential tools, and symlinks cannot escape the folder.',
+        [displayDir, workspaceRoot]
+      ),
+      buttons: [nativeDisplayCopy('取消', 'Cancel'), ruleCopy('Allow automatic writes')],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    })
+    if (choice.response !== 1) throw new Error(MCP_USER_CANCELED_MESSAGE)
+    // The room or its binding may have changed while the warning was open.
+    if (
+      disposedScopes.has(scopeId) ||
+      !approvalRulesEligible(scopeId, input.external === true) ||
+      scopes.get(scopeId)?.root !== workspaceRoot
+    ) {
+      throw new Error('目录授权已变更')
+    }
+  }
+  const revision = binding.revision
+  return approvalRules.create(
+    {
+      scopeId,
+      workspaceRoot,
+      relativeDir: input.relativeDir,
+      ops,
+      persistence: input.persistence
+    },
+    () => {
+      if (
+        disposedScopes.has(scopeId) ||
+        scopes.get(scopeId) !== binding ||
+        binding.revision !== revision ||
+        binding.root !== workspaceRoot ||
+        !approvalRulesEligible(scopeId, input.external === true)
+      ) {
+        throw new Error('目录授权已变更')
+      }
+    }
+  )
+}
+
+type FileApprovalOutcome =
+  | { kind: 'once' }
+  | { kind: 'remember-file'; key: string }
+  | { kind: 'rule'; rule: WorkspaceApprovalRule }
+
+async function approveWorkspaceFile(
+  win: BrowserWindow,
+  opts: {
+    scopeId: string
+    boundRoot: string
+    tool: string
+    args: Record<string, unknown>
+    recipient: string
+    allowRules: boolean
+    assertScope: () => void
+  }
+): Promise<FileApprovalOutcome> {
+  const { scopeId, boundRoot, tool, args, recipient, assertScope } = opts
+  const rawPath = typeof args['path'] === 'string' ? args['path'] : ''
+  let offerRule = opts.allowRules
+  for (;;) {
+    const rememberKey = await fileApprovalKey(scopeId, boundRoot, tool, args)
+    assertScope()
+    if (rememberKey && loadToolApprovals().has(rememberKey)) return { kind: 'once' }
+    const buttons = [nativeDisplayCopy('取消', 'Cancel'), nativeDisplayCopy('允许一次', 'Allow once')]
+    if (rememberKey) buttons.push(rememberFileLabel(tool))
+    const ruleButtonIndex = offerRule ? buttons.length : -1
+    if (offerRule) buttons.push(ruleCopy('Set rule for this directory…'))
+    const choice = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
+      detail: nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)]),
+      buttons,
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    })
+    assertScope()
+    if (choice.response === 1) return { kind: 'once' }
+    if (choice.response === 2 && rememberKey) return { kind: 'remember-file', key: rememberKey }
+    if (ruleButtonIndex >= 0 && choice.response === ruleButtonIndex) {
+      const { suggestedDir, ancestorDirs } = ruleFolderChoices(rawPath, tool)
+      const pending = requestRulePrompt(win, {
+        scopeId,
+        workspaceRoot: boundRoot,
+        tool,
+        requestedPath: rawPath || '.',
+        suggestedDir,
+        ancestorDirs,
+        recipient
+      })
+      if (!pending) {
+        offerRule = false
+        continue
+      }
+      const response = await pending
+      assertScope()
+      if (response.decision === 'save') {
+        try {
+          const rule = await createApprovalRule(win, scopeId, {
+            relativeDir: response.relativeDir,
+            ops: response.ops,
+            persistence: response.persistence
+          })
+          assertScope()
+          const opGroup = workspaceToolOpGroup(tool)
+          if (opGroup && rule.ops.includes(opGroup)) {
+            const covers = await approvalRules.match({ scopeId, workspaceRoot: boundRoot, opGroup, rawPath })
+            assertScope()
+            if (covers) return { kind: 'rule', rule: covers }
+          }
+        } catch (error) {
+          if (!isUserCanceledError(error)) throw error
+        }
+      }
+      // Cancelled or the saved rule does not cover this call: ask again (default deny).
+      continue
+    }
+    throw new Error(MCP_USER_CANCELED_MESSAGE)
+  }
 }
 
 const rootChangeListeners = new Set<(scopeId: string) => void>()
@@ -764,15 +1053,45 @@ async function invoke(
   if (fileTools.some((fileTool) => fileTool.name === tool)) {
     if (!binding?.root) throw new Error('请选择工作区')
     const boundRoot = binding.root
-    const rememberKey = await fileApprovalKey(scopeId, boundRoot, tool, args)
-    const decision = await approve(
-      win,
-      nativeDisplayCopy('{0} 请求使用 {1}', '{0} is requesting permission to use {1}', [recipient, tool]),
-      nativeDisplayCopy('目录：{0}\n参数：{1}', 'Directory: {0}\nArguments: {1}', [boundRoot, JSON.stringify(args, null, 2)]),
-      rememberKey ? [rememberKey] : undefined
-    )
+    const external = caller?.external === true || knownExternalRoom(scopeId)
+    const rawPath = typeof args['path'] === 'string' ? args['path'] : ''
+    const opGroup = workspaceToolOpGroup(tool)
+    const rulesAllowed = approvalRulesEligible(scopeId, external)
+
+    const runUnderRule = async (rule: WorkspaceApprovalRule): Promise<string> => {
+      const assertRuleAndScope = () => {
+        assertScope()
+        if (!approvalRules.getActive(scopeId, rule.id, boundRoot)) throw new Error('目录授权已变更')
+      }
+      assertRuleAndScope()
+      try {
+        const output = await workspaceFile(boundRoot, tool, args, assertRuleAndScope)
+        approvalAudit.record({ scopeId, ruleId: rule.id, tool, path: rawPath || '.', recipient, outcome: 'ok' })
+        return output
+      } catch (error) {
+        approvalAudit.record({ scopeId, ruleId: rule.id, tool, path: rawPath || '.', recipient, outcome: 'error' })
+        throw error
+      }
+    }
+
+    if (opGroup && rulesAllowed) {
+      const matched = await approvalRules.match({ scopeId, workspaceRoot: boundRoot, opGroup, rawPath })
+      assertScope()
+      if (matched) return runUnderRule(matched)
+    }
+
+    const decision = await approveWorkspaceFile(win, {
+      scopeId,
+      boundRoot,
+      tool,
+      args,
+      recipient,
+      allowRules: rulesAllowed,
+      assertScope
+    })
     assertScope()
-    if (decision === 'always' && rememberKey) rememberToolApprovals([rememberKey])
+    if (decision.kind === 'remember-file') rememberToolApprovals([decision.key])
+    if (decision.kind === 'rule') return runUnderRule(decision.rule)
     return workspaceFile(boundRoot, tool, args, assertScope)
   }
 
@@ -1672,7 +1991,8 @@ async function bindDirectory(
   scopeId: string,
   win: BrowserWindow,
   requestedDir?: string,
-  optimizedAtMs?: number
+  optimizedAtMs?: number,
+  explicitBind = false
 ): Promise<{ canceled: boolean; binding: Binding }> {
   const assertCurrent = captureScope(scopeId)
   let rawDir = requestedDir?.trim()
@@ -1692,6 +2012,7 @@ async function bindDirectory(
   if (!info.isDirectory()) {
     throw new Error(`所选路径不是有效目录：${rawDir}`)
   }
+  const rootIdentity = `${info.dev}:${info.ino}:${Math.trunc(info.birthtimeMs || 0)}`
 
   const { binding, restarting, stopped, revision, rootChanged } = await withStateLock(async () => {
     assertCurrent()
@@ -1699,11 +2020,17 @@ async function bindDirectory(
     await saveScopeDirectory({ scopeId, directory: realRoot, optimizedAtMs })
     assertCurrent()
     const changing = binding.root !== realRoot
-    const rootChanged = Boolean(binding.root && changing)
-    if (changing) invalidateScopeApprovals(scopeId)
+    // Re-binding the same path after it was deleted and recreated is a new folder.
+    // On an explicit bind an unknown prior identity (e.g. rehydrated after restart) also resets consent.
+    const replaced = !changing && Boolean(binding.root) && (explicitBind
+      ? binding.rootIdentity !== rootIdentity
+      : binding.rootIdentity !== undefined && binding.rootIdentity !== rootIdentity)
+    const rootChanged = Boolean(binding.root && (changing || replaced))
+    if (changing || replaced) invalidateScopeApprovals(scopeId)
     const restarting = changing ? scopedRestarts(binding) : []
     const stopped = changing ? disposeBinding(binding) : Promise.resolve()
     binding.root = realRoot
+    binding.rootIdentity = rootIdentity
     binding.trusted = true
     if (changing) binding.lastReport = undefined
     return { binding, restarting, stopped, revision: binding.revision, rootChanged }
@@ -1833,11 +2160,16 @@ async function importServers(
 }
 
 export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
-  ipcMain.handle(WORKSPACE_CHANNEL, async (event, scope: string, request: WorkspaceRequest | { op: 'dispose' }) => {
+  const assertPrimaryWindow = (event: IpcMainInvokeEvent): BrowserWindow => {
     const win = owner()
-    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) {
+    if (!win || event.sender !== win.webContents || !event.senderFrame || event.senderFrame !== win.webContents.mainFrame) {
       throw new Error('Desktop window required')
     }
+    return win
+  }
+
+  ipcMain.handle(WORKSPACE_CHANNEL, async (event, scope: string, request: WorkspaceRequest | { op: 'dispose' }) => {
+    const win = assertPrimaryWindow(event)
     const scopeId = (scope || '').trim() || GLOBAL_SCOPE
     await ensureHydrated()
 
@@ -1876,6 +2208,24 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       else invalidateScopeApprovals(scopeId)
       return view(scopeId, scopes.get(scopeId))
     }
+    if (request.op === 'setApprovalRule') {
+      const rawOps: unknown = request.ops
+      const ops = Array.isArray(rawOps)
+        ? rawOps.filter((op): op is WorkspaceRuleOpGroup => op === 'read' || op === 'write')
+        : []
+      await createApprovalRule(win, scopeId, {
+        relativeDir: typeof request.relativeDir === 'string' ? request.relativeDir : '',
+        ops,
+        persistence: request.persistence,
+        external: request.external === true
+      })
+      return view(scopeId, scopes.get(scopeId))
+    }
+    if (request.op === 'revokeApprovalRule') {
+      if (typeof request.ruleId !== 'string' || !request.ruleId) throw new Error('未知的自动审批规则')
+      approvalRules.revoke(scopeId, request.ruleId)
+      return view(scopeId, scopes.get(scopeId))
+    }
 
     switch (request.op) {
       case 'status': {
@@ -1890,7 +2240,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       }
 
       case 'bind': {
-        const res = await bindDirectory(scopeId, win, request.directory)
+        const res = await bindDirectory(scopeId, win, request.directory, undefined, true)
         if (res.canceled) {
           return view(scopeId, scopes.get(scopeId), { canceled: true })
         }
@@ -1920,6 +2270,7 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
             const restarting = scopedRestarts(binding)
             const stopped = disposeBinding(binding)
             binding.root = undefined
+            binding.rootIdentity = undefined
             binding.trusted = false
             binding.lastReport = undefined
             return { restarting, stopped, revision: binding.revision }
@@ -2277,11 +2628,51 @@ export function registerWorkspaceIpc(owner: () => BrowserWindow | null) {
       }
     }
   })
+
+  // Registered after WORKSPACE_CHANNEL; answers a pending "Set rule for this directory…" prompt.
+  ipcMain.handle(WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL, async (event, raw: unknown) => {
+    assertPrimaryWindow(event)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('无效的规则设置响应')
+    const response = raw as Record<string, unknown>
+    const promptId = response['promptId']
+    if (typeof promptId !== 'string' || !promptId) throw new Error('无效的规则设置响应')
+    const pending = pendingRulePrompts.get(promptId)
+    if (!pending) throw new Error('规则设置请求已失效')
+
+    let validated: WorkspaceRulePromptResponse
+    if (response['decision'] === 'cancel') {
+      validated = { promptId, decision: 'cancel' }
+    } else if (response['decision'] === 'save') {
+      const relativeDir = response['relativeDir']
+      const rawOps = response['ops']
+      const ops = Array.isArray(rawOps)
+        ? Array.from(new Set(rawOps.filter((op): op is WorkspaceRuleOpGroup => op === 'read' || op === 'write')))
+        : []
+      const persistence = response['persistence']
+      if (typeof relativeDir !== 'string' || relativeDir.length > 1024 || !ops.length) {
+        throw new Error('无效的规则设置响应')
+      }
+      if (persistence !== 'session' && persistence !== 'remembered') {
+        throw new Error('无效的规则设置响应')
+      }
+      validated = { promptId, decision: 'save', relativeDir, ops, persistence }
+    } else {
+      throw new Error('无效的规则设置响应')
+    }
+
+    clearTimeout(pending.timer)
+    pendingRulePrompts.delete(promptId)
+    pending.resolve(validated)
+    return { ok: true as const }
+  })
 }
 
 export async function stopWorkspaces(): Promise<void> {
   registryGeneration++
   toolApprovalsCache = null
+  cancelRulePrompts()
+  approvalRules.resetMemory()
+  approvalAudit.resetMemory()
   const cleanup = [
     ...Array.from(scopes.values(), disposeBinding),
     ...Array.from(globalServers.values(), stopExternal)

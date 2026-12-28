@@ -346,6 +346,7 @@ export function GeneralSettingsSection({
         if (localStorage.getItem('bothub-workspace-v1') !== null) {
           throw new Error(tr('Could not remove the saved workspace'))
         }
+        await getBridge()?.workspace?.manage('__global__', { op: 'clearApprovals', all: true }).catch(() => undefined)
         await usePromptStore.getState().wipeAll()
         if (
           localStorage.getItem(LEGACY_PROMPT_STORAGE_KEY) !== null ||

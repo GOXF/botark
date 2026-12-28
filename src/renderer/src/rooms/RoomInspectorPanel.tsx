@@ -596,6 +596,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
               recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
               hermesAccount={hermesAccount}
               variant="inspector"
+              external={Boolean(room.slackChannel || slackDestination || audience)}
               append={(reference) =>
                 window.dispatchEvent(
                   new CustomEvent('botark:room-append-draft', {

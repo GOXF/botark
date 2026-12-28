@@ -1441,6 +1441,7 @@ export function RoomView({ id }: { id: string }) {
                 recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
                 hermesAccount={hermesAccount}
                 variant="popover"
+                external={Boolean(room.slackChannel || slackDestination || audience)}
                 append={(reference) => {
                   setReferences((prev) => [...prev, reference])
                   requestAnimationFrame(() => {

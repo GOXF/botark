@@ -513,5 +513,19 @@ export const desktopNotices: Record<string, string> = {
   "Gemini 网页版图片上传超时，请检查网络或账号代理后重试": "Gemini Web image upload timed out. Check your network or account proxy and try again.",
   "Gemini 网页版图片上传失败：{0}": "Gemini Web image upload failed: {0}",
   "Gemini 网页版图片上传未返回有效的文件引用": "Gemini Web image upload did not return a valid file reference",
-  "Gemini 网页版图片上传返回了不在允许列表中的上传地址": "Gemini Web image upload returned a disallowed upload URL"
+  "Gemini 网页版图片上传返回了不在允许列表中的上传地址": "Gemini Web image upload returned a disallowed upload URL",
+  "请选择工作区内的目录": "Choose a folder inside the workspace",
+  "目录路径包含无效字符": "Folder path contains an invalid character",
+  "请选择相对于工作区的目录": "Choose a folder relative to the workspace",
+  "目录必须位于工作区内": "Folder must stay inside the workspace",
+  "请至少选择一种操作": "Select at least one operation",
+  "未知的规则生效时长": "Unknown rule duration",
+  "工作区目录已不可用": "Workspace folder is no longer available",
+  "请选择工作区内已存在的目录": "Choose an existing folder inside the workspace",
+  "请选择目录而不是文件": "Choose a folder, not a file",
+  "自动审批规则仅适用于本地协作群": "Auto-approval rules are only available in local collaboration rooms",
+  "请先绑定工作区目录": "Bind a workspace folder first",
+  "未知的自动审批规则": "Unknown approval rule",
+  "无效的规则设置响应": "Invalid rule prompt response",
+  "规则设置请求已失效": "Rule prompt is no longer pending"
 }

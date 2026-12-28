@@ -92,11 +92,71 @@ export interface WorkspaceApprovalView {
   path?: string
 }
 
+/** Operation classes a directory auto-approval rule can grant. Read never implies write. */
+export type WorkspaceRuleOpGroup = 'read' | 'write'
+
+/** Whether a rule lives only until the app quits or is remembered on disk. */
+export type WorkspaceRulePersistence = 'session' | 'remembered'
+
+export interface WorkspaceApprovalRuleView {
+  id: string
+  /** Workspace-relative directory (`"."` is the bound workspace root). */
+  directory: string
+  ops: WorkspaceRuleOpGroup[]
+  persistence: WorkspaceRulePersistence
+  createdAtMs: number
+}
+
+/** One tool call that ran without a prompt because an auto-approval rule matched it. */
+export interface WorkspaceApprovalAuditView {
+  id: string
+  timestampMs: number
+  ruleId: string
+  tool: string
+  /** Workspace-relative path that was accessed. */
+  path: string
+  recipient: string
+  outcome: 'ok' | 'error'
+}
+
+/** Sent from main to the primary window when the user picks "Set rule for this directory…". */
+export interface WorkspaceRulePromptPayload {
+  promptId: string
+  scopeId: string
+  workspaceRoot: string
+  tool: string
+  requestedPath: string
+  /** Workspace-relative folder of the requested path (`"."` for the workspace root). */
+  suggestedDir: string
+  /** `suggestedDir` and each parent up to `"."`, nearest first. */
+  ancestorDirs: string[]
+  recipient: string
+}
+
+export type WorkspaceRulePromptResponse =
+  | { promptId: string; decision: 'cancel' }
+  | {
+      promptId: string
+      decision: 'save'
+      relativeDir: string
+      ops: WorkspaceRuleOpGroup[]
+      persistence: WorkspaceRulePersistence
+    }
+
 export type WorkspaceRequest =
   | { op: 'unbind' | 'dispose' }
   /** `botId`: list tools as that bot may use them (a project can limit which bots use it). */
   | { op: 'status'; botId?: string }
   | { op: 'clearApprovals'; all?: boolean }
+  | {
+      op: 'setApprovalRule'
+      relativeDir: string
+      ops: WorkspaceRuleOpGroup[]
+      persistence: WorkspaceRulePersistence
+      /** Set when the caller knows the room mirrors to an outside audience; such rooms cannot hold rules. */
+      external?: boolean
+    }
+  | { op: 'revokeApprovalRule'; ruleId: string }
   | { op: 'bind'; directory?: string }
   | { op: 'import'; targetScope?: McpConfigScope; autoStart?: boolean }
   | { op: 'upsert' | 'update'; previousName?: string; server: McpServerConfigInput; autoStart?: boolean }
@@ -134,6 +194,12 @@ export interface WorkspaceView {
   servers: WorkspaceServerView[]
   tools: WorkspaceTool[]
   rememberedApprovals?: WorkspaceApprovalView[]
+  /** Active auto-approval rules for this room's current workspace binding (empty when unbound). */
+  approvalRules?: WorkspaceApprovalRuleView[]
+  /** Recent tool calls auto-approved by a rule in this scope, newest first. */
+  autoApprovalAudit?: WorkspaceApprovalAuditView[]
+  /** Whether this scope is a local collaboration room whose workspace may hold auto-approval rules. */
+  approvalRulesAvailable?: boolean
   detectedConfigs?: DetectedMcpConfig[]
   lastReport?: WorkspaceOptimizeReport
   canceled?: boolean
@@ -153,6 +219,10 @@ export interface WorkspaceBridge {
     recipient: string,
     caller?: { botId?: string; accountId?: string; external?: boolean }
   ): Promise<string>
+  respondRulePrompt?(response: WorkspaceRulePromptResponse): Promise<{ ok: true }>
+  onRulePrompt?(listener: (payload: WorkspaceRulePromptPayload) => void): () => void
 }
 
 export const WORKSPACE_CHANNEL = 'botark:workspace'
+export const WORKSPACE_RULE_PROMPT_CHANNEL = 'botark:workspace:rule-prompt'
+export const WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL = 'botark:workspace:rule-prompt:respond'

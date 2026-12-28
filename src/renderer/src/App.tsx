@@ -7,6 +7,7 @@ import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
 import { PeerDmView } from '@/components/peers/PeerDmView'
 import { PeerRoomView } from '@/components/peers/PeerRoomView'
 import { PeerPairingDialog } from '@/components/peers/PeerPairingDialog'
+import { WorkspaceRulePromptHost } from '@/rooms/WorkspaceRuleDialog'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { usePeerSelection } from '@/services/peerSelection'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
@@ -361,6 +362,7 @@ export default function App() {
       <OnDemandMount open={pairingOpen}>
         <PeerPairingDialog />
       </OnDemandMount>
+      <WorkspaceRulePromptHost />
     </>
   )
 }
