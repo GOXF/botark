@@ -1,5 +1,6 @@
 import { nativeDisplayCopy } from '../nativeDisplayCopy'
 import { recordHttp, responseBytes } from '../muse-native/traffic'
+import { loadBackgroundOnline, museWanted, saveBackgroundOnline } from './museBackgroundOnline'
 import { BrowserWindow, dialog, session as electronSession, shell, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
@@ -273,6 +274,10 @@ interface AccountSession {
   quotaSkipTicks?: number
   approvalsLoadedAt?: number
   connectFailures?: number
+  /** Last time the user (not a background poll) used this account: opened it, sent, called an RPC. */
+  lastUseAt?: number
+  /** Last approvals snapshot, answered from cache while the account is idle. */
+  lastApprovals?: { pending: Record<string, unknown>[] } & MuseApprovalStreamMetadata
   nextConnectAt?: number
   quotaRead?: Promise<MuseQuotaSnapshot>
   quotaReadChunkHead?: string
@@ -323,10 +328,55 @@ export class MuseSessionManager {
   private readonly chunkUnsubscribers = new Map<string, () => void>()
   private readonly quotaSnapshots = new Map<string, MuseQuotaSnapshot>()
 
+  private readonly backgroundOnline = loadBackgroundOnline()
+
   constructor(
     private readonly window: BrowserWindow,
     private readonly views: WebContentsViewManager
   ) {}
+
+  getBackgroundOnline(accountId: string): boolean {
+    return this.backgroundOnline.has(accountId)
+  }
+
+  setBackgroundOnline(accountId: string, enabled: boolean): boolean {
+    if (enabled) this.backgroundOnline.add(accountId)
+    else this.backgroundOnline.delete(accountId)
+    saveBackgroundOnline(this.backgroundOnline)
+    if (enabled) {
+      this.touch(accountId)
+      void this.refreshSession(accountId).catch(() => undefined)
+    }
+    return enabled
+  }
+
+  /** The user used this account: keep (or bring) its gateway up for MUSE_IDLE_MS. */
+  private touch(accountId: string): void {
+    const session = this.sessions.get(accountId)
+    if (session) session.lastUseAt = Date.now()
+    else this.pendingTouch.add(accountId)
+  }
+
+  private readonly pendingTouch = new Set<string>()
+
+  private isWanted(session: AccountSession): boolean {
+    return museWanted({
+      backgroundOnline: this.backgroundOnline.has(session.accountId),
+      turnActive: this.activeStreams.has(session.accountId),
+      lastUseAt: session.lastUseAt,
+      now: Date.now()
+    })
+  }
+
+  /** Close the gateway of an account nobody is using; it reconnects on the next use. */
+  private goIdle(session: AccountSession): void {
+    this.disposeNative(session)
+    session.status.ready = false
+    session.status.phase = 'idle'
+    session.status.phaseDetail = nativeDisplayCopy('空闲：用到时再连接', 'Idle: connects when used')
+    clearInterval(session.quotaTimer)
+    session.quotaTimer = undefined
+  }
 
   onEvent(listener: (event: MuseClientEvent) => void): () => void {
     this.listeners.add(listener)
@@ -398,7 +448,9 @@ export class MuseSessionManager {
         url: activeLogin.webContents.getURL() || MUSE_ORIGIN, pendingApprovals: 0, phase: 'signed-out'
       }
     }
+    if (opts?.show) this.touch(accountId)
     const session = await this.prepareSession(botId, accountId, signal, opts)
+    if (opts?.show) session.lastUseAt = Date.now()
     // 用户主动打开时不受后台重连退避限制。
     session.nextConnectAt = undefined
     await this.refreshSession(accountId)
@@ -446,6 +498,7 @@ export class MuseSessionManager {
           watchTexts: new Map(),
           externalUserTurnAt: new Map()
         }
+        if (this.pendingTouch.delete(accountId)) next.lastUseAt = Date.now()
         this.sessions.set(accountId, next)
         this.startPolling(accountId)
         return next
@@ -602,7 +655,8 @@ export class MuseSessionManager {
       session.status.signedIn = signedIn
       this.emit({ type: 'login', accountId, signedIn })
     }
-    if (signedIn && !session.quotaTimer) {
+    // GOXF 2026-12-28：额度只在打开面板时查；开了「后台保持在线」的账号才在后台定时查。
+    if (signedIn && !session.quotaTimer && this.backgroundOnline.has(accountId)) {
       void this.refreshQuota(accountId).catch(() => undefined)
       this.ensureQuotaPolling(accountId)
     }
@@ -620,7 +674,8 @@ export class MuseSessionManager {
 
     const view = this.views.getView(session.viewId)
     if (view && !view.webContents.isDestroyed()) session.status.url = view.webContents.getURL()
-    if (signedIn && museTransportMode() === 'native' && !this.nativeReady(accountId) && Date.now() >= (session.nextConnectAt ?? 0)) {
+    const wanted = this.isWanted(session)
+    if (signedIn && museTransportMode() === 'native' && !this.nativeReady(accountId) && wanted && Date.now() >= (session.nextConnectAt ?? 0)) {
       try {
         await this.native.get(accountId).gateway.connect()
         session.connectFailures = 0
@@ -646,15 +701,22 @@ export class MuseSessionManager {
     if (signedIn) {
       if (view && !view.webContents.isDestroyed()) await this.installHook(accountId)
       signal.throwIfAborted()
-      if (this.nativeReady(accountId)) {
+      if (this.nativeReady(accountId) && !wanted) {
+        // GOXF 2026-12-28：没人用就断开，不再挂着长连接、断了又叫醒 VM（和 Hark 一样用到才连）。
+        this.goIdle(session)
+      } else if (this.nativeReady(accountId)) {
         session.status.ready = true
         session.status.phase = 'ready'
         session.status.phaseDetail = undefined
         this.refreshDuplicateViewer(session)
         this.ensureChatWatch(accountId)
         if (view) this.views.setPinned(session.viewId, false)
+      } else if (!wanted && museTransportMode() === 'native') {
+        session.status.ready = false
+        session.status.phase = 'idle'
+        session.status.phaseDetail = nativeDisplayCopy('空闲：用到时再连接', 'Idle: connects when used')
       }
-      if (Date.now() - (session.approvalsLoadedAt ?? 0) >= APPROVALS_BACKGROUND_MS) void this.refreshApprovals(accountId)
+      if (this.nativeReady(accountId) && Date.now() - (session.approvalsLoadedAt ?? 0) >= APPROVALS_BACKGROUND_MS) void this.refreshApprovals(accountId)
     } else {
       session.status.ready = false
       if (session.status.phase !== 'signed-out' || !session.status.phaseDetail) {
@@ -685,6 +747,10 @@ export class MuseSessionManager {
         st.phaseDetail = nativeDisplayCopy('请在网页会话中登录 muse.ai', 'Sign in to muse.ai in the web session')
       }
       st.phase = 'signed-out'
+      session.notReadySince = undefined
+      return
+    }
+    if (st.phase === 'idle') {
       session.notReadySince = undefined
       return
     }
@@ -907,6 +973,7 @@ export class MuseSessionManager {
     const snapshot = {
       pending, approvalVersion: session.approvalVersion, terminalApprovalIds: session.approvalSnapshots.terminalIds
     }
+    session.lastApprovals = snapshot
     session.status.pendingApprovals = pending.length
     this.emit({ type: 'approvals', accountId, ...snapshot })
     this.emitStatus(accountId)
@@ -1229,6 +1296,7 @@ export class MuseSessionManager {
     run: (turn: ChatTurn, signal: AbortSignal) => Promise<unknown>
   ): Promise<unknown> {
     const generation = this.generationFor(accountId)
+    this.touch(accountId)
     this.activeStreams.get(accountId)?.controller.abort(MUSE_STREAM_SUPERSEDED)
     const room = Boolean(conversationId?.startsWith('room-turn-'))
     const turn: ChatTurn = { id, conversationId, sessionId, controller: new AbortController(), generation, room }
@@ -1244,6 +1312,7 @@ export class MuseSessionManager {
     } finally {
       deadline.dispose()
       if (this.activeStreams.get(accountId) === turn) this.activeStreams.delete(accountId)
+      this.touch(accountId)
     }
   }
 
@@ -1536,11 +1605,20 @@ export class MuseSessionManager {
       await this.cancelChat(accountId, undefined, sendId)
       return { ok: true }
     }
+    // 审批列表是渲染层的被动轮询：空闲时直接回缓存，不为它连网关、叫醒 VM；其余调用都算「用到了」。
+    const passive = method === 'egress.approvals' && (!params || Object.keys(params as object).length === 0)
+    const idleSession = this.sessions.get(accountId)
+    if (passive && idleSession && !this.nativeReady(accountId) && !this.isWanted(idleSession)) {
+      return idleSession.lastApprovals ?? {
+        pending: [], approvalVersion: idleSession.approvalVersion, terminalApprovalIds: idleSession.approvalSnapshots.terminalIds
+      }
+    }
+    if (!passive) this.touch(accountId)
     const { signal } = this.generationFor(accountId).controller
     await this.ensure('muse', accountId)
     signal.throwIfAborted()
     const session = this.sessions.get(accountId)
-    if (method === 'egress.approvals' && session && (!params || Object.keys(params).length === 0)) return this.loadApprovals(session)
+    if (passive && session) return this.loadApprovals(session)
     const viaNative = await this.rpcNative(accountId, method, params)
     signal.throwIfAborted()
     const result = viaNative ? viaNative.value : await abortable(signal, () => this.rpcRaw(accountId, method, params, signal))
@@ -2261,6 +2339,7 @@ export class MuseSessionManager {
    * reset the user's active OTP/SSO flow.
    */
   async openLogin(botId: string, accountId: string, opts?: { hidden?: boolean }): Promise<MuseSessionStatus> {
+    this.touch(accountId)
     const generation = this.generationFor(accountId)
     if (generation.openingLogin) {
       const status = await generation.openingLogin

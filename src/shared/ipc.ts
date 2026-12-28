@@ -67,6 +67,9 @@ export const MUSE_CHANNELS = {
   showLogin: 'bothub:muse:show-login',
   getQuota: 'bothub:muse:quota:get',
   refreshQuota: 'bothub:muse:quota:refresh',
+  /** Per-account「后台保持在线」: keep the gateway up while idle (default off: connect on use). */
+  getBackgroundOnline: 'bothub:muse:background-online:get',
+  setBackgroundOnline: 'bothub:muse:background-online:set',
   getInvite: 'bothub:muse:invite:get',
   refreshInvite: 'bothub:muse:invite:refresh',
   redeemInvite: 'bothub:muse:invite:redeem',
@@ -142,7 +145,8 @@ export interface MuseSessionStatus {
   duplicateAccountId?: string
 }
 
-export type MuseConnectionPhase = 'signed-out' | 'connecting' | 'hydrating' | 'waking-vm' | 'reloading' | 'ready'
+/** `idle`: signed in, gateway closed on purpose until the account is used again (no VM wake, no traffic). */
+export type MuseConnectionPhase = 'signed-out' | 'connecting' | 'hydrating' | 'waking-vm' | 'reloading' | 'ready' | 'idle'
 
 
 /** Renderer-safe option chip widget (onboarding Kai/Juno, etc.). */
