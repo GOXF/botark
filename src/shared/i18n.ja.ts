@@ -3443,4 +3443,13 @@ export const JA: Record<string, string> = {
   "Unknown approval rule": "不明な自動承認ルールです",
   "Invalid rule prompt response": "ルール設定の応答が無効です",
   "Rule prompt is no longer pending": "ルール設定のリクエストは無効になりました",
+  "Animated agent avatars": "エージェントのアニメーションアバター",
+  "Show Bloub avatars that react to agent activity. Turn off to use static platform icons.": "エージェントの状態に反応する Bloub アバターを表示します。オフにすると静的なプラットフォームアイコンを使用します。",
+  "{name} avatar, {state}": "{name} のアバター、{state}",
+  "avatar.state.idle": "アイドル",
+  "avatar.state.listen": "待機中",
+  "avatar.state.think": "思考中",
+  "avatar.state.work": "作業中",
+  "avatar.state.speak": "発言中",
+  "avatar.state.sleep": "一時停止中",
 }

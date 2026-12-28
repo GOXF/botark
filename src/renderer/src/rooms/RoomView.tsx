@@ -48,6 +48,7 @@ import {
   ArkRelayOrbSvg,
   ArkSlackWeaveSvg
 } from '@/components/ui/ArkGlyphs'
+import { AgentAvatar } from '@/avatars/AgentAvatar'
 import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { NumberStepper } from '@/components/ui/Controls'
@@ -684,14 +685,17 @@ export const RoomMessageRow = memo(function RoomMessageRow({
   return (
     <article className="group mx-auto flex w-full max-w-[780px] items-start gap-3 animate-veil-in">
       <div className="pt-0.5">
-        <BotAvatar
-          emoji={bot?.emoji ?? '🤖'}
-          seed={bot?.id ?? member?.botId ?? message.author}
+        <AgentAvatar
+          botId={member?.botId ?? bot?.id ?? message.author}
+          name={message.author}
           avatar={bot?.avatar}
-          avatarShape={bot?.avatarShape}
-          avatarColor={bot?.avatarColor}
           platformId={member?.platform}
-          size="sm"
+          state={isLive ? 'speak' : 'idle'}
+          focal={isLive}
+          focalPriority="room-stage"
+          animate={isLive}
+          size={28}
+          ringClassName="ring-main"
         />
       </div>
       <div className="min-w-0 flex-1">
@@ -1316,15 +1320,16 @@ export function RoomView({ id }: { id: string }) {
 
             {speaker && !speakerReplyVisible && (
               <div className="mx-auto flex w-full max-w-[780px] items-center gap-3 animate-veil-in">
-                <BotAvatar
-                  emoji={speakingBot?.emoji ?? '🤖'}
-                  seed={speakingBot?.id ?? speakingMember?.botId ?? speaker}
+                <AgentAvatar
+                  botId={speakingMember?.botId ?? speakingBot?.id ?? speaker}
+                  name={speaker}
                   avatar={speakingBot?.avatar}
-                  avatarShape={speakingBot?.avatarShape}
-                  avatarColor={speakingBot?.avatarColor}
                   platformId={speakingMember?.platform}
-                  isWorking
-                  size="sm"
+                  state="think"
+                  focal
+                  focalPriority="room-stage"
+                  size={28}
+                  ringClassName="ring-main"
                 />
                 <div className="inline-flex items-center gap-2.5 rounded-2xl bg-bubble px-4 py-2.5">
                   <span className="text-[13px] shimmer-text">@{speaker}{desktopCopy(" 正在回复…", " Replying…")}</span>
@@ -1372,14 +1377,13 @@ export function RoomView({ id }: { id: string }) {
                       active ? 'bg-hover text-ink' : 'text-ink-secondary hover:bg-hover'
                     )}
                   >
-                    <BotAvatar
-                      emoji={bot?.emoji ?? '🤖'}
-                      seed={bot?.id ?? m.botId}
+                    <AgentAvatar
+                      botId={m.botId}
+                      name={m.name}
                       avatar={bot?.avatar}
-                      avatarShape={bot?.avatarShape}
-                      avatarColor={bot?.avatarColor}
                       platformId={m.platform}
-                      size="xs"
+                      size={20}
+                      animate={false}
                     />
                     <span className="min-w-0 flex-1 truncate font-medium text-ink">
                       {m.name}

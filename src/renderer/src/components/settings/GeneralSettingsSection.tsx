@@ -8,6 +8,7 @@ import { NotificationSettingsCard } from '@/components/settings/NotificationSett
 import { TraySettingsCard } from '@/components/settings/TraySettingsCard'
 import { SidebarSettingsCard } from '@/components/settings/SidebarSettingsCard'
 import { Button } from '@/components/ui/Button'
+import { SwitchPill } from '@/components/ui/Controls'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
@@ -234,6 +235,8 @@ export function GeneralSettingsSection({
   const setTheme = usePrefsStore((s) => s.setTheme)
   const locale = usePrefsStore((s) => s.locale)
   const setLocale = usePrefsStore((s) => s.setLocale)
+  const animatedAvatars = usePrefsStore((s) => s.animatedAvatars)
+  const setAnimatedAvatars = usePrefsStore((s) => s.setAnimatedAvatars)
 
   const [newGroupName, setNewGroupName] = useState('')
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
@@ -402,6 +405,20 @@ export function GeneralSettingsSection({
               { value: 'light', label: tr('Light') },
               { value: 'dark', label: tr('Dark') }
             ]}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-[14px] font-medium text-ink">{tr('Animated agent avatars')}</p>
+            <p className="text-[12px] text-ink-muted">
+              {tr('Show Bloub avatars that react to agent activity. Turn off to use static platform icons.')}
+            </p>
+          </div>
+          <SwitchPill
+            checked={animatedAvatars}
+            aria-label={tr('Animated agent avatars')}
+            onCheckedChange={setAnimatedAvatars}
           />
         </div>
 

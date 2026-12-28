@@ -3445,4 +3445,13 @@ export const KO: Record<string, string> = {
   "Unknown approval rule": "알 수 없는 자동 승인 규칙이에요",
   "Invalid rule prompt response": "규칙 설정 응답이 올바르지 않아요",
   "Rule prompt is no longer pending": "규칙 설정 요청이 더 이상 대기 중이 아니에요",
+  "Animated agent avatars": "에이전트 애니메이션 아바타",
+  "Show Bloub avatars that react to agent activity. Turn off to use static platform icons.": "에이전트 활동에 반응하는 Bloub 아바타를 표시해요. 끄면 정적 플랫폼 아이콘을 사용해요.",
+  "{name} avatar, {state}": "{name} 아바타, {state}",
+  "avatar.state.idle": "유휴 상태",
+  "avatar.state.listen": "듣는 중",
+  "avatar.state.think": "생각 중",
+  "avatar.state.work": "작업 중",
+  "avatar.state.speak": "발언 중",
+  "avatar.state.sleep": "일시 정지됨",
 }

@@ -12,9 +12,16 @@ import {
   WifiOff,
   Wrench
 } from 'lucide-react'
+import type { ActionId } from '@meowsora/bloub-react'
 import type { DesktopLiveRunStopResult, DesktopLiveRunView } from '@shared/dispatchMcp'
+import { AgentAvatar } from '@/avatars/AgentAvatar'
+import {
+  createStuckGestureTracker,
+  liveRunAvatarActivity,
+  type StuckGestureTracker
+} from '@/avatars/avatarState'
+import { createHoverFocusDebouncer, type HoverFocusDebouncer } from '@/avatars/hoverFocus'
 import { PaneHeader } from '@/components/layout/PaneHeader'
-import { BotAvatar } from '@/components/ui/Avatar'
 import { Button } from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import { IconButton } from '@/components/ui/IconButton'
@@ -221,6 +228,41 @@ export function StopLiveRunDialog({
   )
 }
 
+/**
+ * Fires a one-shot Bloub gesture on Live Run transitions: `startle` once per
+ * `false -> true` stuck edge (never on every 1s overview tick) and the phase's
+ * entry gesture (`peek` / `glance`) when the run changes phase. Already-stuck
+ * runs are seeded silently on mount so opening the panel never startles.
+ */
+function useLiveRunAvatarGesture(
+  runId: string,
+  phase: DesktopLiveRunView['phase'],
+  stuck: boolean
+): { action: ActionId; token: number } | undefined {
+  const trackerRef = useRef<StuckGestureTracker | null>(null)
+  if (!trackerRef.current) trackerRef.current = createStuckGestureTracker()
+  const seededRef = useRef(false)
+  const prevPhaseRef = useRef<DesktopLiveRunView['phase']>(phase)
+  const [gesture, setGesture] = useState<{ action: ActionId; token: number } | undefined>(undefined)
+
+  useEffect(() => {
+    if (!seededRef.current) {
+      seededRef.current = true
+      prevPhaseRef.current = phase
+      trackerRef.current!.update(runId, stuck)
+      return
+    }
+    const prevPhase = prevPhaseRef.current
+    prevPhaseRef.current = phase
+    const stuckAction = trackerRef.current!.update(runId, stuck)
+    const phaseAction = prevPhase !== phase ? liveRunAvatarActivity(phase).entryGesture : undefined
+    const action = stuckAction ?? phaseAction
+    if (action) setGesture((prev) => ({ action, token: (prev?.token ?? 0) + 1 }))
+  }, [runId, phase, stuck])
+
+  return gesture
+}
+
 interface LiveRunOverviewRowProps {
   run: DesktopLiveRunView
   bot?: Bot
@@ -230,8 +272,10 @@ interface LiveRunOverviewRowProps {
   now: number
   stuckThresholdMs: number
   stopping: boolean
+  focal: boolean
   accountId?: string
   quota?: AccountQuotaSummary
+  focusControl: HoverFocusDebouncer
   onRequestStop: (run: DesktopLiveRunView, trigger: HTMLElement | null) => void
   onJump: (run: DesktopLiveRunView) => void
 }
@@ -245,8 +289,10 @@ const LiveRunOverviewRow = memo(function LiveRunOverviewRow({
   now,
   stuckThresholdMs,
   stopping,
+  focal,
   accountId,
   quota,
+  focusControl,
   onRequestStop,
   onJump
 }: LiveRunOverviewRowProps) {
@@ -256,6 +302,8 @@ const LiveRunOverviewRow = memo(function LiveRunOverviewRow({
   const stuck = isDesktopRunStuck(run, now, stuckThresholdMs)
   const elapsed = formatDesktopRunElapsed(run, now, locale)
   const platform = desktopRunPlatformLabel(run.platformId)
+  const activity = liveRunAvatarActivity(run.phase)
+  const gesture = useLiveRunAvatarGesture(run.runId, run.phase, stuck)
   const contextLabel =
     run.kind === 'room'
       ? roomExists && roomTitle
@@ -269,6 +317,12 @@ const LiveRunOverviewRow = memo(function LiveRunOverviewRow({
       data-testid={`live-run-${run.runId}`}
       data-phase={run.phase}
       data-stuck={stuck ? 'true' : 'false'}
+      onMouseEnter={() => focusControl.hoverEnter(run.runId)}
+      onMouseLeave={() => focusControl.hoverLeave(run.runId)}
+      onFocus={() => focusControl.focus(run.runId)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focusControl.blur(run.runId)
+      }}
       className={cn(
         'rounded-2xl border bg-surface p-3.5 shadow-soft',
         stuck ? 'border-status-attention/40' : 'border-line'
@@ -276,16 +330,20 @@ const LiveRunOverviewRow = memo(function LiveRunOverviewRow({
     >
       <div className="flex items-start gap-2.5">
         {run.kind === 'room' && room ? (
-          <RoomAvatarCluster members={room.members} size="md" />
+          <RoomAvatarCluster members={room.members} speakingName={run.botName} size="md" ringClassName="ring-surface" />
         ) : (
-          <BotAvatar
-            seed={run.botId || run.runId}
+          <AgentAvatar
+            botId={run.botId || run.runId}
+            name={run.botName}
             avatar={bot?.avatar}
-            avatarShape={bot?.avatarShape}
-            avatarColor={bot?.avatarColor}
             platformId={bot?.platformId ?? (run.platformId as Bot['platformId'])}
-            size="md"
-            isWorking={!stuck}
+            state={activity.state}
+            gesture={gesture?.action}
+            gestureToken={gesture?.token}
+            size={36}
+            focal={focal}
+            focalPriority="live-run-focus"
+            ringClassName="ring-surface"
           />
         )}
         <div className="min-w-0 flex-1">
@@ -411,8 +469,14 @@ export function LiveRunsOverviewPanel(props: LiveRunsOverviewPanelProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set())
   const [notice, setNotice] = useState('')
+  const [focusedRunId, setFocusedRunId] = useState<string | null>(null)
+  const focusControlRef = useRef<HoverFocusDebouncer | null>(null)
+  if (!focusControlRef.current) focusControlRef.current = createHoverFocusDebouncer(setFocusedRunId)
+  const focusControl = focusControlRef.current
   const triggerRef = useRef<HTMLElement | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => () => focusControl.dispose(), [focusControl])
 
   useEffect(() => {
     if (!sync) return
@@ -537,9 +601,10 @@ export function LiveRunsOverviewPanel(props: LiveRunsOverviewPanelProps) {
             </div>
           ) : (
             <ul aria-label={t('liveRunsOverview.listLabel')} className="flex list-none flex-col gap-2.5 p-0">
-              {sortedRuns.map((run) => {
+              {sortedRuns.map((run, index) => {
                 const target = resolveDesktopRunTarget(run, { bots, rooms })
                 const accountId = resolveDesktopRunAccountId(run, { bots, rooms })
+                const focal = focusedRunId ? focusedRunId === run.runId : index === 0
                 return (
                   <LiveRunOverviewRow
                     key={run.runId}
@@ -551,8 +616,10 @@ export function LiveRunsOverviewPanel(props: LiveRunsOverviewPanelProps) {
                     now={now}
                     stuckThresholdMs={stuckThresholdMs}
                     stopping={stoppingIds.has(run.runId)}
+                    focal={focal}
                     accountId={accountId}
                     quota={accountId ? quotaByAccount[accountId] : undefined}
+                    focusControl={focusControl}
                     onRequestStop={handleRequestStop}
                     onJump={handleJump}
                   />

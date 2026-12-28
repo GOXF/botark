@@ -57,6 +57,8 @@
     "zustand": "^5.1.0"
   },
   "dependencies": {
+    "@meowsora/bloub-core": "^3.0.0",
+    "@meowsora/bloub-react": "^3.0.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@slack/socket-mode": "^3.2.0",
     "@slack/web-api": "^8.10.0",

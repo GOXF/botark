@@ -1769,4 +1769,13 @@ export const ZH: Record<string, string> = {
   "Hermes is connected to this chat’s project files.": "Hermes 已连接到此聊天的项目文件。",
   "Connect Hermes so it can read this project’s files itself, without a workspace folder. It reaches only the project’s added folders and files. Reload Hermes after connecting.": "连接 Hermes 后，无需工作区文件夹，它也能自己读取此项目的文件。它只能访问项目中添加的文件夹和文件。连接后请重新加载 Hermes。",
   "Connect Hermes to project files": "将 Hermes 连接到项目文件",
+  "Animated agent avatars": "动态智能体头像",
+  "Show Bloub avatars that react to agent activity. Turn off to use static platform icons.": "显示会随智能体状态变化的 Bloub 动态头像。关闭后使用静态平台图标。",
+  "{name} avatar, {state}": "{name} 头像，{state}",
+  "avatar.state.idle": "空闲",
+  "avatar.state.listen": "等待中",
+  "avatar.state.think": "思考中",
+  "avatar.state.work": "执行中",
+  "avatar.state.speak": "回复中",
+  "avatar.state.sleep": "已暂停",
 }

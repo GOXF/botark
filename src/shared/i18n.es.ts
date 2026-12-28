@@ -3317,4 +3317,13 @@ export const ES: Record<string, string> = {
   "Unknown approval rule": "Regla de aprobación desconocida",
   "Invalid rule prompt response": "Respuesta de configuración de regla no válida",
   "Rule prompt is no longer pending": "La solicitud de configuración de regla ya no está pendiente",
+  "Animated agent avatars": "Avatares animados de agentes",
+  "Show Bloub avatars that react to agent activity. Turn off to use static platform icons.": "Muestra avatares Bloub que reaccionan a la actividad de los agentes. Desactívalo para usar iconos estáticos de plataforma.",
+  "{name} avatar, {state}": "Avatar de {name}, {state}",
+  "avatar.state.idle": "inactivo",
+  "avatar.state.listen": "escuchando",
+  "avatar.state.think": "pensando",
+  "avatar.state.work": "trabajando",
+  "avatar.state.speak": "hablando",
+  "avatar.state.sleep": "en pausa",
 }
