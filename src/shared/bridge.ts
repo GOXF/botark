@@ -236,6 +236,10 @@ export interface UpdateBridge {
   version(): Promise<string>
   /** Re-open the dedicated update popup for the latest known update, if any. */
   openPrompt(): Promise<{ ok: true }>
+  /** Read the persisted background update-check preference (default: true). */
+  getAutoCheck(): Promise<{ autoCheckForUpdates: boolean }>
+  /** Persist and immediately apply the background update-check preference. */
+  setAutoCheck(enabled: boolean): Promise<{ autoCheckForUpdates: boolean }>
   onEvent(listener: (event: UpdateStatusEvent) => void): () => void
 }
 

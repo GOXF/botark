@@ -250,6 +250,10 @@ export function GeneralSettingsSection({
   const [version, setVersion] = useState('')
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const checking = useRef(false)
+  const [autoCheckForUpdates, setAutoCheckForUpdates] = useState(true)
+  const [autoCheckReady, setAutoCheckReady] = useState(false)
+  const autoCheckSeq = useRef(0)
+  const canToggleAutoCheck = Boolean(getBridge()?.updates?.getAutoCheck && getBridge()?.updates?.setAutoCheck)
 
   useLayoutEffect(() => {
     setConfirmWipeCreds(false)
@@ -259,9 +263,44 @@ export function GeneralSettingsSection({
   useEffect(() => {
     const updates = getBridge()?.updates
     if (updates?.version) void updates.version().then(setVersion, () => {})
+    if (!updates?.getAutoCheck) return
+    let live = true
+    void updates.getAutoCheck().then(
+      (res) => {
+        if (!live) return
+        setAutoCheckForUpdates(res.autoCheckForUpdates)
+        setAutoCheckReady(true)
+      },
+      () => {
+        if (live) setAutoCheckReady(true)
+      }
+    )
+    return () => { live = false }
   }, [])
 
   if (!active) return null
+
+  const handleAutoCheckChange = async (enabled: boolean) => {
+    const updates = getBridge()?.updates
+    setHint(undefined)
+    setError(undefined)
+    if (!updates?.setAutoCheck) {
+      setError(tr('Update checks require the desktop app'))
+      return
+    }
+    const seq = ++autoCheckSeq.current
+    const previous = autoCheckForUpdates
+    setAutoCheckForUpdates(enabled)
+    try {
+      const saved = await updates.setAutoCheck(enabled)
+      if (seq === autoCheckSeq.current) setAutoCheckForUpdates(saved.autoCheckForUpdates)
+    } catch (err) {
+      if (seq === autoCheckSeq.current) {
+        setAutoCheckForUpdates(previous)
+        setError(tr('Could not update automatic update checks: {reason}', { reason: errorMessage(err) }))
+      }
+    }
+  }
 
   const handleCheckForUpdates = async () => {
     if (checking.current) return
@@ -456,6 +495,21 @@ export function GeneralSettingsSection({
             <RefreshCw className={cn('size-3.5', checkingUpdate && 'animate-spin')} />
             {tr('Check for updates')}
           </Button>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-[14px] font-medium text-ink">{tr('Automatically check for updates')}</p>
+            <p className="text-[12px] text-ink-muted">
+              {tr('Check GitHub Releases shortly after launch and every 4 hours. You can still check manually anytime.')}
+            </p>
+          </div>
+          <SwitchPill
+            checked={autoCheckForUpdates}
+            disabled={!canToggleAutoCheck || !autoCheckReady}
+            aria-label={tr('Automatically check for updates')}
+            onCheckedChange={(enabled) => void handleAutoCheckChange(enabled)}
+          />
         </div>
 
         <div className="flex items-center justify-between px-4 py-3.5">

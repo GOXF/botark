@@ -1,6 +1,6 @@
 # BotArk Privacy & Outbound Network Inventory
 
-Last verified against commit `1fdd65c40bb46a2d0ec5e5ccbbc5143618f39934` (`main`, v0.28.0).
+Last verified against commit `1fdd65c40bb46a2d0ec5e5ccbbc5143618f39934` (`main`, v0.28.0); the **App update check** entry and local-store list were subsequently updated for the `autoCheckForUpdates` setting.
 
 This document lists every outbound network connection the BotArk desktop app (`src/main/**`, `src/adapters/**`, `src/renderer/**`) can make, when each one fires, what it sends, whether it is on by default, and how to turn it off. Every entry was verified against the source code; the grep commands at the end let you re-check any claim yourself.
 
@@ -24,7 +24,7 @@ Third-party platforms you sign in to (for example Meta Muse, Google, OpenAI, Har
 
 | Feature | Destination | When it fires | Data sent | Default | How to disable |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **App update check** | `api.github.com`, `github.com` (plus GitHub's release-asset CDN when `electron-updater` downloads an update) | 8 s after launch, then every 4 h; also on manual "Check for updates" | `GET` for latest release manifest/tag; `User-Agent: BotArk/<version>` on the API fallback. No account or device data | **On** | No in-app toggle. Block `github.com` / `api.github.com` (and GitHub's asset CDN) in a firewall or proxy |
+| **App update check** | `api.github.com`, `github.com` (plus GitHub's release-asset CDN when `electron-updater` downloads an update) | 8 s after launch, then every 4 h while **Automatically check for updates** is on; also on manual "Check for updates" | `GET` for latest release manifest/tag; `User-Agent: BotArk/<version>` on the API fallback. No account or device data | **On** | Turn off **Settings → General → Automatically check for updates** (manual "Check for updates" still works); or block `github.com` / `api.github.com` (and GitHub's asset CDN) in a firewall or proxy |
 | **Meta Muse** | `muse.ai`, `hatch.metaaivm.com` (`wss://…/v1/noise`), Meta/Google/Apple SSO hosts in login windows, plus public HTTPS media/avatar URLs returned by Muse | While a Muse account is signed in: login, chat, control plane, 12 s session heartbeat, 60 s quota poll, artifact/avatar fetches | Session cookies (only to `muse.ai`), chat prompts/attachments, device `node_id`, `GET` for media | Off until you add a Muse account | Sign out / remove the account |
 | **Muse batch OTP inbox** | User-supplied inbox URL (e.g. a temp-mail page) | Only during batch email-OTP auto-login | `GET` of the inbox page you entered | Off | Don't use batch auto-login |
 | **Grok Bot** | `api2.cursor.sh`, `cursor.com`, `authenticator.cursor.sh`, optional xAI issuer (e.g. `auth.grok.com`), plus Cursor-issued presigned storage URLs for attachments/agent files | While a Grok account is signed in: login, token refresh, Connect-RPC calls, file upload & download | OAuth tokens (only to `api2.cursor.sh` and, for xAI accounts, the xAI issuer — never to storage hosts), chat prompts, raw attachment bytes (`PUT`), download `GET` | Off until you add a Grok account | Sign out / remove the account |
@@ -59,13 +59,13 @@ Third-party platforms you sign in to (for example Meta Muse, Google, OpenAI, Har
 
 ### 1. App updates
 
-Source: `src/main/updater.ts`, `src/main/updateCheck.ts`, `electron-builder.config.cjs:127-137`.
+Source: `src/main/updater.ts`, `src/main/updateCheck.ts`, `src/main/updateCheckPreferencesStore.ts`, `electron-builder.config.cjs:127-137`.
 
-- `startAutoUpdater()` is called unconditionally once the app is ready (`src/main/index.ts:484`). It runs a first background check **8 seconds** after startup and repeats every **4 hours** (`CHECK_INTERVAL_MS`).
-- On packaged builds that support in-place updates (Developer ID-signed macOS, Windows, and Linux AppImage with `app-update.yml` present), `electron-updater` queries the GitHub Releases feed configured in `electron-builder.config.cjs` (`provider: github`, `owner: qybaihe`, `repo: botark`). On those builds `autoUpdater.autoDownload` and `autoInstallOnAppQuit` are set to `true` (`src/main/updater.ts:250-251`), so a newer release is downloaded in the background and installed on quit.
-- On unsigned macOS builds, `.deb` installs, unpackaged dev runs, or if the native manifest check fails, BotArk falls back to `GET https://api.github.com/repos/qybaihe/botark/releases/latest` with headers `Accept: application/vnd.github+json` and `User-Agent: BotArk/<currentVersion>` (`src/main/updater.ts:198-204`). In that path, "Update now" opens `https://github.com/qybaihe/botark/releases/tag/v<version>` in your browser via `shell.openExternal`.
+- `startAutoUpdater()` is called once the app is ready (`src/main/index.ts`). When `autoCheckForUpdates` is enabled (the default), it runs a first background check **8 seconds** after startup and repeats every **4 hours** (`CHECK_INTERVAL_MS`). When disabled, no startup or periodic timer is scheduled, any pending timer or in-flight background check is cancelled, and background checks do not open the update popup; a native update download that has already started is not cancelled by opting out.
+- On packaged builds that support in-place updates (Developer ID-signed macOS, Windows, and Linux AppImage with `app-update.yml` present), `electron-updater` queries the GitHub Releases feed configured in `electron-builder.config.cjs` (`provider: github`, `owner: qybaihe`, `repo: botark`). On those builds `autoUpdater.autoDownload` is enabled while automatic checks are on (or during a manual check) and `autoInstallOnAppQuit` is `true` (`src/main/updater.ts`), so a newer release is downloaded in the background and installed on quit.
+- On unsigned macOS builds, `.deb` installs, unpackaged dev runs, or if the native manifest check fails, BotArk falls back to `GET https://api.github.com/repos/qybaihe/botark/releases/latest` with headers `Accept: application/vnd.github+json` and `User-Agent: BotArk/<currentVersion>` (`src/main/updater.ts`). In that path, "Update now" opens `https://github.com/qybaihe/botark/releases/tag/v<version>` in your browser via `shell.openExternal`.
 - No account data, identifiers, or usage information are sent; GitHub sees your IP address and the version string in the User-Agent.
-- **Disabling:** there is currently no in-app switch or environment variable that turns off the automatic update check. To prevent it, block `github.com` and `api.github.com` (and GitHub's release-asset CDN, if you also want to block downloads) for BotArk at the OS firewall or proxy level.
+- **Disabling:** turn off **Settings → General → Automatically check for updates** (`autoCheckForUpdates`, persisted atomically at mode `0600` in `update-check-preferences.json`, default `true`). Turning it off stops automatic background checks immediately without an app restart; manual **Check for updates** still works when you click it. To block manual checks and downloads as well, block `github.com` and `api.github.com` (and GitHub's release-asset CDN) for BotArk at the OS firewall or proxy level.
 
 ### 2. Platform adapters
 
@@ -246,7 +246,7 @@ JSON stores are written atomically with mode **`0600`** by default (`src/main/js
 | `botark-dispatch-mcp.json`, `botark-dispatch-audit.json`, `botark-dispatch-tailscale-serve.json` | Dispatch MCP config with **SHA-256 token hashes**, local audit log, `tailscale serve` ownership marker |
 | `peer-sync/` | `identity.json`, `peers.json`, `rooms/`, `seen.json`, `outbox.json`, `sessions.json`, `invite-ledger.json`, `listen.json`, `relay.json` |
 | `gemini-sessions.sqlite`, `qwen-sessions.sqlite`, `doubao-sessions.sqlite` | Local chat history for the API-key platforms |
-| `botark-mini-apps.json`, `botark-prompt-templates.json`, `schedules.json`, `outbox.json`, `notifications.json`, `slack-rooms.json`, `tray.json`, `update-preferences.json`, `workspace-portal-prefs.json` | Feature preferences and local state |
+| `botark-mini-apps.json`, `botark-prompt-templates.json`, `schedules.json`, `outbox.json`, `notifications.json`, `slack-rooms.json`, `tray.json`, `update-preferences.json`, `update-check-preferences.json`, `workspace-portal-prefs.json` | Feature preferences and local state |
 | `muse-native-devices.json`, `grok-machine-ids.json`, `cue-device-ids.json` | Stable per-account device identifiers sent to those platforms |
 | `antigravity-auth.log`, `gemini-web-auth.log` | Local sign-in diagnostic logs (no cookies or tokens) |
 | Chromium profile (`Local Storage`, `Partitions/bothub-account-*`) | Workspace/chat/room state (`bothub-workspace-v1`, `botark-collaboration-rooms`) and per-account web session cookies |

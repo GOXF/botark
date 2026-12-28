@@ -214,6 +214,8 @@ const bridge: BotHubBridge = {
     install: () => ipcRenderer.invoke(UPDATE_CHANNELS.install),
     version: () => ipcRenderer.invoke(UPDATE_CHANNELS.version),
     openPrompt: () => ipcRenderer.invoke(UPDATE_CHANNELS.openPrompt),
+    getAutoCheck: () => ipcRenderer.invoke(UPDATE_CHANNELS.getAutoCheck),
+    setAutoCheck: (enabled) => ipcRenderer.invoke(UPDATE_CHANNELS.setAutoCheck, enabled),
     onEvent: (listener) => {
       const handler = (_event: unknown, payload: UpdateStatusEvent) => listener(payload)
       ipcRenderer.on(UPDATE_CHANNELS.event, handler)

@@ -1778,4 +1778,7 @@ export const ZH: Record<string, string> = {
   "avatar.state.work": "执行中",
   "avatar.state.speak": "回复中",
   "avatar.state.sleep": "已暂停",
+  "Automatically check for updates": "自动检查更新",
+  "Check GitHub Releases shortly after launch and every 4 hours. You can still check manually anytime.": "启动后不久及每 4 小时检查一次 GitHub Releases。你仍可随时手动检查。",
+  "Could not update automatic update checks: {reason}": "无法更新自动检查更新设置：{reason}",
 }

@@ -3453,4 +3453,7 @@ export const CA: Record<string, string> = {
   "avatar.state.work": "treballant",
   "avatar.state.speak": "parlant",
   "avatar.state.sleep": "en pausa",
+  "Automatically check for updates": "Cerca actualitzacions automàticament",
+  "Check GitHub Releases shortly after launch and every 4 hours. You can still check manually anytime.": "Cerca a GitHub Releases poc després d’iniciar i cada 4 hores. Encara pots cercar manualment en qualsevol moment.",
+  "Could not update automatic update checks: {reason}": "No s’ha pogut canviar la cerca automàtica d’actualitzacions: {reason}",
 }
