@@ -840,7 +840,7 @@ public final class BotArkStore {
         desktopCapabilities.contains(DesktopBridgeClient.roomCreateCapability)
     }
 
-    /// Synced desktop bots eligible for new collaboration rooms: excludes Orca
+    /// Synced desktop bots eligible for new collaboration rooms: excludes Today
     /// (1-1 only on desktop), phone-local standalone bots, and offline bots.
     public var eligibleRoomBots: [SyncedBot] {
         snapshot.bots.filter { bot in

@@ -44,12 +44,11 @@ Native **Jetpack Compose + Material 3 (Kotlin · Android 8.0+ / API 26+)** compa
    - Import **AES-256-GCM** encrypted `.botark-sync` files transferred over USB, Quick Share, or messaging apps without needing the same Wi-Fi.
    - Opt-in encrypted Hermes credentials are decrypted into **Android Keystore**, enabling direct native SSE chat with remote Hermes API servers even when your Mac/PC is asleep — plus manual standalone Hermes server onboarding without a computer.
 
-## 🛠️ Install or Build from Source
+## 🛠️ Build from Source & Install
 
-### Option 1: Direct APK Install (Fastest)
-Download `BotArk-<version>-android.apk` directly from [**GitHub Releases**](https://github.com/qybaihe/botark/releases/latest) and install on any Android 8.0+ phone. Release APKs are non-debuggable `release` builds signed with the persistent BotArk upload key, so later releases upgrade in place without wiping paired-device tokens. (Very old debug-signed test builds from before the release-signing switch need a one-time uninstall.)
+Signed APK downloads on GitHub Releases are temporarily unavailable (no APK has shipped since v0.14.1 because the `ANDROID_KEYSTORE_*` release signing secrets are not configured) — signed `BotArk-<version>-android.apk` releases will return once release signing secrets are configured. Until then, build and install from source on any Android 8.0+ phone.
 
-### Option 2: Build from Source with Gradle / Android Studio
+### Build with Gradle / Android Studio
 
 Debug build (development only — **never publish a debug APK**):
 
@@ -63,6 +62,8 @@ The compiled debug APK is output at `app/build/outputs/apk/debug/app-debug.apk`.
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+For a signed `release` build, configure a local upload keystore as described under **Release Builds & Persistent Upload Key** below. Once release signing secrets are configured on GitHub, published `BotArk-<version>-android.apk` assets on [**GitHub Releases**](https://github.com/qybaihe/botark/releases/latest) will be non-debuggable `release` builds signed with the persistent BotArk upload key, so later releases upgrade in place without wiping paired-device tokens (very old debug-signed test builds from before the release-signing switch need a one-time uninstall).
 
 ### Release Builds & Persistent Upload Key
 
