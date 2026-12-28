@@ -168,6 +168,8 @@ export interface MuseBridge {
   /** Show the hidden login window (manual checkpoint). False when none is open. */
   showLogin(accountId: string): Promise<boolean>
   getQuota(accountId: string): Promise<MuseQuotaSnapshot | null>
+  getBackgroundOnline?(accountId: string): Promise<boolean>
+  setBackgroundOnline?(accountId: string, enabled: boolean): Promise<boolean>
   refreshQuota(accountId: string): Promise<MuseQuotaSnapshot>
   getInvite(accountId: string): Promise<MuseInviteSnapshot | null>
   refreshInvite(accountId: string): Promise<MuseInviteSnapshot>
