@@ -59,6 +59,7 @@ import { closeAllLocalProxyBridges } from './localProxyBridge'
 import { hardenVaultFilePermissions, registerVaultIpc } from './securityVault'
 import { getAppWindowIcon } from './appIcon'
 import { resolveUserDataDir } from './portableDataDir'
+import { startTrafficReport } from './muse-native/traffic'
 
 try {
   app.commandLine?.appendSwitch?.('disable-blink-features', 'AutomationControlled')
@@ -405,6 +406,7 @@ app.whenReady().then(async () => {
   await applyAllStoredProxies()
   registerWebViewIpc()
   registerMuseIpc()
+  startTrafficReport((line) => console.info(`[muse] ${line}`))
   registerUpdaterIpc(() => mainWindow)
   registerGrokIpc()
   registerHarkIpc()
