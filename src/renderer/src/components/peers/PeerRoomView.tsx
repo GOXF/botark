@@ -20,6 +20,7 @@ import { usePeerRoomPrefs } from './peerRoomPrefs'
 import { markPeerRoomReadIfViewing } from './peerRoomRead'
 import { useBotStore } from '@/store/botStore'
 import { RoomAvatarCluster } from '@/rooms/RoomAvatarCluster'
+import { PeerShareProjectFiles } from '@/projects/PeerShareProjectFiles'
 
 /** Human PeerSync room. Remote text stays in this view and never enters a collaboration room. */
 export function PeerRoomView({ roomId }: { roomId?: string }) {
@@ -324,6 +325,13 @@ function RoomConversation({ room }: { room: PeerRoom }) {
           >
             <div className="flex items-end gap-0.5">
               {prompts.button}
+              <PeerShareProjectFiles
+                disabled={!open}
+                onInsert={(text) => {
+                  setBody((current) => [current, text].filter(Boolean).join('\n\n'))
+                  requestAnimationFrame(() => textareaRef.current?.focus())
+                }}
+              />
               <textarea
                 {...prompts.textareaProps}
                 ref={textareaRef}

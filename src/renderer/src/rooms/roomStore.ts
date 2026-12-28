@@ -43,6 +43,7 @@ import {
   advanceRoomMemory,
   normalizeRoomMemory,
   normalizeRoomPromptBudget,
+  resolveRoomPromptBudget,
   rebuildRoomMemory,
   setRoomMemoryNotes
 } from './roomMemory'
@@ -59,6 +60,8 @@ import {
 } from './roomRelayCaps'
 import { COORDINATOR_ROOM_SUFFIX } from './roomTitle'
 import { requestedTool } from './toolRequests'
+import { collectProjectResult, projectAccessFor, projectBriefText, projectsAvailable, useProjects } from '@/projects/projectsClient'
+import { isProjectTool } from '@shared/projects'
 
 export interface RoomTurnProgress {
   turn: number
@@ -508,6 +511,13 @@ export function roomSlackDestination(room: CollabRoom): SlackDestination | undef
   return binding
 }
 
+export function roomProjectTarget(room: CollabRoom, destination?: SlackDestination) {
+  const external = Boolean(
+    room.slackChannel || destination || roomSlackDestination(room) || useRooms.getState().externalAudiences[room.id]
+  )
+  return { kind: 'room' as const, id: room.id, ...(external ? { external: true } : {}) }
+}
+
 export function isViewingRoom(id: string): boolean {
   const state = useBotStore.getState()
   if (state.selectedBotId !== id || state.settingsOpen || state.canvasOpen || state.liveRunsOpen || state.webSessionOpen) return false
@@ -876,17 +886,27 @@ export function canBranchRoomById(roomId: string): boolean {
  * Creates an independent local room branched from `messageId` in `roomId` (#272).
  * Leaves the parent room untouched and never starts a turn in the new branch.
  */
-export function branchRoom(
+export async function branchRoom(
   roomId: string,
   messageId: string,
   options: { title?: string } = {}
-): CollabRoom | undefined {
+): Promise<CollabRoom | undefined> {
   const state = useRooms.getState()
   const parent = state.rooms.find((r) => r.id === roomId)
   if (!parent || !canBranchRoom(parent, state)) return undefined
   const title = options.title?.trim() || t('Branch of {room}', { room: parent.title })
   const branched = createBranchedRoom(parent, messageId, { title })
   if (!branched) return undefined
+  // Persist even an explicit opt-out before the branch can start a turn.
+  if (projectsAvailable()) {
+    try {
+      await useProjects.getState().mutate({ op: 'branchRoom', parentId: parent.id, roomId: branched.id })
+    } catch (error) {
+      setError(roomId, error instanceof Error ? error.message : String(error))
+      return undefined
+    }
+    if (!canBranchRoomById(roomId)) return undefined
+  }
   useRooms.setState((s) => ({ rooms: [...s.rooms, branched] }))
   return branched
 }
@@ -1302,8 +1322,9 @@ async function memberReply(
     const finalBubble = (member.platform === 'grok' || member.platform === 'meta-muse') &&
       cleanedTail && isFinal(cleanedTail) && !isFinal(reply.text) ? cleanedTail : undefined
     const sessionRotated = Boolean(requestedSessionId && finalSessionId && finalSessionId !== requestedSessionId)
-    return { ...reply, finalBubble, sessionId: finalSessionId, hermesSessionKey, sessionRotated }
+    return { ...reply, finalBubble, sessionId: finalSessionId, hermesSessionKey, sessionRotated, projectBriefed }
   }
+  let projectBriefed = false
   const hermesSessionKey = member.platform === 'hermes'
     ? member.hermesSessionKey || `${room.id}-${member.botId}` : undefined
   // Store the session Hermes accepted the turn into right away, so a turn that ends
@@ -1387,7 +1408,7 @@ async function memberReply(
       const hub = getBridge()?.workspace
       const workspace = hub
         ? await boundedRoomStep(
-            (async () => hub.manage(room.id, { op: 'status' }))(),
+            (async () => hub.manage(room.id, { op: 'status', botId: member.botId }))(),
             signal,
             timeouts.prepMs,
             `@${member.name} 工作区准备超时`
@@ -1404,6 +1425,21 @@ async function memberReply(
       }
     }
     signal.throwIfAborted()
+    if (projectsAvailable()) {
+      const projectBrief = await raceRoomAbort(
+        projectBriefText(
+          roomProjectTarget(room),
+          projectAccessFor(member.platform, 'room'),
+          { botId: member.botId, maxChars: Math.floor(resolveRoomPromptBudget(room.promptBudget).maxChars / 4) }
+        ),
+        signal
+      )
+      if (projectBrief) {
+        prompt += '\n\n' + projectBrief
+        projectBriefed = true
+      }
+      signal.throwIfAborted()
+    }
     signal.addEventListener('abort', cancel, { once: true })
     dispatched = true
     requestedSessionId = sessionId
@@ -1548,7 +1584,8 @@ async function executeWorkspaceTool(
     const recipient = roomRecipient(room, destination ? `Slack ${destination.channel}` : undefined)
     resultText = await bridge.run(id, toolName, toolArgs, recipient, {
       botId: member.botId,
-      accountId: member.accountId
+      accountId: member.accountId,
+      ...(isProjectTool(toolName) && roomProjectTarget(room, destination).external ? { external: true } : {})
     })
   } catch (error) {
     signal.throwIfAborted()
@@ -1875,6 +1912,16 @@ async function runRoomLoop(
         speakers: clearRoomSpeaker(s, id, member.name),
         liveReplies: { ...s.liveReplies, [id]: undefined }
       }))
+      // A finished turn that used the project leaves a short result for other attached sessions.
+      if (!toolRequest && reply.projectBriefed && !roomProjectTarget(latest, destination).external) {
+        collectProjectResult({
+          target: { kind: 'room', id },
+          botId: member.botId,
+          botName: member.name,
+          sourceName: latest.title,
+          text: postText
+        })
+      }
       if (done) {
         reachedFinal = true
         break

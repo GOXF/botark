@@ -427,6 +427,7 @@ export interface BotHubBridge {
   readonly slack?: SlackBridge
   readonly workspace?: WorkspaceBridge
   readonly workspacePortal?: PortalBridge
+  readonly projects?: import('./projects').ProjectsBridge
   readonly dispatchMcp?: DispatchMcpBridge
   readonly dispatchRuntime?: import('./dispatchMcp').DispatchRuntimeBridge
   readonly dispatchRuns?: import('./dispatchMcp').DispatchRunsBridge

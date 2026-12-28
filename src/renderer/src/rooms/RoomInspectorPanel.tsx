@@ -45,6 +45,7 @@ import {
   removeMember,
   renameRoom,
   resetRoomAppearance,
+  roomProjectTarget,
   roomSlackDestination,
   setRoomAvatar,
   setRoomCharacter,
@@ -54,6 +55,8 @@ import {
 import { encodeRoomMemberDrag, ROOM_MEMBER_DRAG_MIME } from './roomDnd'
 import { SlackPanel } from './SlackPanel'
 import { WorkspaceTools } from './WorkspaceTools'
+import { ProjectAttachPanel } from '@/projects/ProjectAttachPanel'
+import { projectAccessFor } from '@/projects/projectsClient'
 
 type RoomTab = 'overview' | 'workspace' | 'slack'
 
@@ -67,6 +70,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const speaker = useRooms((s) => s.speakers[room.id])
   const relayPause = useRooms((s) => s.roundLimitPauses[room.id])
   const audience = useRooms((s) => s.externalAudiences[room.id])
+  const binding = useRooms((s) => s.slackDestinations[room.slackParent ?? room.id])
   const slackDestination = roomSlackDestination(room)
   const allRooms = useRooms((s) => s.rooms)
   const relayCaps = resolveRoomRelayCaps(room)
@@ -572,6 +576,20 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
             </>
           )}
 
+          {tab === 'workspace' && (
+            <ProjectAttachPanel
+              className="mb-4"
+              target={roomProjectTarget(room, binding)}
+              access={[...new Set(room.members.map((m) => projectAccessFor(m.platform, 'room')))]}
+              onAttach={(reference) =>
+                window.dispatchEvent(
+                  new CustomEvent('botark:room-append-draft', {
+                    detail: { roomId: room.id, reference }
+                  })
+                )
+              }
+            />
+          )}
           {tab === 'workspace' && (
             <WorkspaceTools
               scope={room.id}
