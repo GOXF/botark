@@ -837,7 +837,7 @@ export function addRoom(title: string, ids: string[], mode: CollabRoom['mode'], 
       throw new Error('请选择已连接的 Bot')
     }
     if (!supportsCollabRooms(bot.platformId)) {
-      throw new Error('Orca Bot 暂不支持加入协作群聊（避免向其 Home 会话注入群聊指令）')
+      throw new Error('Today Bot 暂不支持加入协作群聊')
     }
     const rawBase = bot.name?.trim() || accounts[bot.activeAccountId]?.displayName?.trim() || id
     let candidate = rawBase
@@ -977,7 +977,7 @@ export function addMemberToRoom(roomId: string, botId: string): { ok: boolean; e
   const bot = bots.find((b) => b.id === botId)
   if (!bot) return { ok: false, error: '未找到该 Bot' }
   if (!supportsCollabRooms(bot.platformId)) {
-    return { ok: false, error: 'Orca Bot 暂不支持加入协作群聊（避免向其 Home 会话注入群聊指令）' }
+    return { ok: false, error: 'Today Bot 暂不支持加入协作群聊' }
   }
   const storeStatus = accounts[bot.activeAccountId]?.status
   const adapterStatus = adapterRegistry.get(bot.platformId)?.getStatus(bot.activeAccountId)
@@ -1034,7 +1034,7 @@ export function moveMemberToRoom(
   const member = source.members.find((m) => m.botId === botId)
   if (!member) return { ok: false, error: '该成员不在当前群聊中' }
   if (!supportsCollabRooms(member.platform)) {
-    return { ok: false, error: 'Orca Bot 暂不支持加入协作群聊（避免向其 Home 会话注入群聊指令）' }
+    return { ok: false, error: 'Today Bot 暂不支持加入协作群聊' }
   }
   if (source.members.length <= 1) {
     return { ok: false, error: '当前群聊至少需要保留一位成员' }
@@ -1113,7 +1113,10 @@ async function openWorkspacePortal(scope: string): Promise<string> {
 export const NO_REPLY_ERROR = '已送达，但没有收到回复'
 export { roomFailureNotice }
 
-export const ROOM_PREP_TIMEOUT_MS = 60_000
+// Main's worst-case room chat prep is three Orca CLI calls (chat list 30s +
+// `orchestration send --chat new` 60s + post-create chat list 30s = 120s);
+// keep the renderer budget above that so it does not abandon a valid prep.
+export const ROOM_PREP_TIMEOUT_MS = 180_000
 export const ROOM_TURN_TIMEOUT_MS = SEND_HARD_TIMEOUT_MS
 export const ROOM_PREDECESSOR_GRACE_MS = 3_000
 
@@ -1384,14 +1387,40 @@ async function memberReply(
         console.warn('[room] muse.startSession failed; falling back to chat.stream session allocation', err)
         sessionId = undefined
       }
+    } else if (member.platform === 'orca') {
+      // Orca room turns go through the member's dedicated chat, never the
+      // owner's Home chat: validate/repair the persisted chat id (main-side
+      // rejects Home chats) or create a fresh dedicated chat on first turn.
+      const res = await boundedRoomStep(
+        (async () => getBridge()?.orca?.rpc({
+          accountId: member.accountId,
+          op: 'ensureRoomChat',
+          ...(sessionId ? { chatId: sessionId } : {}),
+          scope: room.id
+        }))(),
+        signal,
+        timeouts.prepMs,
+        `@${member.name} Orca 会话准备超时`
+      )
+      signal.throwIfAborted()
+      if (!res?.ok) throw new Error(res?.message ?? 'Orca unavailable')
+      const ensured = (res.data as { chatId?: unknown }).chatId
+      if (typeof ensured !== 'string' || !ensured) throw new Error('Orca unavailable')
+      sessionId = ensured
     }
     signal.throwIfAborted()
-    if (sessionId && sessionId !== member.sessionId)
+    const sessionReplaced = Boolean(sessionId && sessionId !== member.sessionId)
+    if (sessionReplaced)
       update(room.id, (r) => ({
         ...r,
-        members: r.members.map((m) => (m.botId === member.botId ? { ...m, sessionId } : m))
+        members: r.members.map((m) => (m.botId === member.botId
+          ? { ...m, sessionId, cursor: 0, briefKey: undefined }
+          : m))
       }))
-    const contextMember = member.sessionId || hermesSessionKey ? member : { ...member, cursor: 0, briefKey: undefined }
+    const keepMemberContext = Boolean(member.sessionId && !sessionReplaced) || Boolean(hermesSessionKey)
+    const contextMember = keepMemberContext
+      ? member
+      : { ...member, sessionId, cursor: 0, briefKey: undefined }
     let prompt = turnPrompt(room, contextMember, trigger)
     if (refusesRoomFrame(member.platform)) {
       const portal = await boundedRoomStep(
