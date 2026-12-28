@@ -130,6 +130,15 @@ const QUOTA_INVITE_GRACE_MS = 800
 const AUTH_CONFIRM_DELAY_MS = 400
 const RECENT_MUSE_CHUNKS_LIMIT = 48
 const MUSE_CHUNK_URL_RE = /^https:\/\/(?:[a-z0-9-]+\.)?muse\.ai\/_next\/static\/[^?#]+\.js(?:\?.*)?$/i
+const RECONNECT_BASE_MS = 12_000
+const RECONNECT_MAX_MS = 5 * 60_000
+
+/** Background reconnect backoff (12s → 24s → … → 5min) with ±20% jitter so accounts don't retry in lockstep. */
+export function museReconnectDelayMs(failures: number, random: () => number = Math.random): number {
+  const exponent = Math.min(Math.max(0, Math.floor(failures) - 1), 5)
+  const base = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** exponent)
+  return Math.round(base * (1 + 0.2 * (random() * 2 - 1)))
+}
 
 /**
  * Leading + trailing throttle: the first call runs now, calls inside the window collapse into one run when it ends.
@@ -234,6 +243,8 @@ interface AccountGeneration {
   openingLogin?: Promise<MuseSessionStatus>
   rebinding?: Promise<void>
   latestTurn?: ChatTurn
+  /** Non-turn gateway calls currently open (rpcNative, workspace read/upload); goIdle must wait for them. */
+  gatewayOps?: number
 }
 
 interface ChatTurn {
@@ -247,6 +258,7 @@ interface ChatTurn {
 
 interface InspectorWatch {
   cancel?: (reason?: string) => void
+  cancelRefetch?: () => void
   disposed?: boolean
 }
 
@@ -360,14 +372,30 @@ export class MuseSessionManager {
   private isWanted(session: AccountSession): boolean {
     return museWanted({
       backgroundOnline: this.backgroundOnline.has(session.accountId),
-      turnActive: this.activeStreams.has(session.accountId),
+      turnActive: this.activeStreams.has(session.accountId) || this.hasGatewayOp(session.accountId),
       lastUseAt: session.lastUseAt,
       now: Date.now()
     })
   }
 
+  private hasGatewayOp(accountId: string): boolean {
+    return (this.generations.get(accountId)?.gatewayOps ?? 0) > 0
+  }
+
+  /** Count an open non-turn gateway operation so goIdle() cannot close the socket underneath it. */
+  private async withGatewayOp<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+    const generation = this.generationFor(accountId)
+    generation.gatewayOps = (generation.gatewayOps ?? 0) + 1
+    try {
+      return await run()
+    } finally {
+      generation.gatewayOps = Math.max(0, (generation.gatewayOps ?? 1) - 1)
+    }
+  }
+
   /** Close the gateway of an account nobody is using; it reconnects on the next use. */
   private goIdle(session: AccountSession): void {
+    if (this.activeStreams.has(session.accountId) || this.hasGatewayOp(session.accountId)) return
     this.disposeNative(session)
     session.status.ready = false
     session.status.phase = 'idle'
@@ -448,9 +476,11 @@ export class MuseSessionManager {
     }
     if (opts?.show) this.touch(accountId)
     const session = await this.prepareSession(botId, accountId, signal, opts)
-    if (opts?.show) session.lastUseAt = Date.now()
-    // 用户主动打开时不受后台重连退避限制。
-    session.nextConnectAt = undefined
+    if (opts?.show) {
+      session.lastUseAt = Date.now()
+      // 用户主动打开时不受后台重连退避限制；后台 ensure / RPC / syncIdentity 必须继续遵守退避。
+      session.nextConnectAt = undefined
+    }
     await this.refreshSession(accountId)
     signal.throwIfAborted()
     return session.status
@@ -680,10 +710,10 @@ export class MuseSessionManager {
         session.nextConnectAt = undefined
       } catch (error) {
         signal.throwIfAborted()
-        // 连不上时不再每 12 秒重来一次（每次都要向 muse.ai 取凭据），按 12s→24s→…→5min 退避。
+        // 连不上时不再每 12 秒重来一次（每次都要向 muse.ai 取凭据），按 12s→24s→…→5min 退避（±20% 抖动）。
         const failures = (session.connectFailures ?? 0) + 1
         session.connectFailures = failures
-        session.nextConnectAt = Date.now() + Math.min(5 * 60_000, 12_000 * 2 ** Math.min(failures - 1, 5))
+        session.nextConnectAt = Date.now() + museReconnectDelayMs(failures)
         if (error instanceof MuseGatewayError && error.code === 'signed_out') {
           await session.confirmingAuth?.catch(() => undefined)
           signal.throwIfAborted()
@@ -699,7 +729,9 @@ export class MuseSessionManager {
     if (signedIn) {
       if (view && !view.webContents.isDestroyed()) await this.installHook(accountId)
       signal.throwIfAborted()
-      if (this.nativeReady(accountId) && !wanted) {
+      // installHook 期间可能刚开始了一轮对话或网关调用，断开前必须重新判断，不能沿用 await 之前的快照。
+      const stillWanted = this.isWanted(session)
+      if (this.nativeReady(accountId) && !stillWanted) {
         // 没人用就断开，不再挂着长连接、断了又叫醒 VM（和 Hark 一样用到才连）。
         this.goIdle(session)
       } else if (this.nativeReady(accountId)) {
@@ -709,7 +741,7 @@ export class MuseSessionManager {
         this.refreshDuplicateViewer(session)
         this.ensureChatWatch(accountId)
         if (view) this.views.setPinned(session.viewId, false)
-      } else if (!wanted && museTransportMode() === 'native') {
+      } else if (!stillWanted && museTransportMode() === 'native') {
         session.status.ready = false
         session.status.phase = 'idle'
         session.status.phaseDetail = nativeDisplayCopy('空闲：用到时再连接', 'Idle: connects when used')
@@ -1267,26 +1299,29 @@ export class MuseSessionManager {
     if (museTransportMode() !== 'native') return undefined
     const generation = this.generationFor(accountId)
     const { signal } = generation.controller
-    if (generation.rebinding) await abortable(signal, () => generation.rebinding!)
-    if (!(await this.hasSessionCookie(accountId, signal))) return undefined
-    signal.throwIfAborted()
-    const client = this.native.get(accountId)
-    try {
-      await abortable(signal, () => client.gateway.connect())
-    } catch (error) {
+    this.touch(accountId)
+    return this.withGatewayOp(accountId, async () => {
+      if (generation.rebinding) await abortable(signal, () => generation.rebinding!)
+      if (!(await this.hasSessionCookie(accountId, signal))) return undefined
       signal.throwIfAborted()
-      const session = this.sessions.get(accountId)
-      if (session && error instanceof MuseGatewayError && error.code === 'signed_out') {
-        await session.confirmingAuth?.catch(() => undefined)
+      const client = this.native.get(accountId)
+      try {
+        await abortable(signal, () => client.gateway.connect())
+      } catch (error) {
         signal.throwIfAborted()
-      } else if (session && error instanceof MuseGatewayError && error.code === 'cvm_required') {
-        session.status.phaseDetail = 'Muse needs Owner verification (CVM) — finish it in the web session'
-        this.emitStatus(accountId)
+        const session = this.sessions.get(accountId)
+        if (session && error instanceof MuseGatewayError && error.code === 'signed_out') {
+          await session.confirmingAuth?.catch(() => undefined)
+          signal.throwIfAborted()
+        } else if (session && error instanceof MuseGatewayError && error.code === 'cvm_required') {
+          session.status.phaseDetail = 'Muse needs Owner verification (CVM) — finish it in the web session'
+          this.emitStatus(accountId)
+        }
+        return undefined
       }
-      return undefined
-    }
-    const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : {}
-    return { value: unwrapMuseResult(await client.gateway.request(method, p, undefined, signal)) }
+      const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : {}
+      return { value: unwrapMuseResult(await client.gateway.request(method, p, undefined, signal)) }
+    })
   }
 
   private async runTurn(
@@ -1422,47 +1457,50 @@ export class MuseSessionManager {
   ): Promise<MuseWorkspaceFile> {
     const generation = this.generationFor(accountId)
     const { signal } = generation.controller
-    if (generation.rebinding) await abortable(signal, () => generation.rebinding!)
-    const ref = parseMuseArtifactRef(path, {
-      ...options,
-      sessionId: options?.sessionId || this.sessions.get(accountId)?.activeSessionId || undefined
-    })
-    const isExternalHttp = Boolean(ref.path && /^https?:\/\//i.test(ref.path) && !/^https?:\/\/[^/]+\/fs\/raw\//i.test(ref.path))
-    const signedIn = await this.hasSessionCookie(accountId, signal)
-    if (!signedIn && !isExternalHttp) throw new Error('Muse account is not signed in')
-    if (signedIn) await this.prepareSession('muse', accountId, signal)
-    const httpFetch = this.partitionFetch(accountId, signal)
-    if (!signedIn) {
+    this.touch(accountId)
+    return this.withGatewayOp(accountId, async () => {
+      if (generation.rebinding) await abortable(signal, () => generation.rebinding!)
+      const ref = parseMuseArtifactRef(path, {
+        ...options,
+        sessionId: options?.sessionId || this.sessions.get(accountId)?.activeSessionId || undefined
+      })
+      const isExternalHttp = Boolean(ref.path && /^https?:\/\//i.test(ref.path) && !/^https?:\/\/[^/]+\/fs\/raw\//i.test(ref.path))
+      const signedIn = await this.hasSessionCookie(accountId, signal)
+      if (!signedIn && !isExternalHttp) throw new Error('Muse account is not signed in')
+      if (signedIn) await this.prepareSession('muse', accountId, signal)
+      const httpFetch = this.partitionFetch(accountId, signal)
+      if (!signedIn) {
+        return abortable(signal, () => resolveMuseArtifactFile(ref, {
+          download,
+          httpFetch,
+          request: async () => { throw new Error('Muse account is not signed in') },
+          requestBinary: async () => { throw new Error('Muse account is not signed in') }
+        }))
+      }
+      const client = this.native.get(accountId)
+      const useNative = museTransportMode() === 'native'
       return abortable(signal, () => resolveMuseArtifactFile(ref, {
         download,
         httpFetch,
-        request: async () => { throw new Error('Muse account is not signed in') },
-        requestBinary: async () => { throw new Error('Muse account is not signed in') }
-      }))
-    }
-    const client = this.native.get(accountId)
-    const useNative = museTransportMode() === 'native'
-    return abortable(signal, () => resolveMuseArtifactFile(ref, {
-      download,
-      httpFetch,
-      request: async (method, params) => {
-        if (useNative) {
-          try {
-            await client.gateway.connect()
-            return unwrapMuseResult(await client.gateway.request(method, params, undefined, signal))
-          } catch (error) {
-            signal.throwIfAborted()
-            if (method !== 'fs.read') throw error
+        request: async (method, params) => {
+          if (useNative) {
+            try {
+              await client.gateway.connect()
+              return unwrapMuseResult(await client.gateway.request(method, params, undefined, signal))
+            } catch (error) {
+              signal.throwIfAborted()
+              if (method !== 'fs.read') throw error
+            }
           }
+          return abortable(signal, () => this.rpcRaw(accountId, method, params, signal))
+        },
+        requestBinary: async (method, params, timeoutMs, maxResponseBytes) => {
+          if (!useNative) throw new Error('Native binary gateway unavailable')
+          await client.gateway.connect()
+          return client.gateway.requestBinary(method, params, timeoutMs, maxResponseBytes)
         }
-        return abortable(signal, () => this.rpcRaw(accountId, method, params, signal))
-      },
-      requestBinary: async (method, params, timeoutMs, maxResponseBytes) => {
-        if (!useNative) throw new Error('Native binary gateway unavailable')
-        await client.gateway.connect()
-        return client.gateway.requestBinary(method, params, timeoutMs, maxResponseBytes)
-      }
-    }))
+      }))
+    })
   }
 
   async downloadWorkspaceFile(
@@ -1501,16 +1539,19 @@ export class MuseSessionManager {
     args: { filename: string; mimeType: string; dataBase64: string }
   ): Promise<{ path: string; filename: string; mimeType: string }> {
     const { signal } = this.generationFor(accountId).controller
-    await this.prepareSession('muse', accountId, signal)
-    if (!(await this.hasSessionCookie(accountId, signal))) throw new Error('Muse account is not signed in')
-    signal.throwIfAborted()
-    const client = this.native.get(accountId)
-    const bytes = Buffer.from(args.dataBase64, 'base64')
-    const path = buildWorkspaceUploadPath(args.filename || 'file')
-    const uploaded = await uploadWorkspaceFile(client.gateway, path, new Uint8Array(bytes), {
-      stageBeforePublish: true, signal
+    this.touch(accountId)
+    return this.withGatewayOp(accountId, async () => {
+      await this.prepareSession('muse', accountId, signal)
+      if (!(await this.hasSessionCookie(accountId, signal))) throw new Error('Muse account is not signed in')
+      signal.throwIfAborted()
+      const client = this.native.get(accountId)
+      const bytes = Buffer.from(args.dataBase64, 'base64')
+      const path = buildWorkspaceUploadPath(args.filename || 'file')
+      const uploaded = await uploadWorkspaceFile(client.gateway, path, new Uint8Array(bytes), {
+        stageBeforePublish: true, signal
+      })
+      return { path: uploaded, filename: args.filename || 'file', mimeType: args.mimeType || 'application/octet-stream' }
     })
-    return { path: uploaded, filename: args.filename || 'file', mimeType: args.mimeType || 'application/octet-stream' }
   }
 
   /** Invalidate work using the old proxy and hold new connections until the new rules apply. */
@@ -1810,6 +1851,7 @@ export class MuseSessionManager {
     session.watchTexts.clear()
     for (const subscription of session.subscriptions.values()) {
       subscription.disposed = true
+      subscription.cancelRefetch?.()
       subscription.cancel?.('disposed')
     }
     session.subscriptions.clear()
@@ -1834,12 +1876,18 @@ export class MuseSessionManager {
   }
 
   destroyAccount(accountId: string): void {
+    this.disposeAccount(accountId, true)
+  }
+
+  private disposeAccount(accountId: string, forgetPreference: boolean): void {
     this.autoLogins.get(accountId)?.abort()
     this.autoLogins.delete(accountId)
     this.chunkUnsubscribers.get(accountId)?.()
     this.chunkUnsubscribers.delete(accountId)
     this.recentChunks.delete(accountId)
     this.quotaSnapshots.delete(accountId)
+    this.pendingTouch.delete(accountId)
+    if (forgetPreference && this.backgroundOnline.delete(accountId)) saveBackgroundOnline(this.backgroundOnline)
     const win = this.loginWindows.get(accountId)
     this.loginWindows.delete(accountId)
     if (win && !win.isDestroyed()) win.destroy()
@@ -1850,7 +1898,8 @@ export class MuseSessionManager {
   destroyAll(): void {
     this.disposed = true
     const ids = new Set([...this.generations.keys(), ...this.sessions.keys(), ...this.autoLogins.keys(), ...this.loginWindows.keys()])
-    for (const accountId of ids) this.destroyAccount(accountId)
+    // Window close / app quit: keep the persisted background-online preference for the next launch.
+    for (const accountId of ids) this.disposeAccount(accountId, false)
     this.listeners.clear()
   }
 
@@ -2075,12 +2124,15 @@ export class MuseSessionManager {
     const refetch = coalesce(SUBSCRIPTION_REFETCH_MS, () => {
       if (!subscription.disposed && !signal.aborted && this.native.peek(accountId) === client) void onEvent().catch(() => undefined)
     })
+    subscription.cancelRefetch = refetch.cancel
     signal.addEventListener('abort', refetch.cancel, { once: true })
     void client.gateway.subscribe(method, {}, refetch, signal).then(async (handle: SubscriptionHandle) => {
       if (subscription.disposed || signal.aborted || this.native.peek(accountId) !== client) handle.cancel('disposed')
       else subscription.cancel = handle.cancel
       await handle.done
     }).catch(() => undefined).finally(() => {
+      refetch.cancel()
+      signal.removeEventListener('abort', refetch.cancel)
       if (session.subscriptions.get(method) === subscription) session.subscriptions.delete(method)
     })
   }
