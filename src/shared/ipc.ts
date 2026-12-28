@@ -2375,6 +2375,8 @@ export type GeminiWebRpcResponse =
   | { ok: true; status: number; data: unknown }
   | { ok: false; status: number; message: string }
 
+export type GeminiWebRichWidgetView = import('./gemini').GeminiSearchWidget | MuseRichWidgetView
+
 export type GeminiWebMainEvent =
   | {
       type: 'login'
@@ -2409,7 +2411,7 @@ export type GeminiWebMainEvent =
       thought?: string
       tools?: MuseToolCallView[]
       media?: MuseMediaPartView[]
-      richWidgets?: import('./gemini').GeminiSearchWidget[]
+      richWidgets?: GeminiWebRichWidgetView[]
     }
   | {
       type: 'activity'
