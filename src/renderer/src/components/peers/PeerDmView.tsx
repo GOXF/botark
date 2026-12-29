@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState } from 'react'
-import type { PeerSyncPeerView } from '@shared/peerSync'
+import { Fragment, memo, useEffect, useMemo, useState } from 'react'
+import type { PeerSyncPeerView, PeerTranscriptEntry } from '@shared/peerSync'
 import { JumpToLatest, ReadUpToHere } from '@/components/chat/JumpToLatest'
 import { MessageTime } from '@/components/chat/MessageTime'
 import { firstUnreadId, useTranscriptFollow } from '@/components/chat/useTranscriptFollow'
@@ -26,18 +26,44 @@ export function PeerDmView({ peerId }: { peerId: string }) {
   return <PeerDmConversation key={peer.peerId} peer={peer} />
 }
 
+const NO_MESSAGES: readonly PeerTranscriptEntry[] = []
+
+const PeerDmRow = memo(function PeerDmRow({ id, body, at, mine, showMarker }: {
+  id: string
+  body: string
+  at: number
+  mine: boolean
+  showMarker: boolean
+}) {
+  return (
+    <Fragment>
+      {showMarker && <ReadUpToHere />}
+      <div data-peer-message-id={id} tabIndex={-1} className={cn('flex flex-col gap-0.5', mine ? 'items-end' : 'items-start')}>
+        <div className={cn('max-w-[70%] rounded-2xl px-3 py-2 text-[13px] break-words', mine ? 'bg-accent-600 text-white' : 'bg-surface text-ink')}>
+          {body}
+        </div>
+        <MessageTime at={at} />
+      </div>
+    </Fragment>
+  )
+})
+
 function PeerDmConversation({ peer }: { peer: PeerSyncPeerView }) {
   const tr = useT()
   const peerId = peer.peerId
   const state = usePeerSyncState()
-  const messages = state?.transcripts[peerId] ?? []
+  const messages = state?.transcripts[peerId] ?? NO_MESSAGES
   const draft = usePeerDmDrafts((drafts) => drafts.drafts[peerId])
   const body = draft?.text ?? ''
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
   const conversation = peerConversation.dm(peerId)
+  const followItems = useMemo(
+    () => messages.map((message) => ({ id: message.id, counts: message.direction === 'in' })),
+    [messages]
+  )
   const list = useTranscriptFollow<HTMLDivElement>({
-    items: messages.map((message) => ({ id: message.id, counts: message.direction === 'in' })),
+    items: followItems,
     lastIsMine: messages.at(-1)?.direction === 'out',
     // Read once, before this visit marks the messages as read.
     initialMarker: () => firstUnreadId(messages, usePeerRoomPrefs.getState().lastRead[conversation])
@@ -88,20 +114,16 @@ function PeerDmConversation({ peer }: { peer: PeerSyncPeerView }) {
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={list.ref} onScroll={list.onScroll} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-          {messages.map((message) => {
-            const mine = message.direction === 'out'
-            return (
-              <Fragment key={message.id}>
-                {list.markerId === message.id && <ReadUpToHere />}
-                <div data-peer-message-id={message.id} tabIndex={-1} className={cn('flex flex-col gap-0.5', mine ? 'items-end' : 'items-start')}>
-                  <div className={cn('max-w-[70%] rounded-2xl px-3 py-2 text-[13px] break-words', mine ? 'bg-accent-600 text-white' : 'bg-surface text-ink')}>
-                    {message.body}
-                  </div>
-                  <MessageTime at={message.at} />
-                </div>
-              </Fragment>
-            )
-          })}
+          {messages.map((message) => (
+            <PeerDmRow
+              key={message.id}
+              id={message.id}
+              body={message.body}
+              at={message.at}
+              mine={message.direction === 'out'}
+              showMarker={list.markerId === message.id}
+            />
+          ))}
         </div>
         {list.away && <JumpToLatest unseen={list.unseen} onClick={list.jumpToLatest} />}
       </div>

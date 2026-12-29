@@ -29,6 +29,8 @@ interface SessionNote {
 }
 
 const SEEN_PER_PEER = 4096
+/** Amortizes FIFO compaction; the seen window still evicts immediately at `SEEN_PER_PEER`. */
+const SEEN_SLACK = 256
 const TRANSCRIPT_MAX = 2000
 const VIEW_MAX = 200
 const TRANSCRIPT_FLUSH_MS = 50
@@ -50,9 +52,9 @@ export class PeerFiles {
   private readonly onDurable?: () => void
   private readonly flushDelayMs: number
   /** Inbound ids remembered after they age out of the transcript. Outbound ids are not stored here. */
-  private seenByPeer = new Map<string, string[]>()
+  private seenByPeer = new Map<string, SeenWindow>()
   /** Legacy v1 file: ids that were not stored per peer. */
-  private legacySeen: string[] = []
+  private legacySeen = new Set<string>()
   private outbox: OutboxItem[] = []
   private readonly outboxByPeer = new Map<string, OutboxItem[]>()
   private outboxRemoved = 0
@@ -62,6 +64,11 @@ export class PeerFiles {
   private readonly deferred = new Map<string, Set<string>>()
   private sessions: Record<string, SessionNote> = {}
   private readonly transcripts = new Map<string, PeerTranscriptEntry[]>()
+  /** O(1) id lookup mirroring `transcripts`, so replay checks never scan 2,000 rows. */
+  private readonly transcriptIds = new Map<string, Set<string>>()
+  /** Peers whose loaded transcript held duplicate ids; their index is rebuilt after removals. */
+  private readonly duplicateTranscriptIds = new Set<string>()
+  private readonly transcriptJson = new Map<string, CachedTranscriptJson>()
   private readonly dirtyTranscripts = new Set<string>()
   /** Inbound ids accepted in memory and not yet written with their transcript row. */
   private readonly pendingIds = new Set<string>()
@@ -89,9 +96,9 @@ export class PeerFiles {
   }
 
   hasSeen(peerId: string, id: string): boolean {
-    if (this.legacySeen.includes(id)) return true
-    if ((this.seenByPeer.get(peerId) ?? []).includes(id)) return true
-    return (this.transcripts.get(peerId) ?? []).some((message) => message.id === id)
+    if (this.legacySeen.has(id)) return true
+    if (this.seenByPeer.get(peerId)?.has(id) === true) return true
+    return this.transcriptIds.get(peerId)?.has(id) === true
   }
 
   /**
@@ -103,14 +110,18 @@ export class PeerFiles {
   appendTranscript(peerId: string, entry: PeerTranscriptEntry): boolean {
     const safe = safePeerId(peerId)
     const messages = this.transcripts.get(safe) ?? []
-    if (messages.some((message) => message.id === entry.id)) return false
+    if (this.transcriptIds.get(safe)?.has(entry.id) === true) return false
     if (entry.direction === 'in' && this.inboundSeen(safe, entry.id)) return false
     if (entry.direction === 'in') {
       this.rememberInbound(safe, entry.id)
       this.pendingIds.add(this.pendingKey(safe, entry.id))
     }
     messages.push(entry)
-    if (messages.length > TRANSCRIPT_MAX) messages.splice(0, messages.length - TRANSCRIPT_MAX)
+    this.indexTranscriptId(safe, entry.id)
+    if (messages.length > TRANSCRIPT_MAX) {
+      const evicted = messages.splice(0, messages.length - TRANSCRIPT_MAX)
+      this.unindexEvicted(safe, messages, evicted.map((message) => message.id))
+    }
     this.transcripts.set(safe, messages)
     this.dirtyTranscripts.add(safe)
     this.scheduleTranscriptFlush()
@@ -124,7 +135,7 @@ export class PeerFiles {
   durability(peerId: string, id: string): DmDurability {
     const safe = safePeerId(peerId)
     if (this.pendingIds.has(this.pendingKey(safe, id))) return 'pending'
-    if ((this.transcripts.get(safe) ?? []).some((message) => message.id === id)) return 'durable'
+    if (this.transcriptIds.get(safe)?.has(id) === true) return 'durable'
     if (this.inboundSeen(safe, id)) return 'durable'
     return 'absent'
   }
@@ -227,6 +238,7 @@ export class PeerFiles {
     const index = messages?.findIndex((message) => message.direction === 'out' && message.id === id) ?? -1
     if (messages && index >= 0) {
       messages.splice(index, 1)
+      this.unindexEvicted(peerId, messages, [id])
       try {
         this.writeTranscript(peerId)
       } catch {
@@ -457,24 +469,44 @@ export class PeerFiles {
   }
 
   private inboundSeen(peerId: string, id: string): boolean {
-    if (this.legacySeen.includes(id)) return true
-    return (this.seenByPeer.get(peerId) ?? []).includes(id)
+    if (this.legacySeen.has(id)) return true
+    return this.seenByPeer.get(peerId)?.has(id) === true
   }
 
   private rememberInbound(peerId: string, id: string): void {
-    const list = this.seenByPeer.get(peerId) ?? []
-    if (!list.includes(id)) {
-      list.push(id)
-      if (list.length > SEEN_PER_PEER) list.splice(0, list.length - SEEN_PER_PEER)
-      this.seenByPeer.set(peerId, list)
+    let window = this.seenByPeer.get(peerId)
+    if (!window) {
+      window = new SeenWindow()
+      this.seenByPeer.set(peerId, window)
     }
+    window.add(id, SEEN_PER_PEER)
     this.seenDirty = true
   }
 
+  private indexTranscriptId(peerId: string, id: string): void {
+    let ids = this.transcriptIds.get(peerId)
+    if (!ids) {
+      ids = new Set<string>()
+      this.transcriptIds.set(peerId, ids)
+    }
+    ids.add(id)
+  }
+
+  private unindexEvicted(peerId: string, messages: readonly PeerTranscriptEntry[], evictedIds: readonly string[]): void {
+    const ids = this.transcriptIds.get(peerId)
+    if (!ids) return
+    if (this.duplicateTranscriptIds.has(peerId)) {
+      // A hand-edited transcript held duplicate ids, so a removed id may still be present.
+      ids.clear()
+      for (const message of messages) ids.add(message.id)
+      if (ids.size === messages.length) this.duplicateTranscriptIds.delete(peerId)
+      return
+    }
+    for (const id of evictedIds) ids.delete(id)
+  }
+
   private persistSeen(): void {
-    const peers: Record<string, string[]> = {}
-    for (const [peerId, ids] of this.seenByPeer) peers[peerId] = [...ids]
-    writeJsonAtomic(this.seenPath, { version: 2, peers }, 0o600)
+    writeTextAtomic(this.seenPath, serializeSeenFile(this.seenByPeer), 0o600)
   }
 
   private loadSeen(): void {
@@ -489,7 +521,7 @@ export class PeerFiles {
     try {
       if (!isRecord(raw)) throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
       if (raw.version === 1 && Array.isArray(raw.ids) && raw.ids.every((item) => typeof item === 'string')) {
-        this.legacySeen = [...raw.ids]
+        this.legacySeen = new Set(raw.ids)
         return
       }
       if (raw.version !== 2 || !isRecord(raw.peers)) {
@@ -499,11 +531,11 @@ export class PeerFiles {
         if (!Array.isArray(ids) || ids.some((item) => typeof item !== 'string')) {
           throw new PeerSyncError('store-corrupt', 'PeerSync seen-id file is invalid')
         }
-        this.seenByPeer.set(peerId, [...ids])
+        this.seenByPeer.set(peerId, SeenWindow.from(ids))
       }
     } catch (error) {
       this.seenByPeer = new Map()
-      this.legacySeen = []
+      this.legacySeen = new Set()
       quarantineCorruptFile(this.seenPath, error)
     }
   }
@@ -529,11 +561,18 @@ export class PeerFiles {
         continue
       }
       this.transcripts.set(peerId, messages)
+      const ids = new Set<string>()
+      for (const message of messages) ids.add(message.id)
+      this.transcriptIds.set(peerId, ids)
+      if (ids.size !== messages.length) this.duplicateTranscriptIds.add(peerId)
       for (const message of messages) {
         if (message.direction !== 'in') continue
-        const list = this.seenByPeer.get(peerId) ?? []
-        if (!list.includes(message.id)) list.push(message.id)
-        this.seenByPeer.set(peerId, list)
+        let window = this.seenByPeer.get(peerId)
+        if (!window) {
+          window = new SeenWindow()
+          this.seenByPeer.set(peerId, window)
+        }
+        window.add(message.id)
       }
     }
   }
@@ -549,7 +588,13 @@ export class PeerFiles {
 
   private writeTranscript(peerId: string): void {
     const messages = this.transcripts.get(peerId) ?? []
-    writeJsonAtomic(join(this.transcriptDir, `${peerId}.json`), { version: 1, peerId, messages }, 0o600)
+    writeTextAtomic(join(this.transcriptDir, `${peerId}.json`), this.serializeTranscript(peerId, messages), 0o600)
+  }
+
+  private serializeTranscript(peerId: string, messages: PeerTranscriptEntry[]): string {
+    if (!Array.isArray(messages)) return JSON.stringify({ version: 1, peerId, messages }, null, 2)
+    const body = serializeTranscriptMessages(this.transcriptJson, peerId, messages)
+    return '{\n  "version": 1,\n  "peerId": ' + JSON.stringify(peerId) + ',\n  "messages": ' + body + '\n}'
   }
 
   private persistOutbox(): void {
@@ -771,4 +816,341 @@ function outboxMeta(item: OutboxItem): OutboxMeta {
   }
   if (proto === Object.prototype || proto === null) outboxMetaCache.set(item, meta)
   return meta
+}
+
+const SEEN_OPEN = '[\n      '
+const SEEN_SEP = ',\n      '
+const SEEN_CLOSE = '\n    ]'
+const TRANSCRIPT_OPEN = '[\n    '
+const TRANSCRIPT_SEP = ',\n    '
+const TRANSCRIPT_CLOSE = '\n  ]'
+/** Rebuild from fragments periodically so V8 concatenation ropes stay shallow. */
+const JSON_MAX_DEPTH = 64
+
+/**
+ * Per-peer inbound replay FIFO with O(1) membership and a cached JSON array body.
+ * Eviction matches `list.splice(0, list.length - cap)`: once the live window
+ * exceeds `cap`, the oldest ids leave both the window and the membership set.
+ */
+class SeenWindow {
+  private order: string[]
+  private head = 0
+  private members: Set<string>
+  /** A loaded file with duplicate ids disables prefix reuse so eviction stays exact. */
+  private readonly hasDuplicates: boolean
+  private cachedJson: string | null = null
+  private cachedRefs: string[] = []
+  private cachedFragments: string[] = []
+  private cachedHead = 0
+  private cachedDepth = 0
+
+  constructor(ids: readonly string[] = []) {
+    this.order = [...ids]
+    this.members = new Set(this.order)
+    this.hasDuplicates = this.members.size !== this.order.length
+  }
+
+  static from(ids: readonly string[]): SeenWindow {
+    return new SeenWindow(ids)
+  }
+
+  private get length(): number {
+    return this.order.length - this.head
+  }
+
+  has(id: string): boolean {
+    return this.members.has(id)
+  }
+
+  add(id: string, cap?: number): boolean {
+    if (this.members.has(id)) return false
+    this.order.push(id)
+    this.members.add(id)
+    if (cap !== undefined && this.length > cap) {
+      const drop = this.length - cap
+      this.head += drop
+      if (this.hasDuplicates) {
+        this.members = new Set(this.order.slice(this.head))
+      } else {
+        for (let index = 0; index < drop; index += 1) this.members.delete(this.order[this.head - drop + index]!)
+      }
+    }
+    if (this.head >= SEEN_SLACK) {
+      this.order = this.order.slice(this.head)
+      this.head = 0
+    }
+    return true
+  }
+
+  /** `JSON.stringify(liveIds, null, 2)` indented by four spaces, reusing the unchanged prefix. */
+  serialize(): string {
+    const length = this.length
+    const first = length > 0 ? this.order[this.head]! : undefined
+    const last = length > 0 ? this.order[this.order.length - 1]! : undefined
+    if (this.cachedJson === null || this.hasDuplicates) return this.rebuild(length)
+    const prevLength = this.cachedFragments.length - this.cachedHead
+    if (
+      length === prevLength
+      && (length === 0 || (first === this.cachedRefs[this.cachedHead] && last === this.cachedRefs[this.cachedFragments.length - 1]))
+    ) {
+      return this.cachedJson
+    }
+    const minLength = Math.min(prevLength, length)
+    let removed = 0
+    while (removed < minLength && this.cachedRefs[this.cachedHead + removed] !== first) removed += 1
+    const kept = prevLength - removed
+    const appended = length - kept
+    const tailMatches = appended === 0
+      ? last === this.cachedRefs[this.cachedFragments.length - 1]
+      : kept > 0 && this.order[this.head + kept - 1] === this.cachedRefs[this.cachedFragments.length - 1]
+    if (removed >= prevLength || appended < 0 || kept <= 0 || !tailMatches || this.cachedDepth >= JSON_MAX_DEPTH) {
+      return this.rebuild(length)
+    }
+    let cut = SEEN_OPEN.length
+    for (let index = 0; index < removed; index += 1) {
+      cut += this.cachedFragments[this.cachedHead + index]!.length + SEEN_SEP.length
+    }
+    const middle = this.cachedJson.slice(cut, this.cachedJson.length - SEEN_CLOSE.length)
+    const tail: string[] = new Array(appended)
+    for (let index = 0; index < appended; index += 1) {
+      const id = this.order[this.head + kept + index]!
+      this.cachedRefs.push(id)
+      tail[index] = JSON.stringify(id)
+    }
+    if (appended > 0) {
+      for (const fragment of tail) this.cachedFragments.push(fragment)
+    }
+    this.cachedHead += removed
+    this.cachedJson = SEEN_OPEN + middle + (appended > 0 ? SEEN_SEP + tail.join(SEEN_SEP) : '') + SEEN_CLOSE
+    this.cachedDepth += 1
+    if (this.cachedHead >= 1024) {
+      this.cachedRefs = this.cachedRefs.slice(this.cachedHead)
+      this.cachedFragments = this.cachedFragments.slice(this.cachedHead)
+      this.cachedHead = 0
+    }
+    return this.cachedJson
+  }
+
+  private rebuild(length: number): string {
+    const refs = this.order.slice(this.head, this.head + length)
+    const fragments = refs.map((id) => JSON.stringify(id))
+    const json = fragments.length === 0 ? '[]' : SEEN_OPEN + fragments.join(SEEN_SEP) + SEEN_CLOSE
+    this.cachedRefs = refs
+    this.cachedFragments = fragments
+    this.cachedHead = 0
+    this.cachedJson = json
+    this.cachedDepth = 0
+    return json
+  }
+}
+
+/** Byte-for-byte identical to `JSON.stringify({ version: 2, peers }, null, 2)`. */
+function serializeSeenFile(seenByPeer: ReadonlyMap<string, SeenWindow>): string {
+  const entries: string[] = []
+  for (const [peerId, window] of seenByPeer) {
+    // Assigning `peers['__proto__']` on a plain object sets its prototype, so JSON.stringify omitted it.
+    if (peerId === '__proto__') continue
+    entries.push('    ' + JSON.stringify(peerId) + ': ' + window.serialize())
+  }
+  if (entries.length === 0) return '{\n  "version": 2,\n  "peers": {}\n}'
+  return '{\n  "version": 2,\n  "peers": {\n' + entries.join(',\n') + '\n  }\n}'
+}
+
+const CANONICAL_ROW_KEYS = new Set(['id', 'from', 'body', 'at', 'direction'])
+
+interface CachedTranscriptRow {
+  ref: PeerTranscriptEntry
+  /** Own enumerable keys in serialization order at snapshot time. */
+  keys: string[]
+  id: unknown
+  from: unknown
+  body: unknown
+  at: unknown
+  direction: unknown
+  /** Non-canonical own keys and their values at snapshot time; null when the row has only the five canonical keys. */
+  extras: Array<readonly [string, unknown]> | null
+  /** Cached 4-space-indented fragment, or null when the row must be re-serialized with its array index. */
+  fragment: string | null
+}
+
+interface CachedTranscriptJson {
+  array: PeerTranscriptEntry[]
+  rows: CachedTranscriptRow[]
+  head: number
+  /** Joined array body, or null while a live row is non-canonical and must be serialized per flush. */
+  json: string | null
+  depth: number
+}
+
+/** Standalone fragment matches the nested form only for plain objects without a custom `toJSON`. */
+function transcriptFragment(message: PeerTranscriptEntry): string | null {
+  if (!message || typeof message !== 'object') return null
+  const proto: unknown = Object.getPrototypeOf(message)
+  if (proto !== Object.prototype && proto !== null) return null
+  if (typeof (message as { toJSON?: unknown }).toJSON === 'function') return null
+  return JSON.stringify(message, null, 2).replace(/\n/g, '\n    ')
+}
+
+/**
+ * Exact 4-space-indented fragment for one row at `index`, matching what
+ * `JSON.stringify(messages, null, 2)` emits (including the key `String(index)`
+ * handed to a custom `toJSON`). Used only for non-canonical rows.
+ */
+function serializeRowAt(row: unknown, index: number): string {
+  if (row === undefined || typeof row === 'function' || typeof row === 'symbol') return 'null'
+  const key = String(index)
+  const prefix = '{\n  ' + JSON.stringify(key) + ': '
+  const text = JSON.stringify({ [key]: row }, null, 2)
+  // A `toJSON` returning undefined/function/symbol is omitted in an object but becomes null in an array.
+  if (!text.startsWith(prefix) || !text.endsWith('\n}')) return 'null'
+  return text.slice(prefix.length, text.length - 2).replace(/\n/g, '\n  ')
+}
+
+function snapshotRow(ref: PeerTranscriptEntry): CachedTranscriptRow {
+  const fragment = transcriptFragment(ref)
+  if (fragment === null) {
+    return { ref, keys: [], id: undefined, from: undefined, body: undefined, at: undefined, direction: undefined, extras: null, fragment: null }
+  }
+  const keys = Object.keys(ref)
+  let extras: Array<readonly [string, unknown]> | null = null
+  const record = ref as unknown as Record<string, unknown>
+  for (const key of keys) {
+    if (!CANONICAL_ROW_KEYS.has(key)) (extras ??= []).push([key, record[key]])
+  }
+  return { ref, keys, id: ref.id, from: ref.from, body: ref.body, at: ref.at, direction: ref.direction, extras, fragment }
+}
+
+/** Field and key-order guard against a caller mutating a persisted row in place (e.g. via `transcript()`). */
+function rowUnchanged(row: CachedTranscriptRow): boolean {
+  const m = row.ref
+  if (
+    m.id !== row.id
+    || m.from !== row.from
+    || m.body !== row.body
+    || m.at !== row.at
+    || m.direction !== row.direction
+  ) return false
+  const proto: unknown = Object.getPrototypeOf(m)
+  if (proto !== Object.prototype && proto !== null) return false
+  let index = 0
+  for (const key in m) {
+    if (key !== row.keys[index]) return false
+    index += 1
+  }
+  if (index !== row.keys.length) return false
+  if (row.extras !== null) {
+    const record = m as unknown as Record<string, unknown>
+    for (let i = 0; i < row.extras.length; i += 1) {
+      const [key, value] = row.extras[i]!
+      if (!Object.is(record[key], value)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * `messages` array body of `JSON.stringify({ version: 1, peerId, messages }, null, 2)`.
+ * Reuses cached row fragments so appending one DM does not re-serialize 2,000 rows.
+ * Mutated rows are refreshed and non-canonical rows are serialized individually,
+ * so neither disables caching for the rest of the transcript.
+ */
+function serializeTranscriptMessages(
+  cache: Map<string, CachedTranscriptJson>,
+  peerId: string,
+  messages: PeerTranscriptEntry[]
+): string {
+  const length = messages.length
+  const cached = cache.get(peerId)
+  if (!cached || cached.array !== messages) return rebuildTranscript(cache, peerId, messages)
+  const prevLength = cached.rows.length - cached.head
+  const first = length > 0 ? messages[0] : undefined
+  const last = length > 0 ? messages[length - 1] : undefined
+  const minLength = Math.min(prevLength, length)
+  let removed = 0
+  while (removed < minLength && cached.rows[cached.head + removed]!.ref !== first) removed += 1
+  const kept = prevLength - removed
+  const appended = length - kept
+  const tailMatches = appended === 0
+    ? last === cached.rows[cached.rows.length - 1]?.ref
+    : kept > 0 && messages[kept - 1] === cached.rows[cached.rows.length - 1]!.ref
+  if ((prevLength > 0 && removed >= prevLength) || appended < 0 || (prevLength > 0 && !tailMatches)) {
+    return rebuildTranscript(cache, peerId, messages)
+  }
+  // Measure the evicted prefix before `rows` is advanced or compacted.
+  // A non-null `cached.json` guarantees every previously live row has a cached fragment.
+  let cut = TRANSCRIPT_OPEN.length
+  if (cached.json !== null) {
+    for (let index = 0; index < removed; index += 1) {
+      cut += cached.rows[cached.head + index]!.fragment!.length + TRANSCRIPT_SEP.length
+    }
+  }
+  for (let index = 0; index < appended; index += 1) {
+    cached.rows.push(snapshotRow(messages[kept + index]!))
+  }
+  cached.head += removed
+  if (cached.head >= 1024) {
+    cached.rows = cached.rows.slice(cached.head)
+    cached.head = 0
+  }
+
+  let needsJoin = cached.json === null || cached.depth >= JSON_MAX_DEPTH || removed >= prevLength
+  let hasUncached = false
+  for (let index = cached.head; index < cached.rows.length; index += 1) {
+    const row = cached.rows[index]!
+    if (row.fragment === null) {
+      hasUncached = true
+      needsJoin = true
+      continue
+    }
+    if (!rowUnchanged(row)) {
+      const refreshed = snapshotRow(row.ref)
+      cached.rows[index] = refreshed
+      needsJoin = true
+      if (refreshed.fragment === null) hasUncached = true
+    }
+  }
+
+  if (!needsJoin && cached.json !== null) {
+    if (removed === 0 && appended === 0) return cached.json
+    const middle = cached.json.slice(cut, cached.json.length - TRANSCRIPT_CLOSE.length)
+    const tail: string[] = new Array(appended)
+    for (let index = 0; index < appended; index += 1) {
+      tail[index] = cached.rows[cached.rows.length - appended + index]!.fragment!
+    }
+    cached.json = TRANSCRIPT_OPEN + middle + (appended > 0 ? TRANSCRIPT_SEP + tail.join(TRANSCRIPT_SEP) : '') + TRANSCRIPT_CLOSE
+    cached.depth += 1
+    return cached.json
+  }
+
+  const fragments: string[] = new Array(length)
+  for (let index = 0; index < length; index += 1) {
+    const row = cached.rows[cached.head + index]!
+    fragments[index] = row.fragment ?? serializeRowAt(row.ref, index)
+  }
+  const joined = fragments.length === 0 ? '[]' : TRANSCRIPT_OPEN + fragments.join(TRANSCRIPT_SEP) + TRANSCRIPT_CLOSE
+  cached.json = hasUncached ? null : joined
+  cached.depth = 0
+  return joined
+}
+
+function rebuildTranscript(
+  cache: Map<string, CachedTranscriptJson>,
+  peerId: string,
+  messages: PeerTranscriptEntry[]
+): string {
+  const rows = messages.map(snapshotRow)
+  let hasUncached = false
+  const fragments: string[] = new Array(rows.length)
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!
+    if (row.fragment === null) {
+      hasUncached = true
+      fragments[index] = serializeRowAt(row.ref, index)
+    } else {
+      fragments[index] = row.fragment
+    }
+  }
+  const json = fragments.length === 0 ? '[]' : TRANSCRIPT_OPEN + fragments.join(TRANSCRIPT_SEP) + TRANSCRIPT_CLOSE
+  cache.set(peerId, { array: messages, rows, head: 0, json: hasUncached ? null : json, depth: 0 })
+  return json
 }
