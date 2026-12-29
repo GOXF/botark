@@ -38,6 +38,7 @@ import { autoStartMobileSyncServer, registerMobileSyncIpc, stopMobileSyncServer 
 import { defaultMobileSyncEnabledPath, readMobileSyncPrefs } from './mobileSync/mobileSyncPrefs'
 import { registerPeerSyncIpc, stopPeerSync } from './peersync/ipc'
 import { registerTodayIpc } from './today/todayIpc'
+import { registerFoIpc } from './fo/foIpc'
 import { registerTranscriptExportIpc } from './transcriptExportIpc'
 import { clearNotificationBadge, registerNotificationsIpc } from './notifications/notificationsIpc'
 import { notifyOutboxRendererUnavailable, registerOutboxIpc } from './outbox/outboxIpc'
@@ -422,6 +423,7 @@ app.whenReady().then(async () => {
   registerOrcaIpc(() => mainWindow)
   registerTodayIpc(() => mainWindow)
   registerTranscriptExportIpc(() => mainWindow)
+  registerFoIpc(() => mainWindow)
   registerMobileSyncIpc()
   registerPeerSyncIpc()
   void autoStartMobileSyncServer()

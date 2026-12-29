@@ -440,10 +440,11 @@ export function refusesRoomFrame(platform: PlatformId): boolean {
  * Orca bots message a dedicated per-room chat via the CLI (`ensureRoomChat`
  * creates one and Home is never resolved for room traffic), so they can join
  * rooms like any other platform. Today's adapter has no session/conversation
- * model a room turn could target, so it stays 1-1 only.
+ * model a room turn could target, and Fo tasks run as 1-1 Wajo MCP
+ * conversations, so both stay 1-1 only.
  */
 export function supportsCollabRooms(platform: PlatformId): boolean {
-  return platform !== 'today'
+  return platform !== 'today' && platform !== 'fo'
 }
 
 /** Deterministic revision key for the room's current human brief. */

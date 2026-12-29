@@ -14,6 +14,7 @@ import type {
   TodaySendRequest,
   TodaySendResult
 } from './today'
+import type { FoAskRequest, FoAskResult, FoAuthStatus, FoConfigureRequest, FoReplyRequest } from './fo'
 import type { SlackBridge } from './slack'
 import type { WorkspaceBridge } from './workspace'
 import type { PortalBridge } from './workspacePortal'
@@ -281,6 +282,17 @@ export interface TodayBridge {
   cancelLogin?(accountId: string): Promise<void>
 }
 
+export interface FoBridge {
+  authStatus(accountId: string): Promise<FoAuthStatus>
+  listAccounts(): Promise<FoAuthStatus[]>
+  configure(request: FoConfigureRequest): Promise<FoAuthStatus>
+  clearAuth(accountId: string): Promise<FoAuthStatus>
+  /** Clear the remembered Fo conversation without removing the stored API key. */
+  forgetConversation(accountId: string): Promise<FoAuthStatus>
+  ask(request: FoAskRequest): Promise<FoAskResult>
+  reply(request: FoReplyRequest): Promise<FoAskResult>
+}
+
 export interface DotBridge {
   openLogin(request: DotOpenLoginRequest): Promise<DotAuthStatus>
   cancelLogin(accountId: string): Promise<DotAuthStatus>
@@ -422,6 +434,7 @@ export interface BotHubBridge {
   readonly hark: HarkBridge
   readonly dot: DotBridge
   readonly today?: TodayBridge
+  readonly fo?: FoBridge
   readonly hermes: HermesBridge
   readonly antigravity: AntigravityBridge
   readonly geminiWeb?: GeminiWebBridge

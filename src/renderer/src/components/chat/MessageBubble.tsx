@@ -59,7 +59,7 @@ function DeliveryState({ message, onRetry }: Pick<MessageBubbleProps, 'message' 
         <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-right text-status-error-ink">
           <span className="inline-flex min-w-0 max-w-full items-start gap-1">
             <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden />
-            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{message.error ?? t('Not sent')}</span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{message.error ? desktopNotice(message.error) : t('Not sent')}</span>
           </span>
           {onRetry && (
             <button
@@ -78,7 +78,7 @@ function DeliveryState({ message, onRetry }: Pick<MessageBubbleProps, 'message' 
         <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-right text-status-attention-ink">
           <span className="inline-flex min-w-0 max-w-full items-start gap-1">
             <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden />
-            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{message.error ?? t('Delivered, but no reply')}</span>
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{message.error ? desktopNotice(message.error) : t('Delivered, but no reply')}</span>
           </span>
           {onRetry && message.error !== SEND_STILL_PENDING_TEXT && (
             <button
