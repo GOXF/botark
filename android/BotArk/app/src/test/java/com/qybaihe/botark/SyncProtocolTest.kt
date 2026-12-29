@@ -1117,9 +1117,10 @@ class SyncProtocolTest {
         assertEquals("Qwen", runs[0].displayName)
         assertEquals(PlatformId.QWEN, runs[0].platformId)
         assertEquals("Streaming reply", runs[0].lastSummary)
-        // Unknown future platform coerces to null instead of failing the whole snapshot.
+        // Unknown future platform must not fail the whole snapshot. GOXF's PlatformId serializer
+        // decodes unknown wire ids to UNKNOWN (upstream coerces to null).
         assertTrue(runs[1].isRoom)
-        assertNull(runs[1].platformId)
+        assertEquals(PlatformId.UNKNOWN, runs[1].platformId)
         assertEquals("Launch", runs[1].displayName)
         assertTrue(runs[1].stuck)
         assertNull(runs[1].lastSummary)
