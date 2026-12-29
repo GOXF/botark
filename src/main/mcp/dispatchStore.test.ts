@@ -24,10 +24,13 @@ describe('dispatchStore', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  it('defaults to an empty allowlist with safe category policies (send=ask, manage/file/credentials/payment=deny)', () => {
+  it('defaults to an empty allowlist, local-only tunnel mode, and safe category policies (send=ask, manage/file/credentials/payment=deny)', () => {
     const cfg = loadDispatchMcpConfig()
     expect(cfg.allowedTargets).toEqual([])
     expect(cfg.tokens).toEqual([])
+    expect(cfg.tunnelMode).toBe('off')
+    expect(cfg.publicTunnelOptIn).toBe(false)
+    expect(cfg.legacyQuickTunnelNotice).toBe(false)
     expect(cfg.categoryPolicies).toEqual({
       read: 'allow',
       send: 'ask',
@@ -145,12 +148,77 @@ describe('dispatchStore', () => {
         credentials: 'deny',
         payment: 'deny'
       },
-      tunnelMode: 'quick',
+      tunnelMode: 'off',
+      publicTunnelOptIn: false,
+      legacyQuickTunnelNotice: false,
       namedTunnel: { publicUrl: '', persistent: true },
       cloudflareAccess: { enabled: false, teamDomain: '', audience: '' },
       tailscale: { serveHttps: false, httpsPort: 443 }
     })
     expect(loadDispatchMcpConfig()).toEqual(parsed)
+  })
+
+  it('migrates a legacy implicit quick-tunnel config to local-only with a notice while preserving explicit opt-in, named, and tailscale modes', async () => {
+    const { writeFile } = await import('node:fs/promises')
+    const storeFile = join(dir, 'botark-dispatch-mcp.json')
+
+    // 1. Legacy config written when `quick` was the implicit default (no publicTunnelOptIn field).
+    await writeFile(
+      storeFile,
+      JSON.stringify({
+        tunnelMode: 'quick',
+        allowedTargets: [{ accountId: 'acc-1', agentId: 'agent-1' }]
+      }),
+      'utf8'
+    )
+    const migrated = loadDispatchMcpConfig()
+    expect(migrated.tunnelMode).toBe('off')
+    expect(migrated.publicTunnelOptIn).toBe(false)
+    expect(migrated.legacyQuickTunnelNotice).toBe(true)
+
+    // Unrelated saves preserve the notice until tunnel mode is explicitly chosen.
+    saveDispatchMcpConfig({ ...migrated, allowedTargets: [{ accountId: 'acc-1', agentId: 'agent-2' }] })
+    expect(loadDispatchMcpConfig()).toMatchObject({
+      tunnelMode: 'off',
+      publicTunnelOptIn: false,
+      legacyQuickTunnelNotice: true
+    })
+
+    // 2. Explicit opt-in persists quick mode without any migration notice.
+    saveDispatchMcpConfig({ tunnelMode: 'quick', publicTunnelOptIn: true, legacyQuickTunnelNotice: false })
+    expect(loadDispatchMcpConfig()).toMatchObject({
+      tunnelMode: 'quick',
+      publicTunnelOptIn: true,
+      legacyQuickTunnelNotice: false
+    })
+
+    // 3. Hand-edited `quick` with `publicTunnelOptIn: false` still fails closed to local-only.
+    await writeFile(storeFile, JSON.stringify({ tunnelMode: 'quick', publicTunnelOptIn: false }), 'utf8')
+    expect(loadDispatchMcpConfig()).toMatchObject({
+      tunnelMode: 'off',
+      publicTunnelOptIn: false,
+      legacyQuickTunnelNotice: true
+    })
+
+    // 4. Explicit named and tailscale modes from older versions are preserved without a notice.
+    await writeFile(
+      storeFile,
+      JSON.stringify({ tunnelMode: 'named', namedTunnel: { publicUrl: 'https://mcp.example.com', persistent: true } }),
+      'utf8'
+    )
+    expect(loadDispatchMcpConfig()).toMatchObject({
+      tunnelMode: 'named',
+      publicTunnelOptIn: false,
+      legacyQuickTunnelNotice: false,
+      namedTunnel: { publicUrl: 'https://mcp.example.com', persistent: true }
+    })
+
+    await writeFile(storeFile, JSON.stringify({ tunnelMode: 'tailscale' }), 'utf8')
+    expect(loadDispatchMcpConfig()).toMatchObject({
+      tunnelMode: 'tailscale',
+      publicTunnelOptIn: false,
+      legacyQuickTunnelNotice: false
+    })
   })
 
   it('persists tailscale tunnel mode and sanitizes invalid tailscale serve options', () => {

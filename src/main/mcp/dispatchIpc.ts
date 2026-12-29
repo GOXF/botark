@@ -508,6 +508,8 @@ function stateView(
       ...(def ? { tokenCreatedAtMs: def.createdAtMs } : {}),
       tokens: tokenViews(cfg),
       tunnelMode: cfg.tunnelMode,
+      publicTunnelOptIn: cfg.publicTunnelOptIn,
+      ...(cfg.legacyQuickTunnelNotice ? { legacyQuickTunnelNotice: true } : {}),
       namedTunnel: {
         publicUrl: cfg.namedTunnel.publicUrl,
         hasToken: hasVaultTunnelToken,
@@ -559,6 +561,43 @@ function tailscaleUnavailableMessage(status: DispatchTailscaleStatusView): strin
   )
 }
 
+async function confirmQuickTunnelOptIn(owner: BrowserWindow): Promise<boolean> {
+  const idleMinutes = Math.max(1, Math.round(idleTimeoutMs / 60_000))
+  const choice = await dialog.showMessageBox(owner, {
+    type: 'warning',
+    message: nativeDisplayCopy(
+      '通过公网 Cloudflare 隧道暴露调度连接器？',
+      'Expose the dispatch connector via a public Cloudflare tunnel?'
+    ),
+    detail:
+      nativeDisplayCopy(
+        '开启后，任何知道该临时 URL（https://<随机子域>.trycloudflare.com/mcp）的人都可从公共互联网访问此 MCP 端点。\n\n',
+        'Anyone who has the temporary URL (https://<random>.trycloudflare.com/mcp) can reach this MCP endpoint from the public internet.\n\n'
+      ) +
+      nativeDisplayCopy(
+        '• 每个请求仍必须携带随机 256 位 Bearer Token（本地仅存哈希），且仅可访问你允许的智能体并遵守类别审批策略。\n',
+        '• Every request still requires your random 256-bit Bearer token (only its hash is stored on disk), and only your allowlisted agents and category approval policies apply.\n'
+      ) +
+      nativeDisplayCopy(
+        '• 空闲 {0} 分钟后，或点击停止连接器、切换为关闭、退出 BotArk 时自动关闭。\n',
+        '• The tunnel closes automatically after {0} minutes of inactivity, or immediately when you click Stop connector, switch tunnel mode Off, or quit BotArk.\n',
+        [idleMinutes]
+      ) +
+      nativeDisplayCopy(
+        '• 切换为“关闭”会撤销此授权；仅开启连接器本身绝不会自动打开公网隧道。',
+        '• Switching tunnel mode Off revokes this opt-in; enabling the connector alone never opens a public tunnel.'
+      ),
+    buttons: [
+      nativeDisplayCopy('取消', 'Cancel'),
+      nativeDisplayCopy('通过公网 Cloudflare 隧道暴露', 'Expose via public Cloudflare tunnel')
+    ],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  })
+  return choice.response === 1
+}
+
 async function confirmPublicTunnel(
   owner: BrowserWindow,
   agentCount: number,
@@ -584,13 +623,13 @@ async function confirmPublicTunnel(
           )
       : mode === 'named' && publicUrl
         ? nativeDisplayCopy(
-            '开启后将通过你自己的 Cloudflare 命名隧道在 {0}/mcp 发布专用 MCP 连接器，供你在 ChatGPT / Dot 私聊中把任务委派给已授权的 {1} 个 Grok Bot 智能体。\n\n',
-            'This publishes a dedicated MCP connector at {0}/mcp through your own named Cloudflare Tunnel so you can delegate tasks from a ChatGPT / Dot private chat to your {1} allowed Grok Bot agents.\n\n',
+            '开启后将通过你自己的 Cloudflare 命名隧道在 {0}/mcp 发布可从公共互联网访问的专用 MCP 连接器，供你在 ChatGPT / Dot 私聊中把任务委派给已授权的 {1} 个 Grok Bot 智能体。\n\n',
+            'This publishes a dedicated MCP connector at {0}/mcp through your own named Cloudflare Tunnel, reachable from the public internet, so you can delegate tasks from a ChatGPT / Dot private chat to your {1} allowed Grok Bot agents.\n\n',
             [publicUrl, agentCount]
           )
         : nativeDisplayCopy(
-            '开启后将通过临时 HTTPS 隧道（trycloudflare.com）发布一个专用 MCP 连接器，供你在 ChatGPT / Dot 私聊中把任务委派给已授权的 {0} 个 Grok Bot 智能体。\n\n',
-            'This publishes a dedicated MCP connector through a temporary HTTPS tunnel (trycloudflare.com) so you can delegate tasks from a ChatGPT / Dot private chat to your {0} allowed Grok Bot agents.\n\n',
+            '开启后将通过临时公网 HTTPS 隧道（trycloudflare.com）发布一个可从公共互联网访问的专用 MCP 连接器，供你在 ChatGPT / Dot 私聊中把任务委派给已授权的 {0} 个 Grok Bot 智能体。\n\n',
+            'This publishes a dedicated MCP connector through a temporary public HTTPS tunnel (trycloudflare.com) reachable from the public internet so you can delegate tasks from a ChatGPT / Dot private chat to your {0} allowed Grok Bot agents.\n\n',
             [agentCount]
           )
   const closing =
@@ -605,7 +644,7 @@ async function confirmPublicTunnel(
             '• Runs persistently (no idle auto-shutdown); closes immediately when you click Stop, switch tunnel Off, remove an account, or quit BotArk.'
           )
         : nativeDisplayCopy(
-            '• 空闲 {0} 分钟后或点击停止、退出应用时自动关闭',
+            '• 空闲 {0} 分钟后或点击停止、退出 BotArk 时自动关闭',
             '• Closes automatically after {0} minutes of inactivity, when you click Stop, or when BotArk quits.',
             [idleMinutes]
           )
@@ -661,13 +700,16 @@ async function startConnectorInternal(
   const envCfg = isHeadless ? (options.envConfig ?? readDispatchServerEnvConfig()) : undefined
   let host = envCfg?.host ?? LOOPBACK_HOST
   const port = envCfg?.port ?? 0
-  const tunnelMode: DispatchTunnelMode = envCfg
+  const requestedTunnelMode: DispatchTunnelMode = envCfg
     ? envCfg.tunnel
       ? 'quick'
       : 'off'
     : tunnelEnabled
       ? cfg.tunnelMode
       : 'off'
+  // Fail closed: interactive starts never open a public quick tunnel without an explicit opt-in.
+  const tunnelMode: DispatchTunnelMode =
+    !envCfg && requestedTunnelMode === 'quick' && !cfg.publicTunnelOptIn ? 'off' : requestedTunnelMode
   const namedPersistent = !envCfg && tunnelMode === 'named' && cfg.namedTunnel.persistent
   const effectiveIdleTimeoutMs = envCfg
     ? (envCfg.persistent ? 0 : (envCfg.idleTimeoutMs ?? idleTimeoutMs))
@@ -1285,10 +1327,29 @@ export function registerDispatchMcpIpc(owner: () => BrowserWindow | null): void 
         if (mode !== 'off' && mode !== 'quick' && mode !== 'named' && mode !== 'tailscale') {
           return withTailscaleStatus({ error: 'Invalid tunnel mode.' })
         }
+        if (mode === 'quick' && !config().publicTunnelOptIn) {
+          if (!win) {
+            return withTailscaleStatus({
+              error: nativeDisplayCopy(
+                '已取消开启公网 Cloudflare 隧道。',
+                'Public Cloudflare tunnel setup was canceled.'
+              )
+            })
+          }
+          const approved = await confirmQuickTunnelOptIn(win)
+          if (!approved) {
+            return withTailscaleStatus()
+          }
+        }
         if (pendingStart || (active && active.tunnelMode !== mode)) {
           await stopDispatchConnector()
         }
-        persist({ ...config(), tunnelMode: mode })
+        persist({
+          ...config(),
+          tunnelMode: mode,
+          publicTunnelOptIn: mode === 'quick',
+          legacyQuickTunnelNotice: false
+        })
         return withTailscaleStatus()
       }
       case 'setNamedTunnelConfig': {

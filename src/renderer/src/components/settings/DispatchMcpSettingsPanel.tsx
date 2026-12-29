@@ -140,6 +140,7 @@ export function DispatchMcpSettingsPanel() {
   const [teamDomainDraft, setTeamDomainDraft] = useState('')
   const [audienceDraft, setAudienceDraft] = useState('')
   const [accessDraftOpen, setAccessDraftOpen] = useState(false)
+  const [legacyNoticeDismissed, setLegacyNoticeDismissed] = useState(false)
   const mounted = useRef(false)
   const tunnelConfigHydrated = useRef(false)
 
@@ -493,7 +494,8 @@ export function DispatchMcpSettingsPanel() {
   )
 
   const running = Boolean(state?.runtime.running)
-  const tunnelMode = state?.config.tunnelMode ?? 'quick'
+  const tunnelMode = state?.config.tunnelMode ?? 'off'
+  const showLegacyTunnelNotice = Boolean(state?.config.legacyQuickTunnelNotice) && !legacyNoticeDismissed
   const namedTunnel = state?.config.namedTunnel
   const tailscaleConfig = state?.config.tailscale
   const tailscaleStatus = state?.tailscaleStatus
@@ -810,15 +812,52 @@ export function DispatchMcpSettingsPanel() {
           />
         </div>
 
+        {showLegacyTunnelNotice && (
+          <div
+            role="status"
+            data-legacy-tunnel-notice="true"
+            className="mt-3 flex items-start justify-between gap-2.5 rounded-xl border border-status-attention/30 bg-status-attention/8 px-3.5 py-2.5 text-[12px] text-ink-secondary"
+          >
+            <span>
+              {tr('Public Cloudflare quick tunnels are now opt-in. The connector now starts on 127.0.0.1 only — choose Expose via public Cloudflare tunnel if you still need a public URL.')}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={tr('Dismiss')}
+              onClick={() => setLegacyNoticeDismissed(true)}
+            >
+              <X className="size-3.5" />
+            </Button>
+          </div>
+        )}
+
         {tunnelMode === 'off' && (
-          <p className="mt-3 rounded-xl bg-main px-3.5 py-2.5 text-[12px] text-ink-muted ring-1 ring-line/60">
-            {tr('Tunnel is off. Enabling the connector listens on 127.0.0.1 only; switching to Off immediately stops any running tunnel.')}
-          </p>
+          <div className="mt-3 flex flex-col gap-2.5 rounded-xl bg-main px-3.5 py-3 ring-1 ring-line/60">
+            <p className="text-[12px] text-ink-muted">
+              {tr('Tunnel is off. Enabling the connector listens on 127.0.0.1 only; switching to Off immediately stops any running tunnel.')}
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line/60 pt-2.5">
+              <p className="min-w-0 flex-1 text-[11.5px] text-ink-muted">
+                {tr('Opens a temporary public https://….trycloudflare.com URL reachable from the internet. Requires a risk confirmation; Bearer token auth still applies.')}
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-expose-public-tunnel="true"
+                disabled={busy}
+                onClick={() => void runOp({ op: 'setTunnelMode', mode: 'quick' })}
+              >
+                <Globe className="size-3.5" />
+                {tr('Expose via public Cloudflare tunnel')}
+              </Button>
+            </div>
+          </div>
         )}
 
         {tunnelMode === 'quick' && (
           <p className="mt-3 rounded-xl bg-main px-3.5 py-2.5 text-[12px] text-ink-muted ring-1 ring-line/60">
-            {tr('Generates a new temporary https://….trycloudflare.com URL each time you enable the connector and auto-closes after 15 minutes of inactivity.')}
+            {tr('Public internet URL (https://….trycloudflare.com) protected by your Bearer token. Generates a new URL each time you enable the connector and auto-closes after 15 minutes of inactivity or when stopped.')}
           </p>
         )}
 
@@ -1116,7 +1155,9 @@ export function DispatchMcpSettingsPanel() {
                     ? tr('Named Cloudflare Tunnel is running. Auto-closes around {time} when idle.', { time: expiryText })
                     : tunnelMode === 'tailscale'
                       ? tr('Tailscale tailnet connector is running. Auto-closes around {time} when idle.', { time: expiryText })
-                      : tr('Temporary HTTPS tunnel via cloudflared. Auto-closes around {time} when idle.', { time: expiryText })
+                      : tunnelMode === 'off'
+                        ? tr('Local connector is running on 127.0.0.1 only (no public tunnel). Auto-closes around {time} when idle.', { time: expiryText })
+                        : tr('Temporary public HTTPS tunnel via cloudflared. Auto-closes around {time} when idle.', { time: expiryText })
                   : tr('Connector is running in persistent mode (no idle auto-shutdown). Only a SHA-256 hash of the token is stored on disk.')
                 : tunnelMode === 'named'
                   ? tr('Enable the connector to publish your named Cloudflare Tunnel endpoint. Only a SHA-256 hash of the token is stored on disk.')
@@ -1126,7 +1167,7 @@ export function DispatchMcpSettingsPanel() {
                       : tr('Enable the connector to bind to your Tailscale IP and 127.0.0.1 (tailnet only, never public internet). Only a SHA-256 hash of the token is stored on disk.')
                     : tunnelMode === 'off'
                       ? tr('Enable the connector to listen on loopback (127.0.0.1) without a public tunnel. Only a SHA-256 hash of the token is stored on disk.')
-                      : tr('Enable the connector to publish a temporary HTTPS MCP endpoint via cloudflared. Only a SHA-256 hash of the token is stored on disk.')}
+                      : tr('Enable the connector to publish a temporary public HTTPS MCP endpoint via cloudflared. Only a SHA-256 hash of the token is stored on disk.')}
             </p>
           </div>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void runOp({ op: 'rotateToken' })}>
@@ -1415,7 +1456,7 @@ export function DispatchMcpSettingsPanel() {
       <section className="rounded-2xl border border-line/70 bg-surface p-5 shadow-soft">
         <h3 className="text-[14px] font-semibold text-ink">{tr('Connect from ChatGPT / Dot')}</h3>
         <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-[12.5px] leading-relaxed text-ink-secondary">
-          <li>{tr('Check the Grok Bot agents above and click Enable connector (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux).')}</li>
+          <li>{tr('Check the Grok Bot agents above. By default the connector listens on 127.0.0.1 only; for ChatGPT / Dot cloud access, explicitly choose Expose via public Cloudflare tunnel, Named domain (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux), or Tailscale, then click Enable connector.')}</li>
           <li>{tr('In ChatGPT / Dot, open Settings → Connectors → Advanced / Developer mode, choose Add MCP server (custom connector), and paste the HTTPS MCP URL above.')}</li>
           <li>{tr('Set authentication to Bearer token (Authorization header) and paste the access token above.')}</li>
           <li>{tr('Start a private Dot chat and ask naturally, for example: "Use my BotArk research agent to summarize today’s AI news." Dot will call list_agents, delegate_task, and get_task_result for you.')}</li>

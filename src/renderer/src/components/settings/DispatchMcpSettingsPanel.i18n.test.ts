@@ -1,0 +1,133 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { CA } from '@shared/i18n.ca'
+import { ES } from '@shared/i18n.es'
+import { JA } from '@shared/i18n.ja'
+import { KO } from '@shared/i18n.ko'
+import { desktopNotice } from '@/lib/desktopCopy'
+import { translate } from '@/lib/i18n'
+import { ZH } from '@/lib/i18n.zh'
+import { usePrefsStore, type Locale } from '@/store/prefsStore'
+
+const DISPATCH_TUNNEL_OPTIN_KEYS = [
+  'Tunnel is off. Enabling the connector listens on 127.0.0.1 only; switching to Off immediately stops any running tunnel.',
+  'Expose via public Cloudflare tunnel',
+  'Opens a temporary public https://….trycloudflare.com URL reachable from the internet. Requires a risk confirmation; Bearer token auth still applies.',
+  'Public Cloudflare quick tunnels are now opt-in. The connector now starts on 127.0.0.1 only — choose Expose via public Cloudflare tunnel if you still need a public URL.',
+  'Public internet URL (https://….trycloudflare.com) protected by your Bearer token. Generates a new URL each time you enable the connector and auto-closes after 15 minutes of inactivity or when stopped.',
+  'Temporary public HTTPS tunnel via cloudflared. Auto-closes around {time} when idle.',
+  'Local connector is running on 127.0.0.1 only (no public tunnel). Auto-closes around {time} when idle.',
+  'Enable the connector to publish a temporary public HTTPS MCP endpoint via cloudflared. Only a SHA-256 hash of the token is stored on disk.',
+  'Enable the connector to listen on loopback (127.0.0.1) without a public tunnel. Only a SHA-256 hash of the token is stored on disk.',
+  'Check the Grok Bot agents above. By default the connector listens on 127.0.0.1 only; for ChatGPT / Dot cloud access, explicitly choose Expose via public Cloudflare tunnel, Named domain (requires cloudflared, e.g. `brew install cloudflared` on macOS, `winget install --id Cloudflare.cloudflared` on Windows, or official apt/.deb/.rpm packages or binary on Linux), or Tailscale, then click Enable connector.',
+  'Expose the dispatch connector via a public Cloudflare tunnel?',
+  'Anyone who has the temporary URL (https://<random>.trycloudflare.com/mcp) can reach this MCP endpoint from the public internet.\n\n',
+  '• Every request still requires your random 256-bit Bearer token (only its hash is stored on disk), and only your allowlisted agents and category approval policies apply.\n',
+  '• The tunnel closes automatically after {0} minutes of inactivity, or immediately when you click Stop connector, switch tunnel mode Off, or quit BotArk.\n',
+  '• Switching tunnel mode Off revokes this opt-in; enabling the connector alone never opens a public tunnel.',
+  'Public Cloudflare tunnel setup was canceled.',
+  'This publishes a dedicated MCP connector at {0}/mcp through your own named Cloudflare Tunnel, reachable from the public internet, so you can delegate tasks from a ChatGPT / Dot private chat to your {1} allowed Grok Bot agents.\n\n',
+  'This publishes a dedicated MCP connector through a temporary public HTTPS tunnel (trycloudflare.com) reachable from the public internet so you can delegate tasks from a ChatGPT / Dot private chat to your {0} allowed Grok Bot agents.\n\n',
+  'Enable the BotArk dispatch connector for ChatGPT / Dot?',
+  '• Only the agents you checked in Settings are reachable; each task runs in a fresh, isolated conversation.\n• Every request requires a random 256-bit Bearer token (only its hash is stored on disk).\n',
+  '• Closes automatically after {0} minutes of inactivity, when you click Stop, or when BotArk quits.'
+] as const
+
+const DICTIONARIES: ReadonlyArray<[Locale, Record<string, string>]> = [
+  ['zh', ZH],
+  ['ja', JA],
+  ['es', ES],
+  ['ko', KO],
+  ['ca', CA]
+]
+
+const ALL_LOCALES: readonly Locale[] = ['en', 'zh', 'ja', 'ko', 'es', 'ca']
+const VERBATIM_BRANDS = ['BotArk', 'ChatGPT', 'Dot', 'Grok Bot', 'MCP'] as const
+const HANGUL_SYLLABLE_RE = /[\uAC00-\uD7A3]/
+const HANGUL_JAMO_RE = /[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uD7B0-\uD7FF]/
+const HAN_RE = /\p{Script=Han}/u
+const KANA_RE = /[\u3040-\u309F\u30A0-\u30FF]/
+const HALFWIDTH_KANA_RE = /[\uFF61-\uFF9F]/
+const KO_FORMAL_RE = /습니다|합니다|십시오|하시오/
+const MOJIBAKE_RE = /\uFFFD|Ã[\u0080-\u00BF]|â€|ï¿½/
+
+function placeholders(text: string): string[] {
+  return (text.match(/\{\{[^{}]+\}\}|\{[^{}]+\}|%[sdif]/g) ?? []).sort()
+}
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      i++
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
+describe('Dispatch MCP tunnel opt-in i18n parity (6 locales)', () => {
+  const originalLocale = usePrefsStore.getState().locale
+
+  afterEach(() => {
+    usePrefsStore.setState({ locale: originalLocale })
+  })
+
+  it('translates every new and changed tunnel opt-in key across zh, ja, es, ko, and ca with clean Unicode', () => {
+    for (const [locale, dict] of DICTIONARIES) {
+      for (const key of DISPATCH_TUNNEL_OPTIN_KEYS) {
+        const value = dict[key]
+        expect(value, `${locale} missing ${key}`).toEqual(expect.any(String))
+        expect(value!.trim().length, `${locale} empty ${key}`).toBeGreaterThan(0)
+        expect(value, `${locale} left English fallback for ${key}`).not.toBe(key)
+        expect(value!.normalize('NFC'), `${locale} not NFC-normalized for ${key}`).toBe(value)
+        expect(MOJIBAKE_RE.test(value!), `${locale} mojibake or U+FFFD in ${key}`).toBe(false)
+        expect(hasLoneSurrogate(value!), `${locale} lone surrogate in ${key}`).toBe(false)
+        expect(placeholders(value!), `${locale} placeholder mismatch for ${key}`).toEqual(placeholders(key))
+        for (const brand of VERBATIM_BRANDS) {
+          const pattern = new RegExp(`(?<![A-Za-z0-9_])${brand.replace(/\s+/g, '\\s+')}(?![A-Za-z0-9_])`)
+          if (pattern.test(key)) {
+            expect(value, `${locale} dropped ${brand} in ${key}`).toContain(brand)
+          }
+        }
+      }
+    }
+  })
+
+  it('keeps Korean in precomposed Hangul 해요체 and Japanese free of Hangul and half-width kana', () => {
+    for (const key of DISPATCH_TUNNEL_OPTIN_KEYS) {
+      const ko = KO[key]!
+      expect(HANGUL_SYLLABLE_RE.test(ko), `ko lacks Hangul: ${ko}`).toBe(true)
+      expect(HAN_RE.test(ko), `ko contains Han: ${ko}`).toBe(false)
+      expect(KANA_RE.test(ko), `ko contains kana: ${ko}`).toBe(false)
+      expect(HANGUL_JAMO_RE.test(ko), `ko contains isolated jamo: ${ko}`).toBe(false)
+      expect(KO_FORMAL_RE.test(ko), `ko uses 합쇼체: ${ko}`).toBe(false)
+
+      const ja = JA[key]!
+      expect(KANA_RE.test(ja), `ja lacks kana: ${ja}`).toBe(true)
+      expect(HANGUL_SYLLABLE_RE.test(ja), `ja contains Hangul: ${ja}`).toBe(false)
+      expect(HALFWIDTH_KANA_RE.test(ja), `ja contains half-width kana: ${ja}`).toBe(false)
+    }
+  })
+
+  it('resolves every tunnel opt-in key through translate() in all 6 locales', () => {
+    for (const locale of ALL_LOCALES) {
+      const dict = DICTIONARIES.find(([id]) => id === locale)?.[1]
+      for (const key of DISPATCH_TUNNEL_OPTIN_KEYS) {
+        expect(translate(locale, key), `${locale} translate ${key}`).toBe(dict ? dict[key] : key)
+      }
+    }
+  })
+
+  it('routes the public tunnel cancellation notice through desktopNotice in every locale', () => {
+    const zhNotice = '已取消开启公网 Cloudflare 隧道。'
+    const enKey = 'Public Cloudflare tunnel setup was canceled.'
+    for (const locale of ALL_LOCALES) {
+      usePrefsStore.setState({ locale })
+      const expected = locale === 'zh' ? zhNotice : locale === 'en' ? enKey : DICTIONARIES.find(([id]) => id === locale)![1][enKey]
+      expect(desktopNotice(zhNotice), `${locale} desktopNotice`).toBe(expected)
+    }
+  })
+})

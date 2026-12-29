@@ -13,7 +13,7 @@ Welcome to the **BotArk** documentation directory.
 ## Feature Guides
 
 - [Privacy & Outbound Network Inventory](../PRIVACY.md) — Code-verified list of every outbound request BotArk can make, what it sends, defaults, and how to disable each one.
-- [Dispatch MCP Connector](./dispatch-mcp/README.md) — ChatGPT / Dot task delegation over Quick or Named Cloudflare Tunnels, with optional origin-verified Cloudflare Access JWT defense-in-depth.
+- [Dispatch MCP Connector](./dispatch-mcp/README.md) — ChatGPT / Dot task delegation (local-only by default) with explicit opt-in Quick or Named Cloudflare Tunnels, tailnet-only Tailscale, and optional origin-verified Cloudflare Access JWT defense-in-depth.
 
 ## Design drafts
 

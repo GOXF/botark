@@ -47,6 +47,10 @@ export interface StoredDispatchMcpConfig {
   categoryPolicies: DispatchCategoryPolicies
   tokens: StoredDispatchToken[]
   tunnelMode: DispatchTunnelMode
+  /** Explicit opt-in for public Cloudflare quick tunnels; never implied by enabling the connector. */
+  publicTunnelOptIn: boolean
+  /** Surfaced in Settings when a legacy config's implicit `quick` default was downgraded to local-only. */
+  legacyQuickTunnelNotice: boolean
   namedTunnel: StoredDispatchNamedTunnelConfig
   cloudflareAccess: StoredDispatchCloudflareAccessConfig
   tailscale: StoredDispatchTailscaleConfig
@@ -155,7 +159,7 @@ function isValidConfig(raw: unknown): boolean {
 }
 
 function sanitizeTunnelMode(raw: unknown): DispatchTunnelMode {
-  return raw === 'off' || raw === 'named' || raw === 'tailscale' ? raw : 'quick'
+  return raw === 'quick' || raw === 'named' || raw === 'tailscale' ? raw : 'off'
 }
 
 function sanitizeStoredPublicOrigin(raw: unknown): string {
@@ -226,11 +230,24 @@ function normalizeConfig(raw: Record<string, unknown>): StoredDispatchMcpConfig 
     })
   }
 
+  const rawTunnelMode = sanitizeTunnelMode(raw['tunnelMode'])
+  // Older versions defaulted `tunnelMode` to `'quick'` and wrote it on every save, so a persisted
+  // `'quick'` without `publicTunnelOptIn: true` is ambiguous. Fail closed to local-only (`'off'`)
+  // and surface a one-line notice in Settings; explicit `named`/`tailscale` choices are preserved.
+  const publicTunnelOptIn = rawTunnelMode === 'quick' && raw['publicTunnelOptIn'] === true
+  const tunnelMode: DispatchTunnelMode =
+    rawTunnelMode === 'quick' && !publicTunnelOptIn ? 'off' : rawTunnelMode
+  const legacyQuickTunnelNotice =
+    (rawTunnelMode === 'quick' && !publicTunnelOptIn) ||
+    (tunnelMode === 'off' && raw['legacyQuickTunnelNotice'] === true)
+
   return {
     allowedTargets,
     categoryPolicies,
     tokens,
-    tunnelMode: sanitizeTunnelMode(raw['tunnelMode']),
+    tunnelMode,
+    publicTunnelOptIn,
+    legacyQuickTunnelNotice,
     namedTunnel: sanitizeNamedTunnelConfig(raw['namedTunnel']),
     cloudflareAccess: sanitizeCloudflareAccessConfig(raw['cloudflareAccess']),
     tailscale: sanitizeTailscaleConfig(raw['tailscale'])

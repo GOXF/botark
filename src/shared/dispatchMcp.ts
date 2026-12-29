@@ -182,6 +182,10 @@ export interface DispatchMcpConfigView {
   tokenCreatedAtMs?: number
   tokens: DispatchTokenView[]
   tunnelMode?: DispatchTunnelMode
+  /** True only after the user explicitly opted in to exposing the connector via a public Cloudflare quick tunnel. */
+  publicTunnelOptIn?: boolean
+  /** True when an older config's implicit quick-tunnel default was migrated to local-only on load. */
+  legacyQuickTunnelNotice?: boolean
   namedTunnel?: DispatchNamedTunnelConfigView
   cloudflareAccess?: DispatchCloudflareAccessView
   tailscale?: DispatchTailscaleConfigView

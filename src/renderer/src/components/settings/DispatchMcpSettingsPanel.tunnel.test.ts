@@ -205,7 +205,8 @@ function makeState(overrides: Partial<DispatchMcpStateView['config']> = {}, audi
       categoryPolicies: { ...DEFAULT_DISPATCH_CATEGORY_POLICIES },
       hasToken: true,
       tokens: [],
-      tunnelMode: 'quick',
+      tunnelMode: 'off',
+      publicTunnelOptIn: false,
       namedTunnel: { publicUrl: '', hasToken: false, persistent: true },
       cloudflareAccess: { enabled: false, teamDomain: '', audience: '' },
       ...overrides
@@ -281,7 +282,7 @@ describe('DispatchMcpSettingsPanel named tunnel & Cloudflare Access UI (#245)', 
 
   it('selects Named domain, saves hostname + vault token, exposes configured MCP URL, and saves Cloudflare Access settings', async () => {
     const requests: DispatchMcpRequest[] = []
-    let mode: DispatchTunnelMode = 'quick'
+    let mode: DispatchTunnelMode = 'off'
     let publicUrl = ''
     let hasToken = false
     let access = { enabled: false, teamDomain: '', audience: '' }
@@ -408,7 +409,7 @@ describe('DispatchMcpSettingsPanel named tunnel & Cloudflare Access UI (#245)', 
       }
     })
 
-    let mode: DispatchTunnelMode = 'quick'
+    let mode: DispatchTunnelMode = 'off'
     let tailscaleConfig = { serveHttps: false, httpsPort: 443 }
     let tailscaleStatus: DispatchMcpStateView['tailscaleStatus'] = {
       cliInstalled: false,
@@ -534,6 +535,56 @@ describe('DispatchMcpSettingsPanel named tunnel & Cloudflare Access UI (#245)', 
     expect(container.textContent).toContain('100.64.0.0/10 interface detected (Tailscale CLI not found — unverified)')
     expect(container.textContent).not.toContain('Connected to Tailscale')
     expect(container.textContent).toContain('Binds only the detected 100.64.0.0/10 IP (100.101.102.103)')
+    expect(consoleError).not.toHaveBeenCalled()
+  })
+
+  it('defaults to local-only, exposes an explicit public tunnel opt-in button, and surfaces a dismissible legacy migration notice', async () => {
+    const requests: DispatchMcpRequest[] = []
+    let mode: DispatchTunnelMode = 'off'
+    let publicTunnelOptIn = false
+    let legacyQuickTunnelNotice = true
+    const snapshot = (): DispatchMcpStateView => ({
+      ...makeState({
+        tunnelMode: mode,
+        publicTunnelOptIn,
+        ...(legacyQuickTunnelNotice ? { legacyQuickTunnelNotice: true } : {})
+      }),
+      runtime: { running: false, tunnelMode: mode }
+    })
+    const request = vi.fn<DispatchMcpBridge['request']>(async (req) => {
+      requests.push(req)
+      if (req.op === 'setTunnelMode') {
+        mode = req.mode
+        publicTunnelOptIn = req.mode === 'quick'
+        legacyQuickTunnelNotice = false
+      }
+      return snapshot()
+    })
+    Object.assign(window, { electron: { dispatchMcp: { request } } })
+    await act(async () => {
+      root.render(createElement(DispatchMcpSettingsPanel))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    // Local-only by default with a clear legacy migration notice and explicit opt-in control.
+    expect(container.textContent).toContain('Tunnel is off. Enabling the connector listens on 127.0.0.1 only')
+    const notice = allNodes(container).find((n) => n.attributes['data-legacy-tunnel-notice'] === 'true')
+    expect(notice).toBeDefined()
+    expect(notice!.textContent).toContain('Public Cloudflare quick tunnels are now opt-in')
+    const exposeBtn = allNodes(container).find((n) => n.attributes['data-expose-public-tunnel'] === 'true')
+    expect(exposeBtn).toBeDefined()
+    expect(exposeBtn!.textContent).toContain('Expose via public Cloudflare tunnel')
+
+    // Dismissing the legacy notice hides only the notice while keeping local-only mode.
+    await click(findButton(notice!, 'Dismiss') ?? allNodes(notice!).find((n) => n.nodeName === 'BUTTON')!)
+    expect(allNodes(container).some((n) => n.attributes['data-legacy-tunnel-notice'] === 'true')).toBe(false)
+    expect(allNodes(container).some((n) => n.attributes['data-expose-public-tunnel'] === 'true')).toBe(true)
+
+    // Clicking the explicit opt-in control requests quick tunnel mode (main process shows risk confirmation).
+    await click(allNodes(container).find((n) => n.attributes['data-expose-public-tunnel'] === 'true')!)
+    expect(requests).toContainEqual({ op: 'setTunnelMode', mode: 'quick' })
+    expect(allNodes(container).some((n) => n.attributes['data-expose-public-tunnel'] === 'true')).toBe(false)
+    expect(container.textContent).toContain('Public internet URL (https://….trycloudflare.com) protected by your Bearer token')
     expect(consoleError).not.toHaveBeenCalled()
   })
 })

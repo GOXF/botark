@@ -6,12 +6,16 @@ You can publish the connector in four ways (Settings → Cross-platform dispatch
 
 | Mode | Endpoint | Best for |
 | :--- | :--- | :--- |
-| **Off** | Loopback only (`http://127.0.0.1:<port>/mcp`) | Local MCP clients / reverse proxies on the same machine. Switching to **Off** immediately kills any running tunnel or `tailscale serve` rule BotArk created. |
-| **Quick tunnel** | `https://<random>.trycloudflare.com/mcp` | Zero-setup temporary testing. New URL on every start; auto-closes after 15 minutes of inactivity. |
-| **Named domain** | `https://mcp.example.com/mcp` (your domain) | Stable MCP URL for ChatGPT / Dot custom connectors, with optional **Cloudflare Access (Zero Trust)** origin verification. |
+| **Off (default)** | Loopback only (`http://127.0.0.1:<port>/mcp`) | Local MCP clients / reverse proxies on the same machine. Enabling the connector uses this mode by default; switching to **Off** immediately kills any running tunnel or `tailscale serve` rule BotArk created and revokes public quick-tunnel opt-in. |
+| **Quick tunnel (explicit opt-in)** | `https://<random>.trycloudflare.com/mcp` | Zero-setup temporary testing over the public internet. Requires clicking **Expose via public Cloudflare tunnel** (or selecting **Quick tunnel**) and approving a risk confirmation. New URL on every start; auto-closes after 15 minutes of inactivity. |
+| **Named domain** | `https://mcp.example.com/mcp` (your domain) | Stable public MCP URL for ChatGPT / Dot custom connectors, with optional **Cloudflare Access (Zero Trust)** origin verification. |
 | **Tailscale** | `http://<100.x.y.z>:<port>/mcp` or `https://<machine>.<tailnet>.ts.net/mcp` | Private access from devices on your **tailnet only** — never exposed to the public internet. |
 
-Named tunnels and Tailscale mode are **off by default** and only start when you explicitly click **Enable connector** (and approve the desktop confirmation). BotArk stops and kills `cloudflared` (and removes any `tailscale serve` rule it created) immediately when you click **Stop connector**, switch modes, purge/sign out an allowlisted Grok account, or quit BotArk.
+All public and tailnet tunnels are **off by default**: clicking **Enable connector** alone listens on `127.0.0.1` only and never spawns `cloudflared`.
+
+- **Public Cloudflare quick tunnels require explicit opt-in:** Clicking **Expose via public Cloudflare tunnel** (or selecting **Quick tunnel**) opens a desktop risk confirmation explaining that the `trycloudflare.com` URL is reachable from the public internet, that every request still requires your 256-bit Bearer token (only allowlisted agents and category approval policies apply), and that the tunnel auto-closes when idle or stopped. Your explicit choice (`publicTunnelOptIn`) is stored separately from the connector's running state, so stopping and re-enabling the connector respects that preference, while switching Tunnel mode to **Off** revokes it (returning to **Quick tunnel** prompts for confirmation again).
+- **Upgrade migration:** Older BotArk versions defaulted `tunnelMode` to `'quick'` and wrote it to disk on any settings save, so an existing `tunnelMode: 'quick'` without an explicit `publicTunnelOptIn: true` record is ambiguous. On upgrade, BotArk safely migrates that implicit default to **Off** (local-only) and displays a one-line notice in Settings with a one-click path to opt back in. Explicit **Named domain** and **Tailscale** configurations are preserved unchanged.
+- BotArk stops and kills `cloudflared` (and removes any `tailscale serve` rule it created) immediately when you click **Stop connector**, switch modes, purge/sign out an allowlisted Grok account, or quit BotArk.
 
 ## Tailscale Mode (Tailnet-Only)
 
@@ -99,9 +103,10 @@ Cloudflare Access adds identity-aware authentication at Cloudflare's edge, and *
 ## 3. Connect from ChatGPT / Dot
 
 1. Check at least one Grok Bot agent under **Allowed Grok Bot agents**.
-2. Click **Enable connector** and confirm the desktop prompt.
-3. Copy the **HTTPS MCP URL** (e.g. `https://mcp.example.com/mcp`) and **Bearer token**.
-4. In ChatGPT / Dot → **Settings → Connectors → Developer mode**, add a custom MCP server with that URL and Bearer token authentication.
+2. Under **Public tunnel & Cloudflare Access**, explicitly choose how ChatGPT / Dot will reach BotArk — **Expose via public Cloudflare tunnel** (and approve the risk confirmation), **Named domain**, or **Tailscale**. Leaving Tunnel mode at **Off** keeps the connector on `127.0.0.1` only for local MCP clients.
+3. Click **Enable connector** and confirm the desktop prompt.
+4. Copy the **HTTPS MCP URL** (e.g. `https://mcp.example.com/mcp` or `https://<random>.trycloudflare.com/mcp`) and **Bearer token**.
+5. In ChatGPT / Dot → **Settings → Connectors → Developer mode**, add a custom MCP server with that URL and Bearer token authentication.
 
 ## 4. Agent-Built Mini Apps (Compute-Only Sandbox)
 
