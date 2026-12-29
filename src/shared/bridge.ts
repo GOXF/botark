@@ -14,6 +14,7 @@ import type { PublicGatewayBridge } from './publicGateway'
 import type { CredentialVaultBridge } from './credentialVault'
 import type { NotificationsBridge } from './notifications'
 import type { OutboxBridge } from './outbox'
+import type { PromptTemplatesBridge } from './promptTemplates'
 import type { SchedulesBridge } from './schedules'
 import type {
   TodayAuthStatus,
@@ -123,9 +124,14 @@ import type {
   MobileRoomCreateCommand,
   MobileRoomCreateResult,
   MobileRoomSendCommand,
+  MobileRoomSendConclusionCommand,
+  MobileRoomSendConclusionResult,
   MobileSendCommand,
   MobileSendResult,
+  MobileSyncBindMode,
   MobileSyncStateView,
+  MobileTranscriptExportCommand,
+  MobileTranscriptExportResult,
   MobileWorkspaceSnapshot
 } from './mobileSync'
 
@@ -247,6 +253,12 @@ export interface UpdateBridge {
   check(): Promise<{ ok: true }>
   install(): Promise<{ ok: true }>
   version(): Promise<string>
+  /** Re-open the dedicated update popup for the latest known update, if any. */
+  openPrompt(): Promise<{ ok: true }>
+  /** Read the persisted background update-check preference (default: true). */
+  getAutoCheck(): Promise<{ autoCheckForUpdates: boolean }>
+  /** Persist and immediately apply the background update-check preference. */
+  setAutoCheck(enabled: boolean): Promise<{ autoCheckForUpdates: boolean }>
   onEvent(listener: (event: UpdateStatusEvent) => void): () => void
 }
 
@@ -370,6 +382,7 @@ export interface MobileSyncBridge {
   start(): Promise<MobileSyncStateView>
   stop(): Promise<MobileSyncStateView>
   rotatePairing(): Promise<MobileSyncStateView>
+  setBindMode(mode: MobileSyncBindMode): Promise<MobileSyncStateView>
   setIncludeDirectCredentials(enabled: boolean): Promise<MobileSyncStateView>
   /** #95 方案 B: save the relay (frp) token on this computer; empty clears it. */
   setRelayToken(token: string): Promise<MobileSyncStateView>
@@ -395,11 +408,19 @@ export interface MobileSyncBridge {
   mcpDisconnect?(clientId: string): Promise<MobileSyncStateView>
   mcpDecide?(id: string, allow: boolean, quiet: boolean): Promise<{ ok: boolean; already?: boolean }>
   onSendRoomCommand(listener: (command: MobileRoomSendCommand) => MobileSendResult): () => void
+  onSendConclusionCommand?(
+    listener: (command: MobileRoomSendConclusionCommand) => MobileRoomSendConclusionResult
+  ): () => void
   onCreateRoomCommand?(listener: (command: MobileRoomCreateCommand) => MobileRoomCreateResult): () => void
   onDecideDecisionCommand?(
     listener: (
       command: import('./mobileSync').MobileDecisionDecideCommand
     ) => Promise<import('./mobileSync').MobileDecisionDecideResult> | import('./mobileSync').MobileDecisionDecideResult
+  ): () => void
+  onExportTranscriptCommand?(
+    listener: (
+      command: MobileTranscriptExportCommand
+    ) => Promise<MobileTranscriptExportResult> | MobileTranscriptExportResult
   ): () => void
 }
 
@@ -445,12 +466,17 @@ export interface BotHubBridge {
   readonly slack?: SlackBridge
   readonly workspace?: WorkspaceBridge
   readonly workspacePortal?: PortalBridge
+  readonly projects?: import('./projects').ProjectsBridge
   readonly dispatchMcp?: DispatchMcpBridge
   readonly publicGateway?: PublicGatewayBridge
+  readonly dispatchRuntime?: import('./dispatchMcp').DispatchRuntimeBridge
+  readonly dispatchRuns?: import('./dispatchMcp').DispatchRunsBridge
   readonly credentialVault?: CredentialVaultBridge
   readonly notifications?: NotificationsBridge
   readonly schedules?: SchedulesBridge
   readonly outbox?: OutboxBridge
+  readonly promptTemplates?: PromptTemplatesBridge
+  readonly sidebarVisibility?: import('./sidebarVisibility').SidebarVisibilityBridge
   readonly vault?: VaultBridge
   /** GOXF fork: upstream-merge + portable self-update prompts. */
   readonly goxfUpdates?: GoxfUpdateBridge
@@ -473,4 +499,5 @@ export interface BotHubBridge {
   /** GOXF: 群聊存储在主进程文件里（旧版本没有这个桥时退回 localStorage）。 */
   readonly rooms?: RoomsBridge
   readonly transcriptExport?: import('./transcriptExport').TranscriptExportBridge
+  readonly tray?: import('./tray').TrayBridge
 }

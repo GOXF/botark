@@ -616,8 +616,8 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       const { base, deviceToken } = await pairTestDevice(server)
       const wsBase = `${base.replace('http:', 'ws:')}/api/mobile/v1/ws?token=${deviceToken}`
       const legacy = new WebSocket(wsBase)
-      // GOXF: patches only go to clients that decode every platform and #94 widgets (and, upstream, Orca).
-      const patched = new WebSocket(`${wsBase}&caps=open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1`)
+      // GOXF: patches only go to clients that decode every platform and #94 widgets.
+      const patched = new WebSocket(`${wsBase}&caps=open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1,extended-platforms-v1`)
       const upgraded = new WebSocket(`${wsBase}&caps=open-platforms,sessions-widgets`)
       sockets.push(legacy, patched, upgraded)
 
@@ -627,7 +627,7 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       patched.on('message', (raw) => { const f = JSON.parse(String(raw)); if (!SIDE_FRAMES.has(f.type)) patchedFrames.push(f) })
       await Promise.all([nextFrame(legacy), nextFrame(patched), nextFrame(upgraded)])
 
-      upgraded.send(JSON.stringify({ type: 'hello', capabilities: ['snapshot-patch-v1', 'orca-platform-v1'] }))
+      upgraded.send(JSON.stringify({ type: 'hello', capabilities: ['snapshot-patch-v1', 'orca-platform-v1', 'extended-platforms-v1'] }))
       await nextFrame(upgraded)
 
       server.updateSnapshot({
@@ -797,9 +797,10 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
         }
       }
       const legacy = connect()
-      // GOXF: patches also need open-platforms + sessions-widgets (the full snapshot is what gets diffed).
-      const patchOnly = connect('open-platforms,sessions-widgets,snapshot-patch-v1')
-      const orcaPatch = connect('open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1')
+      // Patch-capable without open-platforms: versioned full snapshots only (GOXF: patches need
+      // open-platforms + sessions-widgets, since the full snapshot is what gets diffed).
+      const patchOnly = connect('snapshot-patch-v1')
+      const orcaPatch = connect('open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1,extended-platforms-v1')
       const hello = connect()
       const clients = [legacy, patchOnly, orcaPatch, hello]
       await Promise.all(clients.map((c) => waitForFrames(c.frames, 1)))
@@ -957,7 +958,11 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
     const onCreateRoom = vi.fn(async (cmd: MobileRoomCreateCommand): Promise<MobileRoomCreateResult> => {
       calls.push(cmd)
       if (cmd.memberIds.includes('bot_orca')) {
-        return { ok: false, status: 400, code: 'ineligible_bot', message: 'Orcy is not eligible for collaboration rooms' }
+        // Orca bots are room-eligible now; 'bot_today' plays the ineligible role.
+        return { ok: true, roomId: 'room_created_orca', room: createdRoom }
+      }
+      if (cmd.memberIds.includes('bot_today')) {
+        return { ok: false, status: 400, code: 'ineligible_bot', message: 'Today is not eligible for collaboration rooms' }
       }
       if (cmd.memberIds.includes('bot_missing')) {
         return { ok: false, status: 404, code: 'unknown_bot', message: 'Bot "bot_missing" was not found on the desktop' }
@@ -1001,7 +1006,7 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
       }
       expect(calls).toHaveLength(0)
 
-      const ineligible = await post({ memberIds: ['bot_orca', 'bot_1'] })
+      const ineligible = await post({ memberIds: ['bot_today', 'bot_1'] })
       expect(ineligible.status).toBe(400)
       expect(await ineligible.json()).toMatchObject({ ok: false, code: 'ineligible_bot' })
       expect((await post({ memberIds: ['bot_missing', 'bot_1'] })).status).toBe(404)
@@ -1219,8 +1224,8 @@ describe('MobileSyncServer zero-server LAN bridge', () => {
 
       const legacy = await connect('')
       // GOXF: patches also need open-platforms + sessions-widgets (the full snapshot is what gets diffed).
-      const patchOnly = await connect('open-platforms,sessions-widgets,snapshot-patch-v1')
-      const modern = await connect('open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1,room-create-v1,decisions-v1')
+      const patchOnly = await connect('snapshot-patch-v1')
+      const modern = await connect('open-platforms,sessions-widgets,snapshot-patch-v1,orca-platform-v1,extended-platforms-v1,room-create-v1,decisions-v1')
 
       server.applySnapshotPatch({
         epoch: 'ep1',

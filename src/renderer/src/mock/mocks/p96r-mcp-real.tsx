@@ -45,7 +45,8 @@ const view = (over: Partial<McpView> = {}): McpView => ({
 
 const state = (mcp: McpView): MobileSyncStateView => ({
   running: true, port: 19472, hosts: [], hostEntries: [], primaryHost: null, hostName: 'GOXF-PC', fingerprint: '', pairUri: null,
-  pairExpiresAtMs: null, includeDirectCredentials: false, devices: [], mcp
+  pairExpiresAtMs: null, includeDirectCredentials: false, bindMode: 'all', tailscaleDetected: false,
+  recommendTailscaleBind: false, devices: [], mcp
 })
 
 function Frame({ children, width = 760, minHeight }: { children: React.ReactNode; width?: number; minHeight?: number }) {

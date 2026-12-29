@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.MobileOutboundAttachment
@@ -66,7 +67,13 @@ internal fun ChatComposer(
     onStop: () -> Unit,
     onSend: () -> Unit,
     /** Upstream #202: system speech recognizer appends to the draft; null hides the mic. */
-    onVoice: (() -> Unit)? = null
+    onVoice: (() -> Unit)? = null,
+    /**
+     * Upstream #311 prompt templates need the caret and IME composition: when set, the field edits this
+     * value (its text must equal [draft]) and reports through [onDraftValueChange] instead of [onDraftChange].
+     */
+    draftValue: TextFieldValue? = null,
+    onDraftValueChange: ((TextFieldValue) -> Unit)? = null
 ) {
     val palette = ArkColors.current
     Column {
@@ -169,20 +176,33 @@ internal fun ChatComposer(
                         color = palette.textTertiary
                     )
                 }
-                BasicTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    enabled = canSend,
-                    maxLines = 5,
-                    textStyle = TextStyle(
-                        fontSize = 14.sp,
-                        fontFamily = ArkSansFamily,
-                        color = palette.textPrimary,
-                        lineHeight = 19.sp
-                    ),
-                    cursorBrush = SolidColor(palette.ink),
-                    modifier = Modifier.fillMaxWidth()
+                val fieldStyle = TextStyle(
+                    fontSize = 14.sp,
+                    fontFamily = ArkSansFamily,
+                    color = palette.textPrimary,
+                    lineHeight = 19.sp
                 )
+                if (draftValue != null && onDraftValueChange != null) {
+                    BasicTextField(
+                        value = draftValue,
+                        onValueChange = onDraftValueChange,
+                        enabled = canSend,
+                        maxLines = 5,
+                        textStyle = fieldStyle,
+                        cursorBrush = SolidColor(palette.ink),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        enabled = canSend,
+                        maxLines = 5,
+                        textStyle = fieldStyle,
+                        cursorBrush = SolidColor(palette.ink),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             if (isTyping) {

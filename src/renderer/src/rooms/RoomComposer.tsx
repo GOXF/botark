@@ -119,7 +119,7 @@ export function RoomComposer({ room, speaker, audience }: {
 
   const mentionCandidates = mentionCandidatesFor(text, room.members)
   const recipient = room.members.find((m) => m.botId === room.coordinatorId)?.name ?? room.title
-  const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, recipient, mentionCandidates.length > 0)
+  const prompts = usePromptSlashMenu(textareaRef, text, setText, resize, recipient, mentionCandidates.length > 0, room.id)
 
   const skipMessage = (reason: AttachmentSkipReason): string => {
     switch (reason) {
@@ -296,6 +296,7 @@ export function RoomComposer({ room, speaker, audience }: {
               recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
               hermesAccount={hermesAccount}
               variant="popover"
+              external={Boolean(room.slackChannel || slackDestination || audience)}
               append={(reference) => {
                 setReferences((prev) => [...prev, reference])
                 focusSoon()

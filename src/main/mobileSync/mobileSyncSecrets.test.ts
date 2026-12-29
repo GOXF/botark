@@ -134,10 +134,14 @@ describe('MobileSyncServer secret-input-v1 secure decisions', () => {
         })
       await Promise.all([
         // GOXF: patches also need open-platforms + sessions-widgets (the full snapshot is what gets diffed).
-        openWs(decisionsOnly.deviceToken, 'open-platforms,sessions-widgets,orca-platform-v1,decisions-v1,snapshot-patch-v1', 'decisionsOnly'),
+        openWs(
+          decisionsOnly.deviceToken,
+          'open-platforms,sessions-widgets,orca-platform-v1,extended-platforms-v1,decisions-v1,snapshot-patch-v1',
+          'decisionsOnly'
+        ),
         openWs(
           secretCapable.deviceToken,
-          'open-platforms,sessions-widgets,orca-platform-v1,decisions-v1,secret-input-v1,snapshot-patch-v1',
+          'open-platforms,sessions-widgets,orca-platform-v1,extended-platforms-v1,decisions-v1,secret-input-v1,snapshot-patch-v1',
           'secretCapable'
         )
       ])

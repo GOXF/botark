@@ -9,11 +9,15 @@ import { Notice } from './Notice'
 
 type BannerState =
   | { kind: 'hidden' }
-  | { kind: 'available'; version: string; manualInstall?: boolean }
   | { kind: 'downloading'; version?: string; percent: number }
   | { kind: 'ready'; version: string }
   | { kind: 'message'; text: string; error?: boolean }
 
+/**
+ * Subtle in-app companion to the dedicated update popup window: the popup announces new
+ * versions, while this pill only surfaces background download progress, restart-to-install,
+ * and transient manual-check results.
+ */
 export function UpdateBanner() {
   useDesktopLocale()
   const [state, setState] = useState<BannerState>({ kind: 'hidden' })
@@ -29,12 +33,9 @@ export function UpdateBanner() {
           setChecking(true)
           break
         case 'available':
+          // Announced by the dedicated update window; never show a competing prompt here.
           setChecking(false)
-          setState({
-            kind: 'available',
-            version: event.version,
-            manualInstall: event.manualInstall
-          })
+          setState((prev) => (prev.kind === 'ready' || prev.kind === 'downloading' ? prev : { kind: 'hidden' }))
           break
         case 'downloading':
           setChecking(false)
@@ -85,37 +86,14 @@ export function UpdateBanner() {
   if (view.kind === 'hidden') return null
 
   // GOXF: same card as the portable notices; rendered inside GoxfUpdateBanner's bottom-right stack.
+  // Upstream #334: a new version is announced by the dedicated update window, so there is no 'available' card here.
   const dismiss = (): void => setState({ kind: 'hidden' })
-  if (view.kind === 'available' && view.manualInstall)
-    return (
-      <Notice
-        leaving={leaving}
-        icon={<Download className="size-4" aria-hidden />}
-        title={`新版本 ${view.version} 已发布`}
-        desc="请手动下载安装"
-        action={
-          <Button size="sm" variant="primary" onClick={() => void getBridge()?.updates.install()}>
-            下载
-          </Button>
-        }
-        onDismiss={dismiss}
-      />
-    )
-  if (view.kind === 'available')
-    return (
-      <Notice
-        leaving={leaving}
-        icon={<Download className="size-4" aria-hidden />}
-        title={`Update ${view.version} available`}
-        desc="Downloading…"
-      />
-    )
   if (view.kind === 'downloading')
     return (
       <Notice
         leaving={leaving}
         icon={<RefreshCw className="size-4 animate-spin" aria-hidden />}
-        title={`Downloading update… ${Math.round(view.percent)}%`}
+        title={t('Downloading update… {p}%', { p: Math.round(view.percent) })}
       />
     )
   if (view.kind === 'ready')
@@ -123,12 +101,13 @@ export function UpdateBanner() {
       <Notice
         leaving={leaving}
         icon={<Download className="size-4" aria-hidden />}
-        title={`Version ${view.version} ready`}
-        desc="Restart to update"
+        title={t('Version {v} ready — restart to update', { v: view.version })}
         action={
-          <Button size="sm" variant="primary" onClick={() => void getBridge()?.updates.install()}>
-            {t('Restart')}
-          </Button>
+          <>
+            <Button size="sm" variant="primary" onClick={() => void getBridge()?.updates.install()}>
+              {t('Restart')}
+            </Button>
+          </>
         }
       />
     )

@@ -41,14 +41,14 @@ fun saveExportToPhone(context: Context, name: String, markdown: String): SavedEx
     }
     val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "BotArk").apply { mkdirs() }
     val file = File(dir, name).apply { writeBytes(bytes) }
-    return SavedExport(FileProvider.getUriForFile(context, "${context.packageName}.files", file), name, bytes.size, "应用下载目录/BotArk")
+    return SavedExport(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file), name, bytes.size, "应用下载目录/BotArk")
 }
 
 /** A cache copy for 「分享…」 (FileProvider path `export/`). */
 fun cacheExportForShare(context: Context, name: String, markdown: String): SavedExport {
     val dir = File(context.cacheDir, "export").apply { mkdirs() }
     val file = File(dir, name).apply { writeText(markdown, Charsets.UTF_8) }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     return SavedExport(uri, name, file.length().toInt(), "")
 }
 

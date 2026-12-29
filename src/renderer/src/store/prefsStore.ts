@@ -17,12 +17,15 @@ interface PrefsState {
   roomBackupCoordinatorId?: string
   /** GOXF #78: folder new groups bind automatically (absent = none). Old groups are not touched. */
   defaultProjectDir?: string
+  /** Show Bloub animated agent avatars; when false, surfaces fall back to static platform icons. */
+  animatedAvatars: boolean
   setDefaultProjectDir: (dir?: string) => void
   setRoomCoordinators: (seats: { coordinatorId?: string; backupId?: string }) => void
   setTheme: (theme: ThemePref) => void
   setLocale: (locale: Locale) => void
   setProxyAssignPlatforms: (platforms: string[]) => void
   setProxyPerProxyLimit: (limit: number) => void
+  setAnimatedAvatars: (animatedAvatars: boolean) => void
 }
 
 /** Match the first supported system language; keep English as the fallback. */
@@ -35,15 +38,18 @@ export const usePrefsStore = create<PrefsState>()(
   persist(
     (set) => ({
       theme: 'light',
+      // GOXF 中文默认（GX-019）：首次启动用中文，不跟系统语言。
       locale: 'zh',
       // The platforms new accounts were auto-assigned for before this was configurable.
       proxyAssignPlatforms: ['meta-muse', 'grok', 'dot', 'hark', 'antigravity', 'cue'],
       proxyPerProxyLimit: 0,
+      animatedAvatars: true,
       setTheme: (theme) => set({ theme }),
       setDefaultProjectDir: (dir) => set({ defaultProjectDir: dir?.trim() || undefined }),
       setLocale: (locale) => set({ locale }),
       setProxyAssignPlatforms: (proxyAssignPlatforms) => set({ proxyAssignPlatforms }),
       setProxyPerProxyLimit: (proxyPerProxyLimit) => set({ proxyPerProxyLimit }),
+      setAnimatedAvatars: (animatedAvatars) => set({ animatedAvatars }),
       setRoomCoordinators: ({ coordinatorId, backupId }) => set({
         roomCoordinatorId: coordinatorId || undefined,
         roomBackupCoordinatorId: backupId && backupId !== coordinatorId ? backupId : undefined

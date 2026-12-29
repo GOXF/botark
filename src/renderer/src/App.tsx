@@ -13,6 +13,7 @@ import { hasSeenOnboarding } from '@/components/onboarding/onboardingState'
 import { PeerDmView } from '@/components/peers/PeerDmView'
 import { PeerRoomView } from '@/components/peers/PeerRoomView'
 import { PeerPairingDialog } from '@/components/peers/PeerPairingDialog'
+import { WorkspaceRulePromptHost } from '@/rooms/WorkspaceRuleDialog'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { GoxfUpdateBanner } from '@/components/update/GoxfUpdateBanner'
 import { useNoticeBusySync } from '@/components/update/NoticeOverlayApp'
@@ -27,9 +28,14 @@ import { startMcpAutoStart } from '@/services/mcpAutoStart'
 import { applySlackConnection } from '@/rooms/slackRooms'
 import { startAdapterBridge } from '@/services/adapterBridge'
 import { startDesktopNotifications } from '@/services/desktopNotifications'
+import { acquireDesktopLiveRunsSync } from '@/services/desktopLiveRunsSync'
+import { startDispatchRuntimeBridge } from '@/services/dispatchRuntimeBridge'
 import { startMobileSyncBridge } from '@/services/mobileSyncBridge'
 import { startSchedulesBridge } from '@/services/schedulesBridge'
 import { startOutboxBridge } from '@/services/outboxBridge'
+import { startPromptTemplatesBridge } from '@/services/promptTemplatesBridge'
+import { startTrayBridge } from '@/services/trayBridge'
+import { startSidebarVisibilityBridge } from '@/services/sidebarVisibilityBridge'
 import { startTurnWatch } from '@/services/turnWatch'
 import { useBotStore } from '@/store/botStore'
 import { useOutboxStore } from '@/store/outboxStore'
@@ -49,6 +55,9 @@ const PeerRoomInspectorPanel = lazy(() =>
   import('@/components/peers/PeerRoomInspectorPanel').then(({ PeerRoomInspectorPanel }) => ({ default: PeerRoomInspectorPanel }))
 )
 const WorkspaceCanvas = lazy(() => import('@/components/canvas/WorkspaceCanvas').then(({ WorkspaceCanvas }) => ({ default: WorkspaceCanvas })))
+const LiveRunsOverviewPanel = lazy(() =>
+  import('@/components/workspace/LiveRunsOverviewPanel').then(({ LiveRunsOverviewPanel }) => ({ default: LiveRunsOverviewPanel }))
+)
 const AddBotDialog = lazy(() => import('@/components/add-bot/AddBotDialog').then(({ AddBotDialog }) => ({ default: AddBotDialog })))
 const OnboardingDialog = lazy(() =>
   import('@/components/onboarding/OnboardingGuide').then(({ OnboardingDialog }) => ({ default: OnboardingDialog }))
@@ -72,6 +81,7 @@ export default function App() {
   useNoticeBusySync()
   const settingsOpen = useBotStore((s) => s.settingsOpen)
   const canvasOpen = useBotStore((s) => s.canvasOpen)
+  const liveRunsOpen = useBotStore((s) => s.liveRunsOpen)
   const addBotOpen = useBotStore((s) => s.addBotOpen)
   const onboardingOpen = useBotStore((s) => s.onboardingOpen)
   const libraryOpen = usePromptStore((s) => s.libraryOpen)
@@ -101,6 +111,7 @@ export default function App() {
     (s) =>
       !s.settingsOpen &&
       !s.canvasOpen &&
+      !s.liveRunsOpen &&
       s.infoPanelOpen &&
       (peerOpen
         ? peerRoomSelected
@@ -111,14 +122,19 @@ export default function App() {
   // 任务 page: the picked project's detail lives in the same right slot as the chat's, top to bottom.
   const boardPicked = useBoardDetail((s) => s.picked)
   const setBoardPicked = useBoardDetail((s) => s.setPicked)
-  const boardAside = view === 'board' && !settingsOpen && !peerOpen && Boolean(boardPicked)
+  const boardAside = view === 'board' && !settingsOpen && !liveRunsOpen && !peerOpen && Boolean(boardPicked)
 
   useEffect(() => {
     const stop = startAdapterBridge()
     const stopNotifications = startDesktopNotifications()
     const stopMobileSync = startMobileSyncBridge()
+    const stopDispatchRuntime = startDispatchRuntimeBridge()
+    const stopLiveRunsSync = acquireDesktopLiveRunsSync()
     const stopSchedules = startSchedulesBridge()
     const stopOutbox = startOutboxBridge()
+    const stopPromptTemplates = startPromptTemplatesBridge()
+    const stopTray = startTrayBridge()
+    const stopSidebarVisibility = startSidebarVisibilityBridge()
     const stopWatch = startTurnWatch()
     // After reload the zustand status may still say online, but adapters have
     // no live session — reconnect Muse/Grok/Hark so send does not fail.
@@ -226,8 +242,13 @@ export default function App() {
     }
     return () => {
       stopWatch()
+      stopTray()
       stopOutbox()
+      stopPromptTemplates()
+      stopSidebarVisibility()
       stopSchedules()
+      stopLiveRunsSync()
+      stopDispatchRuntime()
       stopMobileSync()
       stopNotifications()
       stop()
@@ -334,10 +355,14 @@ export default function App() {
           main={
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {!settingsOpen && <WorkspaceTopBar />}
-              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : canvasOpen ? 'canvas' : peerOpen ? (selectedPeerRoomId ? `peer-room:${selectedPeerRoomId}` : `peer:${selectedPeerId ?? 'new-room'}`) : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
+              <ErrorBoundary surface={settingsOpen ? desktopCopy("管理控制台", "Management Console") : liveRunsOpen ? desktopCopy("实时运行", "Live runs") : desktopCopy("对话区", "Conversation")} resetKey={settingsOpen ? 'settings' : liveRunsOpen ? 'live-runs' : canvasOpen ? 'canvas' : peerOpen ? (selectedPeerRoomId ? `peer-room:${selectedPeerRoomId}` : `peer:${selectedPeerId ?? 'new-room'}`) : `${view}:${view === 'sessions' ? '' : selectedBotId}`}>
                 <Suspense fallback={null}>
                   {settingsOpen ? (
                     <SettingsView />
+                  ) : liveRunsOpen ? (
+                    <ErrorBoundary surface={desktopCopy("实时运行", "Live runs")} resetKey="live-runs">
+                      <LiveRunsOverviewPanel />
+                    </ErrorBoundary>
                   ) : canvasOpen ? (
                     <ErrorBoundary surface={desktopCopy("工作台", "Workspace")} resetKey="canvas">
                       <WorkspaceCanvas />
@@ -394,6 +419,7 @@ export default function App() {
       <OnDemandMount open={pairingOpen}>
         <PeerPairingDialog />
       </OnDemandMount>
+      <WorkspaceRulePromptHost />
     </>
   )
 }

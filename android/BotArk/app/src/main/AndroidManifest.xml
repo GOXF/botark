@@ -37,9 +37,12 @@
                     android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- One FileProvider for both upstream transcript exports (TranscriptShare) and GOXF chat files / #93 exports
+             (FileCard, ExportFiles); authority follows upstream. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.files"
+            android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

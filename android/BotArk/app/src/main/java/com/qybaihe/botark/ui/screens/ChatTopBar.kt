@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qybaihe.botark.model.ConnectionStatus
 import com.qybaihe.botark.model.SyncedBot
+import com.qybaihe.botark.tr
 import com.qybaihe.botark.ui.components.PlatformIcon
 import com.qybaihe.botark.ui.theme.ArkColors
 import com.qybaihe.botark.ui.theme.ArkMonoFamily
@@ -88,7 +89,14 @@ internal fun ChatTopBar(
     onExport: () -> Unit,
     /** #94: current session title under the name; tap it or the clock to open past sessions (null: desktop too old). */
     sessionTitle: String? = null,
-    onOpenSessions: (() -> Unit)? = null
+    onOpenSessions: (() -> Unit)? = null,
+    /**
+     * Upstream #311 desktop transcript export (format "md"/"json", copyOnly = 复制为 Markdown), shown in 更多
+     * under GOXF's own 导出会话; null hides it (standalone / direct bots).
+     */
+    onDesktopExport: ((format: String, copyOnly: Boolean) -> Unit)? = null,
+    desktopExportEnabled: Boolean = false,
+    desktopExportBusy: Boolean = false
 ) {
     val palette = ArkColors.current
     var moreOpen by remember { mutableStateOf(false) }
@@ -135,6 +143,19 @@ internal fun ChatTopBar(
                     leadingIcon = { Icon(Icons.Rounded.IosShare, null, tint = palette.textSecondary, modifier = Modifier.size(18.dp)) },
                     onClick = { moreOpen = false; onExport() }
                 )
+                if (onDesktopExport != null) {
+                    listOf(
+                        Triple(tr("导出 Markdown…"), "md", false),
+                        Triple(tr("导出 JSON…"), "json", false),
+                        Triple(tr("复制为 Markdown"), "md", true)
+                    ).forEach { (label, format, copyOnly) ->
+                        DropdownMenuItem(
+                            text = { Text(label, fontSize = 14.sp, fontFamily = ArkSansFamily, color = if (desktopExportEnabled && !desktopExportBusy) palette.textPrimary else palette.textTertiary) },
+                            enabled = desktopExportEnabled && !desktopExportBusy,
+                            onClick = { moreOpen = false; onDesktopExport(format, copyOnly) }
+                        )
+                    }
+                }
             }
         }
     }

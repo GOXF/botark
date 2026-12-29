@@ -34,9 +34,11 @@ import {
   type RoomPromptBudget,
   type TurnPromptOptions
 } from './roomMemory'
+import type { RoomRelayChainState } from './roomRelayCaps'
 
 export { advanceRoomMemory } from './roomMemory'
 export type { RoomMemory, RoomPromptBudget, RoomPromptBudgetPreset, TurnPromptOptions } from './roomMemory'
+export type { RoomRelayCaps, RoomRelayChainState, RoomRelayPauseReason } from './roomRelayCaps'
 
 export interface RoomMember {
   botId: string
@@ -222,8 +224,16 @@ export interface CollabRoom {
   memory?: RoomMemory
   /** Upstream #249: optional per-room per-turn prompt budget (defaults to GOXF's window when unset). */
   promptBudget?: RoomPromptBudget
-  /** Present on a local room branched from a parent room message; never injected into prompts or mobile snapshots. */
+  /** Present on a local room branched from a parent room message; never injected into prompts (mirrored to mobile as `MobileSyncedRoom.branchOrigin`). */
   branchOrigin?: RoomBranchOrigin
+  /** Max consecutive bot→bot relay hops without a human message in `auto` mode (default 6, min 1, max 15). */
+  maxRelayHops?: number
+  /** Max turns a single member may take in one autonomous chain (default 3, min 1, max 10). */
+  maxRevisitsPerMember?: number
+  /** When false, a member cannot immediately hand back to the member that just invoked it (default true). */
+  allowRelayReturn?: boolean
+  /** Local-only autonomous relay chain counters; reset on human briefs, Continue, clear, and branch. */
+  relayChain?: RoomRelayChainState
 }
 
 /** GOXF: the global 管理员调度 room (mirrors every bot); a group chat's own administrator is not. */
@@ -610,12 +620,13 @@ function handoffRoster(room: CollabRoom, member: RoomMember, isCoordinator: bool
 }
 
 /**
- * Orca bots message a single personal Home chat via the CLI; injecting room
- * transcripts and `[TOOL]` instructions there would pollute the owner's Home
- * conversation, so Orca stays 1-1 only in this slice.
+ * Orca bots message a dedicated per-room chat via the CLI (`ensureRoomChat`
+ * creates one and Home is never resolved for room traffic), so they can join
+ * rooms like any other platform. Today's adapter has no session/conversation
+ * model a room turn could target, so it stays 1-1 only.
  */
 export function supportsCollabRooms(platform: PlatformId): boolean {
-  return platform !== 'orca' && platform !== 'today'
+  return platform !== 'today'
 }
 
 /** Deterministic revision key for the room's current human brief. */

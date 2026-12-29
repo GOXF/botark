@@ -134,6 +134,8 @@ fun PlatformId.brandColor(): Color = when (this) {
     PlatformId.TODAY -> Color(0xFF16A34A)
     // GOXF keeps its Gemini purple; Gemini Web (upstream) shares it.
     PlatformId.GEMINI_WEB -> Color(0xFF7B61FF)
+    PlatformId.QWEN -> Color(0xFF615CED)
+    PlatformId.DOUBAO -> Color(0xFF1E6FFF)
 }
 
 fun ConnectionStatus.dotColor(): Color = when (this) {

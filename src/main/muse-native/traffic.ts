@@ -1,8 +1,8 @@
 /**
- * GOXF：Muse 后台流量计数（2026-12-28，排查 8 个账号挂机一晚 2G 流量）。
+ * Muse 后台流量计数（排查多账号挂机时的后台流量）。
  *
  * 只记数字，不记内容：网关按 RPC 方法名累计收到的字节和次数，HTTP 按「主机 + 路径（去掉查询串、长 id 折叠）」
- * 累计请求次数和响应字节（有 Content-Length 才记字节）。每 10 分钟往 perf.log 写一行汇总，然后清零。
+ * 累计请求次数和响应字节（有 Content-Length 才记字节）。每 10 分钟往主进程日志写一行汇总，然后清零。
  */
 
 export interface TrafficBucket {
@@ -99,7 +99,7 @@ export function snapshotTraffic(): { gateway: Record<string, TrafficBucket>; htt
   return { gateway: Object.fromEntries(gateway), http: Object.fromEntries(http) }
 }
 
-/** Start the 10-minute perf.log report (idempotent). */
+/** Start the 10-minute traffic report (idempotent). */
 export function startTrafficReport(write: Sink): void {
   sink = write
   if (timer) return
