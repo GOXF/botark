@@ -172,7 +172,7 @@ fun openChatFile(context: Context, part: SyncedMediaPart): String? {
         val bytes = Base64.decode(part.path.substringAfter(','), Base64.DEFAULT)
         val dir = File(context.cacheDir, "open/${System.currentTimeMillis()}").apply { mkdirs() }
         val file = File(dir, name).apply { writeBytes(bytes) }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val mime = part.mimeType?.substringBefore(';')?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RotateCw,
+  ShieldCheck,
   Trash2,
   Unlink,
   X
@@ -41,6 +42,8 @@ import { cn } from '@/lib/cn'
 import type { RoomReference } from './model'
 import { Section } from '@/components/info/Section'
 import { WorkspaceSourceSections } from '@/components/sources/WorkspaceSources'
+import { WorkspaceRuleDialog, formatRuleDirectory, ruleText, type WorkspaceRuleSubmitValue } from './WorkspaceRuleDialog'
+import { WORKSPACE_SYNC_EVENT } from './workspaceSync'
 
 export interface WorkspaceToolsProps {
   scope: string
@@ -50,6 +53,8 @@ export interface WorkspaceToolsProps {
   variant?: 'popover' | 'inspector'
   /** GOXF #78: names the group in the bind dialog title. */
   roomTitle?: string
+  /** The room mirrors to an outside audience (e.g. Slack); never auto-approve or offer rules. */
+  external?: boolean
 }
 
 type StudioTab = 'file' | 'folder' | 'mcp'
@@ -66,8 +71,6 @@ interface KvRow {
   key: string
   value: string
 }
-
-const WORKSPACE_SYNC_EVENT = 'botark:workspace-updated'
 
 function parseArgsText(raw: string): string[] {
   const args: string[] = []
@@ -706,6 +709,7 @@ function WorkspaceStudioBody({
   recipient,
   append,
   hermesAccount,
+  external = false,
   state,
   setState,
   onAfterAppend,
@@ -719,6 +723,7 @@ function WorkspaceStudioBody({
   recipient: string
   append: WorkspaceToolsProps['append']
   hermesAccount?: string
+  external?: boolean
   state: WorkspaceView | undefined
   setState: (next: WorkspaceView) => void
   onAfterAppend?: () => void
@@ -742,6 +747,8 @@ function WorkspaceStudioBody({
   const [formOpen, setFormOpen] = useState(false)
   const [editingServer, setEditingServer] = useState<WorkspaceServerView | undefined>()
   const [pasteOpen, setPasteOpen] = useState(false)
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false)
+  const [ruleError, setRuleError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [expandedError, setExpandedError] = useState<string | null>(null)
 
@@ -767,8 +774,8 @@ function WorkspaceStudioBody({
   }, [refreshPortal, scope])
 
   useEffect(() => {
-    onModalOpenChange?.(formOpen || pasteOpen)
-  }, [formOpen, pasteOpen, onModalOpenChange])
+    onModalOpenChange?.(formOpen || pasteOpen || ruleDialogOpen)
+  }, [formOpen, pasteOpen, ruleDialogOpen, onModalOpenChange])
 
   useEffect(() => {
     if (!hasUserSwitchedTabRef.current && state) {
@@ -928,7 +935,13 @@ function WorkspaceStudioBody({
       ) {
         throw new Error(L('行号格式如 1-80', 'Line range format e.g. 1-80'))
       }
-      let result = await bridge.run(scope, op, { path: targetPath }, recipient)
+      let result = await bridge.run(
+        scope,
+        op,
+        { path: targetPath },
+        recipient,
+        external ? { external: true } : undefined
+      )
       if (lines) {
         result = result
           .split('\n')
@@ -943,6 +956,34 @@ function WorkspaceStudioBody({
       onAfterAppend?.()
     })
 
+  const handleCreateRule = async (value: WorkspaceRuleSubmitValue) => {
+    setBusy(true)
+    setRuleError('')
+    setError('')
+    setHint('')
+    try {
+      const next = await bridge.manage(scope, {
+        op: 'setApprovalRule',
+        relativeDir: value.relativeDir,
+        ops: value.ops,
+        persistence: value.persistence,
+        ...(external ? { external: true } : {})
+      })
+      publishState(next)
+      setRuleDialogOpen(false)
+      setHint(ruleText('Rule saved'))
+    } catch (err) {
+      const refreshed = await bridge.manage(scope, { op: 'status' }).catch(() => undefined)
+      if (refreshed) publishState(refreshed)
+      setRuleError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const approvalRules = state?.approvalRules ?? []
+  const autoApprovalAudit = state?.autoApprovalAudit ?? []
+  const showRules = Boolean(state?.directory) && Boolean(state?.approvalRulesAvailable) && !external
   const servers = state?.servers ?? []
   const runningCount = servers.filter((s) => s.running).length
 
@@ -1073,6 +1114,105 @@ function WorkspaceStudioBody({
         )}
       </div>
 
+      )}
+
+      {showRules && (
+        <div className="flex flex-col gap-2 rounded-xl border border-line bg-sunken/45 p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
+              <ShieldCheck className="size-3.5 text-accent-600" />
+              {ruleText('Auto-approval rules')}
+            </span>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setRuleError('')
+                setRuleDialogOpen(true)
+              }}
+              className="h-6 px-2 text-[11px]"
+            >
+              <Plus className="size-3" />
+              {ruleText('New rule')}
+            </Button>
+          </div>
+          <p className="text-[10.5px] leading-4 text-ink-muted">
+            {ruleText(
+              'Rules apply only to this room and the currently bound workspace. Changing or unbinding the workspace clears them.'
+            )}
+          </p>
+          {approvalRules.length === 0 ? (
+            <p className="text-[11px] text-ink-muted">
+              {ruleText('No auto-approval rules. Every file operation asks each time.')}
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1">
+              {approvalRules.map((rule) => {
+                const dirLabel = formatRuleDirectory(rule.directory)
+                return (
+                  <li
+                    key={rule.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-line/80 bg-surface/80 px-2 py-1.5"
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate font-mono text-[11.5px] text-ink" title={dirLabel}>
+                        {dirLabel}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1">
+                        {rule.ops.includes('read') && (
+                          <span className="rounded-full bg-status-online/12 px-1.5 py-0.5 text-[9.5px] font-medium text-status-online-ink">
+                            {ruleText('Read')}
+                          </span>
+                        )}
+                        {rule.ops.includes('write') && (
+                          <span className="rounded-full bg-status-attention/15 px-1.5 py-0.5 text-[9.5px] font-medium text-status-attention-ink">
+                            {ruleText('Write')}
+                          </span>
+                        )}
+                        <span className="rounded-full bg-hover px-1.5 py-0.5 text-[9.5px] text-ink-secondary">
+                          {rule.persistence === 'remembered' ? ruleText('Remembered') : ruleText('Session')}
+                        </span>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title={ruleText('Revoke')}
+                      aria-label={ruleText('Revoke rule for {0}', [dirLabel])}
+                      onClick={() =>
+                        void manage({ op: 'revokeApprovalRule', ruleId: rule.id }, () =>
+                          setHint(ruleText('Rule revoked'))
+                        )
+                      }
+                      className="press-icon grid size-6 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-hover hover:text-status-error"
+                    >
+                      <Trash2 className="size-3" />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {autoApprovalAudit.length > 0 && (
+            <div className="flex flex-col gap-1 border-t border-line/70 pt-1.5">
+              <span className="text-[10.5px] font-medium text-ink-muted">
+                {ruleText('Recent auto-approved activity')}
+              </span>
+              <ul className="flex max-h-24 flex-col gap-0.5 overflow-y-auto">
+                {autoApprovalAudit.slice(0, 8).map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="truncate font-mono text-[10px] text-ink-muted"
+                    title={`${entry.tool} ${entry.path} · ${entry.ruleId}`}
+                  >
+                    {ruleText('{0} {1} · rule {2}', [entry.tool, entry.path, entry.ruleId.slice(0, 8)])}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Mode Switcher — Always Visible Even Without Bound Directory */}
@@ -1402,6 +1542,20 @@ function WorkspaceStudioBody({
         busy={busy}
         onImportJson={handleImportJson}
       />
+
+      <WorkspaceRuleDialog
+        open={ruleDialogOpen}
+        onOpenChange={(next) => {
+          setRuleDialogOpen(next)
+          if (!next) setRuleError('')
+        }}
+        workspaceRoot={state?.directory}
+        initialDir="."
+        initialOps={['read']}
+        busy={busy}
+        error={ruleError}
+        onSubmit={handleCreateRule}
+      />
     </div>
   )
 }
@@ -1412,7 +1566,8 @@ export function WorkspaceTools({
   append,
   hermesAccount,
   variant = 'popover',
-  roomTitle
+  roomTitle,
+  external = false
 }: WorkspaceToolsProps) {
   const L = desktopPair
 
@@ -1511,6 +1666,7 @@ export function WorkspaceTools({
             recipient={recipient}
             append={append}
             hermesAccount={hermesAccount}
+            external={external}
             state={state}
             setState={setState}
             hideBinding
@@ -1578,6 +1734,7 @@ export function WorkspaceTools({
               recipient={recipient}
               append={append}
               hermesAccount={hermesAccount}
+              external={external}
               state={state}
               setState={setState}
               onAfterAppend={() => setOpen(false)}

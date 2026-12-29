@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createLocaleSync, resolveInitialLocale } from './prefsStore'
+import { createLocaleSync, resolveInitialLocale, usePrefsStore } from './prefsStore'
 
 describe('initial display language', () => {
+  it('defaults usePrefsStore to Chinese regardless of host OS locale (GOXF GX-019)', () => {
+    // Upstream defaults to the system language (English under Vitest); GOXF always starts in Chinese.
+    expect(navigator.language).toBe('en-US')
+    expect(usePrefsStore.getInitialState().locale).toBe('zh')
+  })
+
   it('matches supported system languages in preference order', () => {
     expect(resolveInitialLocale(['en-GB', 'zh-CN'])).toBe('en')
     expect(resolveInitialLocale(['zh-Hant-TW', 'en-US'])).toBe('zh')

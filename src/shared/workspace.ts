@@ -92,9 +92,71 @@ export interface WorkspaceApprovalView {
   path?: string
 }
 
+/** Operation classes a directory auto-approval rule can grant. Read never implies write. */
+export type WorkspaceRuleOpGroup = 'read' | 'write'
+
+/** Whether a rule lives only until the app quits or is remembered on disk. */
+export type WorkspaceRulePersistence = 'session' | 'remembered'
+
+export interface WorkspaceApprovalRuleView {
+  id: string
+  /** Workspace-relative directory (`"."` is the bound workspace root). */
+  directory: string
+  ops: WorkspaceRuleOpGroup[]
+  persistence: WorkspaceRulePersistence
+  createdAtMs: number
+}
+
+/** One tool call that ran without a prompt because an auto-approval rule matched it. */
+export interface WorkspaceApprovalAuditView {
+  id: string
+  timestampMs: number
+  ruleId: string
+  tool: string
+  /** Workspace-relative path that was accessed. */
+  path: string
+  recipient: string
+  outcome: 'ok' | 'error'
+}
+
+/** Sent from main to the primary window when the user picks "Set rule for this directory…". */
+export interface WorkspaceRulePromptPayload {
+  promptId: string
+  scopeId: string
+  workspaceRoot: string
+  tool: string
+  requestedPath: string
+  /** Workspace-relative folder of the requested path (`"."` for the workspace root). */
+  suggestedDir: string
+  /** `suggestedDir` and each parent up to `"."`, nearest first. */
+  ancestorDirs: string[]
+  recipient: string
+}
+
+export type WorkspaceRulePromptResponse =
+  | { promptId: string; decision: 'cancel' }
+  | {
+      promptId: string
+      decision: 'save'
+      relativeDir: string
+      ops: WorkspaceRuleOpGroup[]
+      persistence: WorkspaceRulePersistence
+    }
+
 export type WorkspaceRequest =
-  | { op: 'status' | 'unbind' | 'dispose' }
+  | { op: 'unbind' | 'dispose' }
+  /** `botId`: list tools as that bot may use them (a project can limit which bots use it). */
+  | { op: 'status'; botId?: string }
   | { op: 'clearApprovals'; all?: boolean }
+  | {
+      op: 'setApprovalRule'
+      relativeDir: string
+      ops: WorkspaceRuleOpGroup[]
+      persistence: WorkspaceRulePersistence
+      /** Set when the caller knows the room mirrors to an outside audience; such rooms cannot hold rules. */
+      external?: boolean
+    }
+  | { op: 'revokeApprovalRule'; ruleId: string }
   | { op: 'bind'; directory?: string; readOnly?: boolean }
   /** GOXF #78: bind an SSH server (SFTP) instead of a local folder. */
   | { op: 'bindSsh'; ssh: SshBindInput }
@@ -124,8 +186,14 @@ export type WorkspaceRequest =
       tool: string
       args: Record<string, unknown>
       recipient: string
-      caller?: { botId?: string; accountId?: string }
+      /** `external`: the room mirrors to an outside audience, so project reads also need approval. */
+      caller?: { botId?: string; accountId?: string; external?: boolean }
     }
+  /**
+   * Point Hermes at this scope's MCP endpoint. Needs a workspace folder, except
+   * in a 1:1 chat with an attached project: then the endpoint serves only that
+   * project's tools.
+   */
   | { op: 'hermes'; accountId: string; configPath?: string }
 
 /** GOXF #78 资料来源 as the UI (and, via label only, members) see it. Never carries a user name or secret. */
@@ -179,10 +247,20 @@ export interface WorkspaceView {
   servers: WorkspaceServerView[]
   tools: WorkspaceTool[]
   rememberedApprovals?: WorkspaceApprovalView[]
+  /** Active auto-approval rules for this room's current workspace binding (empty when unbound). */
+  approvalRules?: WorkspaceApprovalRuleView[]
+  /** Recent tool calls auto-approved by a rule in this scope, newest first. */
+  autoApprovalAudit?: WorkspaceApprovalAuditView[]
+  /** Whether this scope is a local collaboration room whose workspace may hold auto-approval rules. */
+  approvalRulesAvailable?: boolean
   detectedConfigs?: DetectedMcpConfig[]
   lastReport?: WorkspaceOptimizeReport
   canceled?: boolean
   importedCount?: number
+  /** Hermes has been pointed at this scope's MCP endpoint. */
+  hermesConnected?: boolean
+  /** …and that endpoint serves the attached project's tools only (no workspace folder). */
+  hermesProjectOnly?: boolean
 }
 
 /** GOXF #78 「资料」 browser: the user's own look at the bound source (no member, no approval dialog). */
@@ -220,12 +298,16 @@ export interface WorkspaceBridge {
     tool: string,
     args: Record<string, unknown>,
     recipient: string,
-    caller?: { botId?: string; accountId?: string }
+    caller?: { botId?: string; accountId?: string; external?: boolean }
   ): Promise<string>
   files?(scope: string, request: WorkspaceFilesRequest): Promise<WorkspaceFilesResult>
+  respondRulePrompt?(response: WorkspaceRulePromptResponse): Promise<{ ok: true }>
+  onRulePrompt?(listener: (payload: WorkspaceRulePromptPayload) => void): () => void
 }
 
 export const WORKSPACE_CHANNEL = 'botark:workspace'
 export const WORKSPACE_FILES_CHANNEL = 'botark:workspace-files'
 /** Largest file the 「资料」 browser opens (preview / download / system open). */
 export const WORKSPACE_PEEK_MAX_BYTES = 8 * 1024 * 1024
+export const WORKSPACE_RULE_PROMPT_CHANNEL = 'botark:workspace:rule-prompt'
+export const WORKSPACE_RULE_PROMPT_RESPOND_CHANNEL = 'botark:workspace:rule-prompt:respond'

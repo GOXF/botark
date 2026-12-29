@@ -1,11 +1,14 @@
-import { usePromptStore } from '@/store/promptStore'
+import { LEGACY_PROMPT_BACKUP_KEY, LEGACY_PROMPT_STORAGE_KEY, usePromptStore } from '@/store/promptStore'
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Download, FolderPlus, RefreshCw, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
 import { listGrokAuthAccountIds } from '@adapters/grokbot/tokenStore'
 import { adapterRegistry } from '@adapters/registry'
 import { SecurityVaultCenter } from '@/components/info/SecurityVaultCard'
 import { NotificationSettingsCard } from '@/components/settings/NotificationSettingsCard'
+import { TraySettingsCard } from '@/components/settings/TraySettingsCard'
+import { SidebarSettingsCard } from '@/components/settings/SidebarSettingsCard'
 import { Button } from '@/components/ui/Button'
+import { SwitchPill } from '@/components/ui/Controls'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
 import { GoxfChannelRow } from '@/components/update/GoxfChannelRow'
 import { GoxfTrayRow } from '@/components/update/GoxfTrayRow'
@@ -14,6 +17,7 @@ import { GlobalCoordinatorRow } from '@/rooms/RoomCoordinatorPicker'
 import { getBridge } from '@/lib/bridge'
 import { cn } from '@/lib/cn'
 import { useT, t } from '@/lib/i18n'
+import { useProjects } from '@/projects/projectsClient'
 import { clearVaultCredentials } from '@/lib/vaultClient'
 import { clearRoomPersistence, stopRoom, useRooms } from '@/rooms/roomStore'
 import { clearWorkspacePersistence, useBotStore } from '@/store/botStore'
@@ -188,13 +192,17 @@ async function purgeCredentials() {
       throw new Error(t('Could not clear registered mini apps'))
     }
   })
+  await attempt(t('Projects'), useProjects.getState().wipeAll)
   await attempt(t('Security vault'), clearVaultCredentials)
   const vault = bridge?.vault
   if (vault?.status) {
     await attempt(t('Security vault'), async () => {
       const { stores } = await vault.status()
       for (const store of stores) {
-        if (PURGED_VAULT_STORES.has(store.id) && (store.entryCount > 0 || (store.exists && store.modeOctal === null))) {
+        const uncleared = store.id === 'projects'
+          ? store.exists
+          : PURGED_VAULT_STORES.has(store.id) && (store.entryCount > 0 || (store.exists && store.modeOctal === null))
+        if (uncleared) {
           failures.push(t('Could not verify that {file} is empty', { file: store.fileName }))
         }
       }
@@ -239,6 +247,8 @@ export function GeneralSettingsSection({
   const setTheme = usePrefsStore((s) => s.setTheme)
   const locale = usePrefsStore((s) => s.locale)
   const setLocale = usePrefsStore((s) => s.setLocale)
+  const animatedAvatars = usePrefsStore((s) => s.animatedAvatars)
+  const setAnimatedAvatars = usePrefsStore((s) => s.setAnimatedAvatars)
 
   const [newGroupName, setNewGroupName] = useState('')
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
@@ -252,6 +262,10 @@ export function GeneralSettingsSection({
   const [version, setVersion] = useState('')
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const checking = useRef(false)
+  const [autoCheckForUpdates, setAutoCheckForUpdates] = useState(true)
+  const [autoCheckReady, setAutoCheckReady] = useState(false)
+  const autoCheckSeq = useRef(0)
+  const canToggleAutoCheck = Boolean(getBridge()?.updates?.getAutoCheck && getBridge()?.updates?.setAutoCheck)
 
   useLayoutEffect(() => {
     setConfirmWipeCreds(false)
@@ -261,9 +275,44 @@ export function GeneralSettingsSection({
   useEffect(() => {
     const updates = getBridge()?.updates
     if (updates?.version) void updates.version().then(setVersion, () => {})
+    if (!updates?.getAutoCheck) return
+    let live = true
+    void updates.getAutoCheck().then(
+      (res) => {
+        if (!live) return
+        setAutoCheckForUpdates(res.autoCheckForUpdates)
+        setAutoCheckReady(true)
+      },
+      () => {
+        if (live) setAutoCheckReady(true)
+      }
+    )
+    return () => { live = false }
   }, [])
 
   if (!active) return null
+
+  const handleAutoCheckChange = async (enabled: boolean) => {
+    const updates = getBridge()?.updates
+    setHint(undefined)
+    setError(undefined)
+    if (!updates?.setAutoCheck) {
+      setError(tr('Update checks require the desktop app'))
+      return
+    }
+    const seq = ++autoCheckSeq.current
+    const previous = autoCheckForUpdates
+    setAutoCheckForUpdates(enabled)
+    try {
+      const saved = await updates.setAutoCheck(enabled)
+      if (seq === autoCheckSeq.current) setAutoCheckForUpdates(saved.autoCheckForUpdates)
+    } catch (err) {
+      if (seq === autoCheckSeq.current) {
+        setAutoCheckForUpdates(previous)
+        setError(tr('Could not update automatic update checks: {reason}', { reason: errorMessage(err) }))
+      }
+    }
+  }
 
   const handleCheckForUpdates = async () => {
     if (checking.current) return
@@ -351,6 +400,23 @@ export function GeneralSettingsSection({
         if (localStorage.getItem('bothub-workspace-v1') !== null) {
           throw new Error(tr('Could not remove the saved workspace'))
         }
+        await getBridge()?.workspace?.manage('__global__', { op: 'clearApprovals', all: true }).catch(() => undefined)
+        await usePromptStore.getState().wipeAll()
+        if (
+          localStorage.getItem(LEGACY_PROMPT_STORAGE_KEY) !== null ||
+          localStorage.getItem(LEGACY_PROMPT_BACKUP_KEY) !== null ||
+          usePromptStore.getState().templates.length > 0
+        ) {
+          throw new Error(tr('Could not remove the saved prompt templates'))
+        }
+        const vault = getBridge()?.vault
+        if (vault?.status) {
+          const { stores } = await vault.status()
+          const promptStore = stores.find((store) => store.id === 'prompt-templates')
+          if (promptStore && (promptStore.entryCount > 0 || (promptStore.exists && promptStore.modeOctal === null))) {
+            throw new Error(tr('Could not remove the saved prompt templates'))
+          }
+        }
       }
       onCleanupSuccess()
       setHint(factoryReset
@@ -390,6 +456,20 @@ export function GeneralSettingsSection({
               { value: 'light', label: tr('Light') },
               { value: 'dark', label: tr('Dark') }
             ]}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-[14px] font-medium text-ink">{tr('Animated agent avatars')}</p>
+            <p className="text-[12px] text-ink-muted">
+              {tr('Show Bloub avatars that react to agent activity. Turn off to use static platform icons.')}
+            </p>
+          </div>
+          <SwitchPill
+            checked={animatedAvatars}
+            aria-label={tr('Animated agent avatars')}
+            onCheckedChange={setAnimatedAvatars}
           />
         </div>
 
@@ -444,6 +524,21 @@ export function GeneralSettingsSection({
         </div>
         <GoxfChannelRow />
 
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-[14px] font-medium text-ink">{tr('Automatically check for updates')}</p>
+            <p className="text-[12px] text-ink-muted">
+              {tr('Check GitHub Releases shortly after launch and every 4 hours. You can still check manually anytime.')}
+            </p>
+          </div>
+          <SwitchPill
+            checked={autoCheckForUpdates}
+            disabled={!canToggleAutoCheck || !autoCheckReady}
+            aria-label={tr('Automatically check for updates')}
+            onCheckedChange={(enabled) => void handleAutoCheckChange(enabled)}
+          />
+        </div>
+
         <div className="flex items-center justify-between px-4 py-3.5">
           <p className="text-[14px] font-medium text-ink">{tr('Prompt library')}</p>
           <Button size="sm" variant="secondary" onClick={() => usePromptStore.getState().setLibraryOpen(true)}>
@@ -470,6 +565,9 @@ export function GeneralSettingsSection({
       </div>
 
       <NotificationSettingsCard />
+
+      <TraySettingsCard />
+      <SidebarSettingsCard />
 
       {/* Sidebar Section / Group Management */}
       <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-soft">
@@ -615,7 +713,7 @@ export function GeneralSettingsSection({
             <div>
               <p className="text-[13.5px] font-medium text-ink">{tr('Factory reset')}</p>
               <p className="text-[12px] text-ink-muted">
-                {tr('Delete local bots, accounts, chat history, collaboration rooms, and saved credentials.')}
+                {tr('Delete local bots, accounts, chat history, collaboration rooms, prompt templates, and saved credentials.')}
               </p>
             </div>
             <Button

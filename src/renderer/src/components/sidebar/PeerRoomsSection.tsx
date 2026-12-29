@@ -13,6 +13,7 @@ function openNewPeerRoom() {
     infoPanelOpen: false,
     settingsOpen: false,
     canvasOpen: false,
+    liveRunsOpen: false,
     webSessionOpen: false,
     webSessionTargetUrl: null
   })

@@ -15,9 +15,11 @@ import {
   ArkSlackWeaveSvg,
   ArkWorkspaceVaultSvg
 } from '@/components/ui/ArkGlyphs'
-import { BotAvatar } from '@/components/ui/Avatar'
+import { AgentAvatar } from '@/avatars/AgentAvatar'
+import { roomMemberAvatarState } from '@/avatars/avatarState'
 import { Button } from '@/components/ui/Button'
-import { NumberStepper } from '@/components/ui/Controls'
+import { StatusDot } from '@/components/ui/Status'
+import { NumberStepper, SwitchPill } from '@/components/ui/Controls'
 import { IconButton } from '@/components/ui/IconButton'
 import { InlineEdit } from '@/components/ui/InlineEdit'
 import { SegmentedControl } from '@/components/ui/SegmentedControl'
@@ -26,10 +28,18 @@ import { MemberBriefHint, RoomRouteModeSetting } from './RoomRouteModeSetting'
 import { needsBrief } from './roomRouteMode'
 import { Select } from '@/components/ui/Select'
 import { cn } from '@/lib/cn'
+import { useT } from '@/lib/i18n'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { deriveRoomTasks } from '@/workspace/roomTasks'
 import { isGlobalAdmin, roomRecipient, type CollabRoom } from './model'
+import {
+  MAX_MAX_RELAY_HOPS,
+  MAX_MAX_REVISITS_PER_MEMBER,
+  MIN_MAX_RELAY_HOPS,
+  MIN_MAX_REVISITS_PER_MEMBER,
+  resolveRoomRelayCaps
+} from './roomRelayCaps'
 import { RoomAvatarCluster } from './RoomAvatarCluster'
 import { collectOnlineBotIds } from './RoomGoalStrip'
 // Upstream #265: room appearance (photo / character) editor.
@@ -45,9 +55,12 @@ import {
   removeMember,
   renameRoom,
   resetRoomAppearance,
+  roomProjectTarget,
   roomSlackDestination,
   setGroupAdministrator,
   setRoomAvatar,
+  setRoomRelayCapsEnabled,
+  relayCapsEnabled,
   setRoomCharacter,
   updateRoomConfig,
   useRooms,
@@ -68,11 +81,14 @@ import { failureAdvice } from './failureKind'
 import { MemberFailureAdvice, MemberFailureChip } from './RoomMemberFailure'
 import { RoomHourlyCapSetting } from './RoomHourlyCapSetting'
 import { RoomBudgetSettings, RoomUsageSection } from './RoomUsageBudget'
+import { ProjectAttachPanel } from '@/projects/ProjectAttachPanel'
+import { projectAccessFor } from '@/projects/projectsClient'
 
 type RoomTab = 'overview' | 'workspace' | 'slack' | 'handoff' | 'files'
 
 export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   useDesktopLocale()
+  const t = useT()
   const toggleInfoPanel = useBotStore((s) => s.toggleInfoPanel)
   const bots = useBotStore((s) => s.bots)
   const accounts = useBotStore((s) => s.accounts)
@@ -81,9 +97,22 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
   const statuses = useMemberStatuses(room.id, room.members, speaker)
   const lastFailures = useMemo(() => latestMemberFailures(room.messages), [room.messages])
   const busyCount = Object.values(statuses).filter((st) => st.column === 'run').length
+  // Select the boolean directly: `liveReplies[room.id]` is replaced on every streamed token,
+  // and subscribing to the object would re-render the whole inspector per token.
+  const speakerHasLiveReply = useRooms((s) =>
+    Boolean(s.speakers[room.id] && s.liveReplies[room.id]?.author === s.speakers[room.id])
+  )
+  // Upstream #339 relay pause; in GOXF this also mirrors the limit card (roundCaps).
+  const relayPause = useRooms((s) => s.roundLimitPauses[room.id])
+  // GOXF #75: a room paused by 「暂停」 counts as paused for the member avatars too.
+  const userPaused = useRooms((s) => Boolean(s.paused?.[room.id]))
   const audience = useRooms((s) => s.externalAudiences[room.id])
+  const binding = useRooms((s) => s.slackDestinations[room.slackParent ?? room.id])
   const slackDestination = roomSlackDestination(room)
   const allRooms = useRooms((s) => s.rooms)
+  const relayCaps = resolveRoomRelayCaps(room)
+  const relayCapsOn = relayCapsEnabled(room)
+  const relayHops = room.relayChain?.hops ?? 0
   const [tab, setTab] = useState<RoomTab>('overview')
   const [editing, setEditing] = useState(false)
   const [avatarEditorOpen, setAvatarEditorOpen] = useState(false)
@@ -116,6 +145,7 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
     () => new Map(taskSnapshot.members.map((m) => [m.botId, m])),
     [taskSnapshot]
   )
+  const roomPaused = (Boolean(relayPause) || userPaused) && !speaker
 
   return (
     <>
@@ -274,6 +304,75 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                   </div>
                   <RoomHourlyCapSetting room={room} />
                   <RoomBudgetSettings room={room} />
+
+                  {room.mode === 'auto' && (
+                    <div
+                      data-testid="room-relay-caps"
+                      className="flex flex-col gap-2 rounded-lg border border-line bg-surface/60 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] font-medium text-ink-secondary">
+                          {t('Relay loop prevention')}
+                        </span>
+                        <span className="flex items-center gap-2">
+                          {relayCapsOn && (relayHops > 0 || relayPause?.reason) && (
+                            <span
+                              data-testid="room-inspector-relay-hops"
+                              className="text-[10.5px] text-ink-muted tabular-nums"
+                            >
+                              {t('Relay {hops}/{max}', { hops: relayHops, max: relayCaps.maxRelayHops })}
+                            </span>
+                          )}
+                          {/* GOXF: off by default (the auto-chat limit card already stops long relays); on = upstream #339 caps. */}
+                          <SwitchPill
+                            size="sm"
+                            checked={relayCapsOn}
+                            onCheckedChange={(on) => setRoomRelayCapsEnabled(room.id, on)}
+                            aria-label={desktopCopy('启用接力防循环', 'Enable relay loop prevention')}
+                          />
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-[15px] text-ink-muted">
+                        {relayCapsOn
+                          ? t('Pause autonomous handoffs before bots get stuck in a loop.')
+                          : desktopCopy('默认关闭：只按上面的单轮上限停下。打开后，接力跳数、每人次数、立即回传也会让本群暂停。',
+                            'Off by default: only the per-turn limit above stops a round. Turn on to also pause on relay hops, turns per member and hand-backs.')}
+                      </p>
+                      {relayCapsOn && (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] text-ink-secondary">{t('Max relay hops')}</span>
+                            <NumberStepper
+                              value={relayCaps.maxRelayHops}
+                              onChange={(maxRelayHops) => updateRoomConfig(room.id, { maxRelayHops })}
+                              min={MIN_MAX_RELAY_HOPS}
+                              max={MAX_MAX_RELAY_HOPS}
+                              aria-label={t('Max relay hops')}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] text-ink-secondary">{t('Max turns per member')}</span>
+                            <NumberStepper
+                              value={relayCaps.maxRevisitsPerMember}
+                              onChange={(maxRevisitsPerMember) => updateRoomConfig(room.id, { maxRevisitsPerMember })}
+                              min={MIN_MAX_REVISITS_PER_MEMBER}
+                              max={MAX_MAX_REVISITS_PER_MEMBER}
+                              aria-label={t('Max turns per member')}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] text-ink-secondary">{t('Allow relay return')}</span>
+                            <SwitchPill
+                              size="sm"
+                              checked={relayCaps.allowRelayReturn}
+                              onCheckedChange={(allowRelayReturn) => updateRoomConfig(room.id, { allowRelayReturn })}
+                              aria-label={t('Allow relay return')}
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               </Section>
 
@@ -317,6 +416,15 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                     // GOXF #66: 有建议的失败替换状态行（效果图 v39-room-failure）；成员在答时照常显示状态。
                     const failure = lastFailures[m.botId]
                     const failureShown = Boolean(failure && !isSpeaking && failureAdvice(failure.kind))
+                    const isQueuedNext =
+                      memberTaskStatus?.state === 'waiting' ||
+                      Boolean(relayPause?.pending.some((pending) => pending.botId === m.botId))
+                    const avatarState = roomMemberAvatarState({
+                      isSpeaker: isSpeaking,
+                      hasLiveReply: speakerHasLiveReply,
+                      isQueuedNext,
+                      roomPaused
+                    })
                     const cannotRemove = isGlobalAdmin(room) || room.members.length <= 1
                     const eligibleTargets = otherRooms.filter(
                       (r) =>
@@ -343,18 +451,30 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
                         )}
                       >
                         <div className={cn('flex gap-2.5', failureShown ? 'items-start' : 'items-center')}>
-                          <BotAvatar
-                            emoji={bot?.emoji ?? '🤖'}
-                            seed={bot?.id ?? m.botId}
-                            avatar={bot?.avatar}
-                            avatarShape={bot?.avatarShape}
-                            avatarColor={bot?.avatarColor}
-                            platformId={m.platform}
-                            status={status}
-                            isWorking={isSpeaking}
-                            size="xs"
-                            ringClassName="ring-main"
-                          />
+                          <span
+                            className="relative inline-flex shrink-0"
+                            data-member-avatar-state={avatarState}
+                          >
+                            <AgentAvatar
+                              botId={m.botId}
+                              name={m.name}
+                              avatar={bot?.avatar}
+                              platformId={m.platform}
+                              state={avatarState}
+                              animate={avatarState !== 'idle' && avatarState !== 'sleep'}
+                              size={24}
+                              ringClassName="ring-main"
+                            />
+                            {status !== 'online' && (
+                              <StatusDot
+                                status={status}
+                                className={cn(
+                                  'absolute -top-0.5 -left-0.5 size-2 ring-[1.5px] ring-main',
+                                  status === 'busy' && 'animate-pulse'
+                                )}
+                              />
+                            )}
+                          </span>
                           <div className="min-w-0 flex-1">
                             <div className="flex min-w-0 items-center gap-1.5">
                               <p className="truncate text-[13px] font-medium text-ink" title={m.name}>{m.name}</p>
@@ -568,12 +688,27 @@ export function RoomInspectorPanel({ room }: { room: CollabRoom }) {
           )}
 
           {tab === 'workspace' && (
+            <ProjectAttachPanel
+              className="mb-4"
+              target={roomProjectTarget(room, binding)}
+              access={[...new Set(room.members.map((m) => projectAccessFor(m.platform, 'room')))]}
+              onAttach={(reference) =>
+                window.dispatchEvent(
+                  new CustomEvent('botark:room-append-draft', {
+                    detail: { roomId: room.id, reference }
+                  })
+                )
+              }
+            />
+          )}
+          {tab === 'workspace' && (
             <WorkspaceTools
               scope={room.id}
               recipient={roomRecipient(room, slackDestination ? `Slack ${slackDestination.channel}` : audience)}
               hermesAccount={hermesAccount}
               roomTitle={room.title}
               variant="inspector"
+              external={Boolean(room.slackChannel || slackDestination || audience)}
               append={(reference) =>
                 window.dispatchEvent(
                   new CustomEvent('botark:room-append-draft', {

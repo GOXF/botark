@@ -15,6 +15,8 @@ import { cn } from '@/lib/cn'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useBotStore } from '@/store/botStore'
 import { WorkspaceNavButton } from '@/components/sidebar/WorkspaceNavButton'
+import { ProjectsNavButton } from '@/projects/ProjectsNavButton'
+import { LiveRunsNavButton } from '@/components/sidebar/LiveRunsNavButton'
 import { defaultSettingsTabForPlatform } from '@/components/settings/settingsTabs'
 import { BotList } from './BotList'
 import { usePanes } from '@/store/paneStore'
@@ -67,6 +69,8 @@ export function Sidebar({ onAddBot }: SidebarProps) {
         <div className="drag-region h-[42px] w-full shrink-0" />
         <div className="flex min-h-0 w-full flex-1 flex-col items-center px-1.5 pt-1 pb-2">
           <WorkspaceNavButton compact />
+          <ProjectsNavButton compact />
+          <LiveRunsNavButton compact />
           {/* GOXF scopes; upstream PeerSync DMs sit with the conversations; group chats, local rooms and
               PeerSync group rooms (upstream #265 lists those in the bot sections) sit under 协作. */}
           {scope === 'collab'
@@ -152,6 +156,8 @@ export function Sidebar({ onAddBot }: SidebarProps) {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pt-0.5 pb-2">
         <WorkspaceNavButton />
+        <ProjectsNavButton />
+        <LiveRunsNavButton />
         {/* GOXF: 会话 = conversations only (plus upstream PeerSync DMs); 协作 = groups only: platform group chats (#230),
             local group rooms and PeerSync group rooms (upstream #265 puts the last two in the bot sections). */}
         {scope === 'collab'

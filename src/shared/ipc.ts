@@ -568,6 +568,9 @@ export const UPDATE_CHANNELS = {
   check: 'bothub:update:check',
   install: 'bothub:update:install',
   version: 'bothub:update:version',
+  openPrompt: 'bothub:update:open-prompt',
+  getAutoCheck: 'bothub:update:get-auto-check',
+  setAutoCheck: 'bothub:update:set-auto-check',
   event: 'bothub:update:event'
 } as const
 
@@ -1592,8 +1595,25 @@ export type OrcaRpcRequest =
       text: string
       /** Seconds to wait for the turn via `orca agent wait` (CLI caps at 600). */
       waitTimeoutSeconds?: number
+      /**
+       * Collaboration-room send: `chatId` names the member's dedicated room
+       * chat and is strictly validated (open, non-Home) before sending —
+       * Home is never resolved for room traffic.
+       */
+      roomChat?: boolean
+      chatId?: string
     }
   | { accountId: string; op: 'stopRun'; requestId?: string }
+  | {
+      accountId: string
+      op: 'ensureRoomChat'
+      /** Existing dedicated chat id to validate/repair; absent = create one. */
+      chatId?: string
+      /** Cancellation id for `stopRun`; generated when absent. */
+      requestId?: string
+      /** Optional retry scope (e.g. room id) so a failed post-create check reuses only this scope's chat. */
+      scope?: string
+    }
 
 export type OrcaRpcResponse =
   | { ok: true; data: unknown }
@@ -2459,6 +2479,8 @@ export type GeminiWebRpcResponse =
   | { ok: true; status: number; data: unknown }
   | { ok: false; status: number; message: string }
 
+export type GeminiWebRichWidgetView = import('./gemini').GeminiSearchWidget | MuseRichWidgetView
+
 export type GeminiWebMainEvent =
   | {
       type: 'login'
@@ -2493,7 +2515,7 @@ export type GeminiWebMainEvent =
       thought?: string
       tools?: MuseToolCallView[]
       media?: MuseMediaPartView[]
-      richWidgets?: import('./gemini').GeminiSearchWidget[]
+      richWidgets?: GeminiWebRichWidgetView[]
     }
   | {
       type: 'activity'

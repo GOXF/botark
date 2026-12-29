@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -49,6 +51,16 @@ import com.qybaihe.botark.model.PendingApprovalItem
 import com.qybaihe.botark.model.ReplyDraft
 import com.qybaihe.botark.model.SyncedBot
 import com.qybaihe.botark.model.SyncedMessage
+import com.qybaihe.botark.model.SyncedPromptTemplate
+import com.qybaihe.botark.model.TranscriptExportApiResponse
+import com.qybaihe.botark.model.filterPromptTemplates
+import com.qybaihe.botark.model.parseSlashQuery
+import com.qybaihe.botark.service.TranscriptShare
+import com.qybaihe.botark.ui.components.PendingTemplateFill
+import com.qybaihe.botark.ui.components.PromptTemplateFillDialog
+import com.qybaihe.botark.ui.components.PromptTemplateSlashPopup
+import com.qybaihe.botark.ui.components.buildTemplateInsertion
+import com.qybaihe.botark.ui.components.resolveTemplateVariables
 import com.qybaihe.botark.model.findHits
 import com.qybaihe.botark.model.menuActions
 import com.qybaihe.botark.model.shouldFold
@@ -93,7 +105,9 @@ fun ChatScreen(
     canRecall: (SyncedMessage) -> Boolean = { false },
     onRecall: (SyncedBot, SyncedMessage) -> Unit = { _, _ -> },
     /** #94 past sessions + option buttons; null: not wired (previews). */
-    sessions: SessionsController? = null
+    sessions: SessionsController? = null,
+    /** Upstream #311: desktop transcript export (botId, "md"/"json", result). */
+    onExportTranscript: (String, String, (Result<TranscriptExportApiResponse>) -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val palette = ArkColors.current
     val context = LocalContext.current
@@ -113,11 +127,18 @@ fun ChatScreen(
     val isTyping = state.typingByBotId[bot.id] == true
     val canSend = state.canSend(bot)
     val canAttach = state.connectionState.isDesktopReachable
+    // Upstream #311: transcript export comes from the desktop (not standalone / direct bots).
+    val isDesktopBot = !bot.isStandaloneWeb && !bot.id.startsWith("bot_and_") && state.directCredential(bot) == null
+    val canExport = isDesktopBot && state.connectionState.isDesktopReachable
     val botStatus = state.status(bot)
-    var draft by remember(botId) { mutableStateOf("") }
+    // TextFieldValue (upstream #311) so the slash template popup sees the caret and IME composition.
+    var draft by remember(botId) { mutableStateOf(TextFieldValue("")) }
     var pendingAttachments by remember(botId) { mutableStateOf<List<MobileOutboundAttachment>>(emptyList()) }
+    var pendingTemplateFill by remember(botId) { mutableStateOf<PendingTemplateFill?>(null) }
     // #93 draft kept per conversation, long-message fold, in-chat search, export.
-    val restoredAt = rememberDraftKeeper(botId, draft, pendingAttachments) { draft = it.text; pendingAttachments = it.attachments }
+    val restoredAt = rememberDraftKeeper(botId, draft.text, pendingAttachments) {
+        draft = TextFieldValue(it.text, TextRange(it.text.length)); pendingAttachments = it.attachments
+    }
     var expanded by remember(botId) { mutableStateOf(emptySet<String>()) }
     var searching by remember(botId) { mutableStateOf(false) }
     var query by remember(botId) { mutableStateOf("") }
@@ -142,6 +163,55 @@ fun ChatScreen(
     }
     val whoFor: (SyncedMessage) -> String = { m -> quoteAuthor(messages, m.replyToId, bot.name) }
 
+    // Upstream #311 prompt templates. IME composition safe: never open or filter the slash popup while a
+    // CJK composition is active.
+    val slashQuery = remember(draft, canSend) {
+        if (!canSend || draft.composition != null || !draft.selection.collapsed) {
+            null
+        } else {
+            parseSlashQuery(draft.text, draft.selection.start)
+        }
+    }
+    val templateMatches = remember(slashQuery, state.promptTemplates) {
+        val query = slashQuery ?: return@remember emptyList()
+        filterPromptTemplates(state.promptTemplates, query.query, limit = 6)
+    }
+    val insertTemplate: (SyncedPromptTemplate, Map<String, String>) -> Unit = { template, values ->
+        val slash = slashQuery
+        if (slash != null) {
+            val insertion = buildTemplateInsertion(context, template, slash, draft.text, values, bot.name)
+            draft = TextFieldValue(text = insertion.text, selection = TextRange(insertion.caret))
+        }
+    }
+
+    // Upstream #311 desktop export (Markdown / JSON → system share, or copy as Markdown); GOXF shows the
+    // outcome with its pill toast instead of a snackbar.
+    val handleDesktopExport: (String, Boolean) -> Unit = { format, copyOnly ->
+        onExportTranscript(bot.id, format) { result ->
+            result.onSuccess { export ->
+                if (copyOnly) {
+                    TranscriptShare.copyToClipboard(context, bot.name, export.content)
+                    toast = if (export.truncated) tr("已复制 Markdown（内容已截断）") else tr("已复制 Markdown")
+                } else {
+                    scope.launch {
+                        val file = withContext(Dispatchers.IO) {
+                            runCatching { TranscriptShare.writeExportFile(context, export, bot.id) }
+                        }
+                        file.onSuccess { f ->
+                            runCatching { TranscriptShare.shareExportFile(context, f, export.mimeType) }
+                                .onFailure { toast = tr("无法打开系统分享面板") }
+                            if (export.truncated) toast = tr("内容较长，已截断导出")
+                        }.onFailure {
+                            toast = tr("导出对话失败")
+                        }
+                    }
+                }
+            }.onFailure { err ->
+                toast = err.message ?: tr("导出对话失败")
+            }
+        }
+    }
+
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         attachError = null
@@ -158,7 +228,9 @@ fun ChatScreen(
     ) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (!spoken.isNullOrEmpty()) {
-            draft = if (draft.isBlank()) spoken else draft.trimEnd() + " " + spoken
+            val current = draft.text
+            val next = if (current.isBlank()) spoken else current.trimEnd() + " " + spoken
+            draft = TextFieldValue(text = next, selection = TextRange(next.length))
         }
     }
 
@@ -235,7 +307,10 @@ fun ChatScreen(
                 bot = bot, status = botStatus, transportLabel = state.shortTransportLabel(bot), canSend = canSend,
                 onBack = onBack, onNewSession = { onNewSession(bot) },
                 onSearch = { searching = true }, onExport = { exportOpen = true },
-                sessionTitle = sv?.title, onOpenSessions = if (sv?.supported == true) ({ sheetOpen = true }) else null
+                sessionTitle = sv?.title, onOpenSessions = if (sv?.supported == true) ({ sheetOpen = true }) else null,
+                onDesktopExport = if (isDesktopBot) handleDesktopExport else null,
+                desktopExportEnabled = canExport,
+                desktopExportBusy = state.exportingTranscript
             )
         }
 
@@ -335,10 +410,34 @@ fun ChatScreen(
         }
         DraftRestoredHint(restoredAt)
         val past = sv?.viewing
+        if (past == null && slashQuery != null && templateMatches.isNotEmpty()) {
+            val slash = slashQuery
+            PromptTemplateSlashPopup(
+                templates = templateMatches,
+                onPick = { template ->
+                    val variables = resolveTemplateVariables(template)
+                    if (variables.isEmpty()) {
+                        insertTemplate(template, emptyMap())
+                    } else {
+                        pendingTemplateFill = PendingTemplateFill(
+                            template = template,
+                            slash = slash,
+                            baseText = draft.text,
+                            variables = variables
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 4.dp)
+            )
+        }
         if (past != null) PastSessionBar(past.title) { sessions?.leave(bot.id) } else ChatComposer(
             bot = bot,
-            draft = draft,
-            onDraftChange = { draft = it },
+            draft = draft.text,
+            onDraftChange = { draft = TextFieldValue(it, TextRange(it.length)) },
+            draftValue = draft,
+            onDraftValueChange = { draft = it },
             canSend = canSend,
             canAttach = canAttach,
             isTyping = isTyping,
@@ -361,10 +460,10 @@ fun ChatScreen(
             },
             onStop = { onStop(bot) },
             onSend = {
-                val t = draft.trim()
+                val t = draft.text.trim()
                 val atts = pendingAttachments
                 val quote = reply
-                draft = ""
+                draft = TextFieldValue("")
                 pendingAttachments = emptyList()
                 reply = null
                 attachError = null
@@ -377,6 +476,24 @@ fun ChatScreen(
                     putExtra(RecognizerIntent.EXTRA_PROMPT, tr("语音输入"))
                 }
                 runCatching { voiceLauncher.launch(intent) }.onFailure { attachError = it.message }
+            }
+        )
+    }
+
+    pendingTemplateFill?.let { fill ->
+        PromptTemplateFillDialog(
+            template = fill.template,
+            variables = fill.variables,
+            onDismiss = { pendingTemplateFill = null },
+            onInsert = { values ->
+                pendingTemplateFill = null
+                // Only insert if the draft has not changed while the fill dialog was open.
+                if (draft.text == fill.baseText) {
+                    val insertion = buildTemplateInsertion(
+                        context, fill.template, fill.slash, fill.baseText, values, bot.name
+                    )
+                    draft = TextFieldValue(text = insertion.text, selection = TextRange(insertion.caret))
+                }
             }
         )
     }
@@ -401,7 +518,7 @@ fun ChatScreen(
                     MessageAction.RESEND -> onResend(bot, m)
                     MessageAction.RECALL -> {
                         onRecall(bot, m)
-                        draft = m.text
+                        draft = TextFieldValue(m.text, TextRange(m.text.length))
                     }
                 }
             }

@@ -100,18 +100,23 @@ export function hideToTray(win: BrowserWindow, getWin: () => BrowserWindow | nul
     return true
   }
   win.hide()
-  if (!hintShown) {
-    hintShown = true
-    save()
-    try {
-      if (Notification.isSupported()) {
-        new Notification({ title: 'BotArk 还在托盘里运行', body: '右键托盘图标选「退出 BotArk」才会真正退出，可在设置里改。' }).show()
-      }
-    } catch {
-      /* hint only */
-    }
-  }
+  noteClosedToTray()
   return true
+}
+
+/** First close-to-tray only: tell the user BotArk is still running (also used when the upstream #324 tray icon hides the window). */
+export function noteClosedToTray(): void {
+  load()
+  if (hintShown) return
+  hintShown = true
+  save()
+  try {
+    if (Notification.isSupported()) {
+      new Notification({ title: 'BotArk 还在托盘里运行', body: '右键托盘图标选「退出 BotArk」才会真正退出，可在设置里改。' }).show()
+    }
+  } catch {
+    /* hint only */
+  }
 }
 
 /** Create the tray at startup when the setting is on, so the icon is there before the first close. */

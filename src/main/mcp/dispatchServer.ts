@@ -8,11 +8,22 @@ import type {
   DispatchGrokAgentOption,
   DispatchOperationCategory,
   DispatchPolicyMode,
+  DispatchRoomMessagesSnapshot,
+  DispatchRoomSnapshot,
   DispatchTokenKind
 } from '@shared/dispatchMcp'
 import { MINI_APP_UNTRUSTED_NOTICE, type MiniAppSummaryView } from '@shared/miniApps'
 import type { MiniAppToolResponse } from '../miniapps/service'
 import type { MiniAppSubmissionInput } from '../miniapps/store'
+import { isLoopbackOrTailscaleAddress, isTailscaleAddress } from '../mobileSync/mobileSyncBindPolicy'
+import {
+  ActiveRunsRegistry,
+  isRoomVisibleToScope,
+  isRunInScope,
+  isValidActiveRunId,
+  type ActiveRunRecord,
+  type DispatchRoomScopeTarget
+} from './activeRuns'
 import type { DispatchApprovalRequest, DispatchApprovalResolution } from './dispatchApprovals'
 import type { DispatchAuditInput } from './dispatchAuditLog'
 import {
@@ -21,6 +32,17 @@ import {
   isHardDeniedDispatchCategory
 } from './dispatchPolicy'
 import { DispatchTaskRegistry } from './dispatchRegistry'
+import {
+  buildRoomMessagesPage,
+  clampRoomMessagesLimit,
+  DISPATCH_ROOM_MESSAGES_DEFAULT_LIMIT,
+  DISPATCH_ROOM_MESSAGES_MAX_LIMIT,
+  DISPATCH_ROOM_SCAN_LIMIT,
+  DISPATCH_ROOMS_UNTRUSTED_NOTICE,
+  isValidDispatchRoomId,
+  normalizeRoomMessagesBefore,
+  toPublicRoomView
+} from './dispatchRooms'
 import { sharedMcpJsonSchemaValidator } from './mcpValidator'
 import { answerProbe } from '../publicAddress/probe'
 
@@ -31,7 +53,7 @@ export const DISPATCH_DEFAULT_WAIT_MS = 90_000
 export const DISPATCH_MAX_WAIT_MS = 120_000
 export const DISPATCH_CONFIRM_TIMEOUT_MS = 60_000
 
-const DISPATCH_SERVER_INFO = { name: 'botark-dispatch', version: '1.2.0' } as const
+const DISPATCH_SERVER_INFO = { name: 'botark-dispatch', version: '1.3.0' } as const
 const DISPATCH_TOOLS: Tool[] = [
   {
     name: 'list_agents',
@@ -119,6 +141,56 @@ const DISPATCH_TOOLS: Tool[] = [
       required: ['app_id', 'input'],
       additionalProperties: false
     }
+  },
+  {
+    name: 'list_rooms',
+    description:
+      'List local BotArk collaboration rooms visible to this token. A room is visible only when every bot member ' +
+      'is inside this token\'s allowed agents. Returns { rooms: [{ roomId, name, mode, memberCount, members: [{ botId, name, platformId, online }], messageCount, lastActivityAt?, activeRunId? }], notice }.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'get_room_messages',
+    description:
+      'Read recent messages of an in-scope local collaboration room (newest page by default; pass `before` with a message id to page backwards). ' +
+      'Returns { room_id, messages: [{ id, author, role, createdAt?, text }], has_more, next_before?, truncated, notice }. ' +
+      'Tool, secret-request, vault, and notice rows are excluded; secrets and inline files are redacted.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        room_id: { type: 'string', description: 'The roomId returned by list_rooms.' },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: DISPATCH_ROOM_MESSAGES_MAX_LIMIT,
+          description: `Maximum messages to return (default ${DISPATCH_ROOM_MESSAGES_DEFAULT_LIMIT}, max ${DISPATCH_ROOM_MESSAGES_MAX_LIMIT}).`
+        },
+        before: { type: 'string', description: 'Optional message id cursor; returns messages older than this id.' }
+      },
+      required: ['room_id'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'list_active_runs',
+    description:
+      'List in-flight BotArk bot requests and room turns within this token\'s scope. ' +
+      'Returns { runs: [{ runId, kind, botId, botName, platformId, roomId?, phase, startedAt, lastActivityAt, elapsedMs, idleMs, stuck, lastSummary }], stuck_threshold_ms, notice }.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  {
+    name: 'stop_run',
+    description:
+      'Stop an in-flight bot request or room turn by `runId` (from list_active_runs). Requires the "manage" category policy ' +
+      '(Deny by default in BotArk settings). Returns { ok, run_id, stopped, message }.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run_id: { type: 'string', description: 'The runId returned by list_active_runs.' }
+      },
+      required: ['run_id'],
+      additionalProperties: false
+    }
   }
 ]
 
@@ -200,10 +272,32 @@ export interface DispatchServerDeps {
         errorCategory: string
       }
   getMiniAppName?: (appId: string) => string | undefined
+  /** Live runs registry (#219 Phase 3). Defaults to a fresh in-memory registry. */
+  activeRuns?: ActiveRunsRegistry
+  /** Snapshot of local collaboration rooms (excluding PeerSync multi-owner rooms). */
+  listRooms?: () => Promise<DispatchRoomSnapshot[]>
+  /**
+   * Raw room-message window ending just before `before` (or the tail).
+   * `null` = room not found; `undefined` = renderer unavailable.
+   */
+  getRoomMessages?: (
+    roomId: string,
+    opts: { limit: number; before?: string }
+  ) => Promise<DispatchRoomMessagesSnapshot | null | undefined>
+  /** Abort a renderer-owned run (room turn or direct bot send). Main-owned delegated tasks abort locally. */
+  stopRun?: (run: ActiveRunRecord) => Promise<{ ok: boolean; stopped: boolean; message?: string }>
   /** Listener host (defaults to loopback `127.0.0.1`). */
   host?: string
   /** Listener port (`0` picks an ephemeral free port; GOXF #122 custom reverse proxies pin it). */
   port?: number
+  /**
+   * Defense-in-depth peer gate applied strictly to `req.socket.remoteAddress` (never client headers).
+   * `'tailscale'` requires `host` to be a strict `100.64.0.0/10` Tailscale IPv4 and rejects any peer
+   * outside loopback (`127.0.0.0/8`, `::1`) and Tailscale ranges with HTTP 403.
+   */
+  remoteAddressPolicy?: DispatchRemoteAddressPolicy
+  /** When binding a non-loopback host (Tailscale mode), also listen on `127.0.0.1:<samePort>` for local clients and `tailscale serve`. */
+  alsoListenLoopback?: boolean
   onActivity?: () => void
   /** GOXF #122：路径密钥的 SHA-256；设了就接受 /mcp/<key>（给只能「不认证」的 ChatGPT / Dot 用）。 */
   getPathKeyHash?: () => string | undefined
@@ -220,8 +314,28 @@ export interface DispatchMcpHandler {
   abortToken(credentialKey: string): void
   isCredentialRevoked(credentialKey: string): boolean
   readonly inFlightCount: number
+  /** Abort a main-process-owned delegated run by `runId` (upstream #303 stop_run / Live Runs panel). */
+  stopLocalRun(runId: string): boolean
   /** Marks the handler closed (pending approvals fail as `server_closed`) and aborts in-flight work. */
   close(): void
+}
+
+export type DispatchRemoteAddressPolicy = 'default' | 'tailscale'
+
+/**
+ * Defense-in-depth peer classifier applied strictly to `req.socket.remoteAddress`.
+ * Never reads `X-Forwarded-For` or any other client-supplied header.
+ */
+export function isDispatchRemoteAddressAllowed(
+  remoteAddress: string | null | undefined,
+  policy: DispatchRemoteAddressPolicy = 'default'
+): boolean {
+  if (policy !== 'tailscale') return true
+  return isLoopbackOrTailscaleAddress(remoteAddress)
+}
+
+function isStrictTailscaleIpv4(host: string): boolean {
+  return Boolean(host) && !host.includes(':') && !host.includes('[') && isTailscaleAddress(host)
 }
 
 export interface RunningDispatchServer {
@@ -229,9 +343,16 @@ export interface RunningDispatchServer {
   readonly mcpUrl: string
   readonly healthUrl: string
   readonly port: number
+  /** Direct tailnet MCP URL (`http://<tailscaleIpv4>:<port>/mcp`) when bound in Tailscale mode. */
+  readonly tailscaleMcpUrl?: string
   /** Immediately aborts all in-flight executions started by `credentialKey` (SHA-256 hash or token id) and marks it revoked for this server lifetime. */
   abortToken(credentialKey: string): void
   isCredentialRevoked(credentialKey: string): boolean
+  /**
+   * Abort a main-process-owned delegated run by `runId` and drop it from the Active Runs Registry.
+   * Shared by the MCP `stop_run` tool and the local desktop Live Runs panel; returns false when unknown.
+   */
+  stopLocalRun(runId: string): boolean
   close(): Promise<void>
 }
 
@@ -340,9 +461,22 @@ function writeJson(res: ServerResponse, status: number, body: unknown, headers: 
 
 export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpHandler {
   const registry = deps.registry ?? new DispatchTaskRegistry()
+  const activeRuns = deps.activeRuns ?? new ActiveRunsRegistry()
+  /** Main-process-owned delegated runs that `stop_run` can abort directly without a renderer round-trip. */
+  const localRunAborts = new Map<string, { controller: AbortController; stoppedByUser: boolean }>()
+  const stopLocalRun = (runId: string): boolean => {
+    const localRun = localRunAborts.get(runId)
+    if (!localRun) return false
+    localRun.stoppedByUser = true
+    localRun.controller.abort()
+    localRunAborts.delete(runId)
+    activeRuns.end(runId)
+    return true
+  }
   const maxWaitMs = deps.maxWaitMs ?? DISPATCH_MAX_WAIT_MS
   const defaultWaitMs = Math.min(maxWaitMs, deps.defaultWaitMs ?? DISPATCH_DEFAULT_WAIT_MS)
   const confirmTimeoutMs = deps.confirmTimeoutMs ?? DISPATCH_CONFIRM_TIMEOUT_MS
+  const remoteAddressPolicy: DispatchRemoteAddressPolicy = deps.remoteAddressPolicy ?? 'default'
   const startedAtMs = Date.now()
   const inFlight = new Map<string, AbortController>()
   const inFlightByCredential = new Map<string, Set<AbortController>>()
@@ -403,6 +537,34 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
     } catch {
       /* auditing must never crash the connector */
     }
+  }
+
+  const listRoomsSafe = async (): Promise<DispatchRoomSnapshot[]> => {
+    if (!deps.listRooms) return []
+    try {
+      return await deps.listRooms()
+    } catch {
+      return []
+    }
+  }
+
+  const roomLookupFrom = (
+    rooms: readonly DispatchRoomSnapshot[]
+  ): ((roomId: string) => DispatchRoomScopeTarget | undefined) => {
+    const byId = new Map(rooms.map((room) => [room.roomId, room]))
+    return (roomId: string) => byId.get(roomId)
+  }
+
+  /** Resolve a run and verify it is inside `scopeTargets`; used both pre-flight and post-approval. */
+  const resolveStoppableRun = async (
+    runId: string,
+    scopeTargets: readonly DispatchAgentTarget[]
+  ): Promise<{ ok: true; record: ActiveRunRecord } | { ok: false; errorCategory: 'not_found' | 'out_of_scope' }> => {
+    const record = activeRuns.getRecord(runId)
+    if (!record) return { ok: false, errorCategory: 'not_found' }
+    const lookup = record.kind === 'room' ? roomLookupFrom(await listRoomsSafe()) : undefined
+    if (!isRunInScope(record, scopeTargets, lookup)) return { ok: false, errorCategory: 'out_of_scope' }
+    return { ok: true, record }
   }
 
   const confirmViaLegacyDialog = async (agentName: string, task: string): Promise<'approved' | 'denied'> => {
@@ -650,8 +812,8 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
       }
 
       let decision: 'allow' | 'approved' = 'allow'
+      let agentName = target.agentId
       if (policy === 'ask') {
-        let agentName = target.agentId
         let accountLabel: string | undefined
         try {
           const [matched] = await deps.listAgents([target])
@@ -707,8 +869,25 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
       const callerCredKey = credentialKey(caller)
       const record = registry.create(target, undefined, callerCredKey)
       const taskId = record.taskId
+      const runId = `dispatch:${taskId}`
       const controller = new AbortController()
       inFlight.set(taskId, controller)
+      const localRun = { controller, stoppedByUser: false }
+      localRunAborts.set(runId, localRun)
+      activeRuns.upsert(
+        {
+          runId,
+          kind: 'bot',
+          botId: target.agentId,
+          botName: agentName,
+          platformId: 'grok',
+          accountId: target.accountId,
+          agentId: target.agentId,
+          phase: 'connecting',
+          lastSummary: 'Delegated task'
+        },
+        { source: 'main' }
+      )
       let tokenControllers = inFlightByCredential.get(callerCredKey)
       if (!tokenControllers) {
         tokenControllers = new Set()
@@ -735,6 +914,10 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
             registry.fail(taskId, 'Access token was revoked before completion.')
             return
           }
+          if (localRun.stoppedByUser) {
+            registry.fail(taskId, 'Task was stopped before completion.')
+            return
+          }
           if (controller.signal.aborted || closed) {
             registry.fail(taskId, 'Task was aborted before completion.')
             return
@@ -744,16 +927,20 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
         .catch((error: unknown) => {
           const message = isCallerRevoked(caller)
             ? 'Access token was revoked.'
-            : controller.signal.aborted
-              ? 'Timed out waiting for the Grok agent reply.'
-              : error instanceof Error
-                ? error.message
-                : String(error)
+            : localRun.stoppedByUser
+              ? 'Task was stopped.'
+              : controller.signal.aborted
+                ? 'Timed out waiting for the Grok agent reply.'
+                : error instanceof Error
+                  ? error.message
+                  : String(error)
           registry.fail(taskId, message)
         })
         .finally(() => {
           clearTimeout(timeout)
           inFlight.delete(taskId)
+          localRunAborts.delete(runId)
+          activeRuns.end(runId)
           tokenControllers.delete(controller)
           if (tokenControllers.size === 0) inFlightByCredential.delete(callerCredKey)
           tokenRevListeners.delete(notifyRevoked)
@@ -796,7 +983,7 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
         decision,
         outcome: view.status === 'failed' ? 'error' : view.status === 'running' ? 'pending' : 'ok',
         ...(view.status === 'failed'
-          ? { errorCategory: controller.signal.aborted ? 'timeout' : 'execution_failed' }
+          ? { errorCategory: localRun.stoppedByUser ? 'stopped' : controller.signal.aborted ? 'timeout' : 'execution_failed' }
           : {})
       })
       return jsonResult(view)
@@ -1000,6 +1187,286 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
       }
     }
 
+    if (name === 'list_rooms') {
+      let decision: 'allow' | 'approved' = 'allow'
+      let scopeTargets = initialScope
+      if (policy === 'ask') {
+        const gate = await gateApproval({
+          agentName: 'Collaboration rooms',
+          summary: 'List local BotArk collaboration rooms within this token\'s scope.'
+        })
+        if (!gate.ok) return gate.response
+        decision = gate.decision
+        scopeTargets = gate.scope
+      }
+      const rooms = await listRoomsSafe()
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      const visibleRooms = rooms.filter((room) => isRoomVisibleToScope(room, scopeTargets))
+      const visibleIds = new Set(visibleRooms.map((room) => room.roomId))
+      const activeRunByRoom = new Map<string, string>()
+      for (const run of activeRuns.listRecords()) {
+        if (run.kind !== 'room' || !run.roomId || !visibleIds.has(run.roomId)) continue
+        if (!activeRunByRoom.has(run.roomId)) activeRunByRoom.set(run.roomId, run.runId)
+      }
+      const views = visibleRooms.map((room) => toPublicRoomView(room, activeRunByRoom.get(room.roomId)))
+      deps.onActivity?.()
+      emitAudit({ ...auditBase, summary: `Listed ${views.length} in-scope room(s)`, decision, outcome: 'ok' })
+      return jsonResult({ rooms: views, notice: DISPATCH_ROOMS_UNTRUSTED_NOTICE })
+    }
+
+    if (name === 'get_room_messages') {
+      const rawRoomId = typeof args['room_id'] === 'string' ? args['room_id'].trim() : ''
+      if (!isValidDispatchRoomId(rawRoomId)) {
+        emitAudit({ ...auditBase, decision: 'allow', outcome: 'error', errorCategory: 'invalid_request' })
+        return jsonResult({ error: 'invalid_room_id', message: 'room_id must be a non-empty string.' }, true)
+      }
+      const roomId = rawRoomId
+      const limit = clampRoomMessagesLimit(args['limit'])
+      const before = normalizeRoomMessagesBefore(args['before'])
+      const roomNotFound = (): CallToolResult =>
+        jsonResult({ error: 'room_not_found', message: 'Room not found or outside this token\'s scope.' }, true)
+
+      const rooms = await listRoomsSafe()
+      const room = rooms.find((candidate) => candidate.roomId === roomId)
+      if (!room || !isRoomVisibleToScope(room, initialScope)) {
+        emitAudit({
+          ...auditBase,
+          target: roomId,
+          decision: room ? 'out_of_scope' : 'allow',
+          outcome: 'error',
+          errorCategory: room ? 'out_of_scope' : 'not_found'
+        })
+        return roomNotFound()
+      }
+
+      let decision: 'allow' | 'approved' = 'allow'
+      if (policy === 'ask') {
+        const gate = await gateApproval({
+          target: roomId,
+          agentName: room.name,
+          summary: `Read up to ${limit} recent message(s) from room "${room.name}".`
+        })
+        if (!gate.ok) return gate.response
+        decision = gate.decision
+        // Re-validate room existence & membership against the live scope after approval.
+        const latestRooms = await listRoomsSafe()
+        const latestRoom = latestRooms.find((candidate) => candidate.roomId === roomId)
+        if (!latestRoom || !isRoomVisibleToScope(latestRoom, gate.scope)) {
+          emitAudit({
+            ...auditBase,
+            target: roomId,
+            decision: 'out_of_scope',
+            outcome: 'error',
+            errorCategory: latestRoom ? 'out_of_scope' : 'not_found'
+          })
+          return roomNotFound()
+        }
+      }
+
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, target: roomId, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+
+      const snapshot = deps.getRoomMessages
+        ? await deps.getRoomMessages(roomId, { limit: DISPATCH_ROOM_SCAN_LIMIT, ...(before ? { before } : {}) })
+        : undefined
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, target: roomId, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      if (snapshot === undefined) {
+        emitAudit({ ...auditBase, target: roomId, decision, outcome: 'error', errorCategory: 'unavailable' })
+        return jsonResult(
+          { error: 'rooms_unavailable', message: 'Local rooms are unavailable (desktop window is not ready).' },
+          true
+        )
+      }
+      if (snapshot === null) {
+        emitAudit({ ...auditBase, target: roomId, decision, outcome: 'error', errorCategory: 'not_found' })
+        return roomNotFound()
+      }
+      const page = buildRoomMessagesPage(snapshot, { limit, ...(before ? { before } : {}) })
+      deps.onActivity?.()
+      emitAudit({
+        ...auditBase,
+        target: roomId,
+        summary: `Read ${page.messages.length} room message(s)`,
+        decision,
+        outcome: 'ok'
+      })
+      return jsonResult({
+        room_id: roomId,
+        messages: page.messages,
+        has_more: page.hasMore,
+        ...(page.nextBefore ? { next_before: page.nextBefore } : {}),
+        truncated: page.truncated,
+        notice: DISPATCH_ROOMS_UNTRUSTED_NOTICE
+      })
+    }
+
+    if (name === 'list_active_runs') {
+      let decision: 'allow' | 'approved' = 'allow'
+      let scopeTargets = initialScope
+      if (policy === 'ask') {
+        const gate = await gateApproval({
+          agentName: 'Active runs',
+          summary: 'List in-flight BotArk bot requests and room turns within this token\'s scope.'
+        })
+        if (!gate.ok) return gate.response
+        decision = gate.decision
+        scopeTargets = gate.scope
+      }
+      const records = activeRuns.listRecords()
+      const lookup = records.some((run) => run.kind === 'room')
+        ? roomLookupFrom(await listRoomsSafe())
+        : undefined
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      const views = records
+        .filter((record) => isRunInScope(record, scopeTargets, lookup))
+        .map((record) => activeRuns.toView(record))
+      deps.onActivity?.()
+      emitAudit({ ...auditBase, summary: `Listed ${views.length} in-scope active run(s)`, decision, outcome: 'ok' })
+      return jsonResult({
+        runs: views,
+        stuck_threshold_ms: activeRuns.thresholdMs,
+        notice: DISPATCH_ROOMS_UNTRUSTED_NOTICE
+      })
+    }
+
+    if (name === 'stop_run') {
+      if (closed) {
+        return jsonResult({ error: 'server_closed', message: 'The BotArk connector is stopped.' }, true)
+      }
+      const rawRunId = typeof args['run_id'] === 'string' ? args['run_id'].trim() : ''
+      if (!isValidActiveRunId(rawRunId)) {
+        emitAudit({ ...auditBase, decision: 'allow', outcome: 'error', errorCategory: 'invalid_request' })
+        return jsonResult({ error: 'invalid_run_id', message: 'run_id must be a non-empty string.' }, true)
+      }
+      const runId = rawRunId
+      const runNotFound = (): CallToolResult =>
+        jsonResult(
+          { error: 'run_not_found', message: 'Run not found, already finished, or outside this token\'s scope.' },
+          true
+        )
+
+      // Pre-flight token, existence, and scope check BEFORE opening any Decision Inbox approval card.
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, target: runId, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      const preflight = await resolveStoppableRun(runId, initialScope)
+      if (!preflight.ok) {
+        emitAudit({
+          ...auditBase,
+          target: runId,
+          decision: preflight.errorCategory === 'out_of_scope' ? 'out_of_scope' : 'allow',
+          outcome: 'error',
+          errorCategory: preflight.errorCategory
+        })
+        return runNotFound()
+      }
+
+      let decision: 'allow' | 'approved' = 'allow'
+      if (policy === 'ask') {
+        const gate = await gateApproval({
+          target: runId,
+          agentName: preflight.record.botName,
+          summary: `Stop active ${preflight.record.kind} run "${preflight.record.botName}" (${preflight.record.phase}).`
+        })
+        if (!gate.ok) return gate.response
+        decision = gate.decision
+      }
+
+      // Re-validate live token state, latest scope, and run existence/ownership after approval.
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({ ...auditBase, target: runId, decision: 'revoked', outcome: 'error', errorCategory: 'revoked' })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      const recheck = await resolveStoppableRun(runId, liveScopeFor(caller))
+      if (!recheck.ok) {
+        emitAudit({
+          ...auditBase,
+          target: runId,
+          decision: recheck.errorCategory === 'out_of_scope' ? 'out_of_scope' : decision,
+          outcome: 'error',
+          errorCategory: recheck.errorCategory
+        })
+        return runNotFound()
+      }
+      const record = recheck.record
+      const stopSummary = `Stop ${record.kind} run (${record.botName})`
+
+      if (stopLocalRun(runId)) {
+        deps.onActivity?.()
+        emitAudit({ ...auditBase, target: runId, summary: stopSummary, decision, outcome: 'ok' })
+        return jsonResult({ ok: true, run_id: runId, stopped: true, message: 'Delegated task stopped.' })
+      }
+
+      if (!deps.stopRun) {
+        emitAudit({
+          ...auditBase,
+          target: runId,
+          summary: stopSummary,
+          decision,
+          outcome: 'error',
+          errorCategory: 'unavailable'
+        })
+        return jsonResult({ error: 'stop_unavailable', message: 'Stopping this run is unavailable.' }, true)
+      }
+      const result = await deps.stopRun(record)
+      if (isCallerRevoked(caller)) {
+        onRevokedMidFlight()
+        emitAudit({
+          ...auditBase,
+          target: runId,
+          summary: stopSummary,
+          decision: 'revoked',
+          outcome: 'error',
+          errorCategory: 'revoked'
+        })
+        return jsonResult({ error: 'token_revoked', message: 'This access token was revoked.' }, true)
+      }
+      if (!result.ok) {
+        emitAudit({
+          ...auditBase,
+          target: runId,
+          summary: stopSummary,
+          decision,
+          outcome: 'error',
+          errorCategory: 'unavailable'
+        })
+        return jsonResult(
+          { error: 'stop_unavailable', message: result.message || 'Desktop renderer is unavailable.' },
+          true
+        )
+      }
+      if (result.stopped) activeRuns.end(runId)
+      deps.onActivity?.()
+      emitAudit({
+        ...auditBase,
+        target: runId,
+        summary: stopSummary,
+        decision,
+        outcome: result.stopped ? 'ok' : 'error',
+        ...(result.stopped ? {} : { errorCategory: 'not_found' })
+      })
+      if (!result.stopped) return runNotFound()
+      return jsonResult({ ok: true, run_id: runId, stopped: true, message: 'Run stopped.' })
+    }
+
     emitAudit({ ...auditBase, decision: 'denied', outcome: 'error', errorCategory: 'unknown_tool' })
     return jsonResult({ error: 'unknown_tool', message: `Unknown tool: ${name}` }, true)
   }
@@ -1017,6 +1484,11 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     {
+      // Defense in depth: gate strictly on the kernel-reported socket peer address (never X-Forwarded-For).
+      if (!isDispatchRemoteAddressAllowed(req.socket.remoteAddress, remoteAddressPolicy)) {
+        writeJson(res, 403, { error: 'forbidden' })
+        return
+      }
       if (answerProbe(req, res, deps.getProbeNonce?.())) return
       const pathname = (req.url ?? '/').split('?')[0]?.replace(/\/+$/, '') || '/'
       const clientAddress = normalizeClientAddress(req.socket.remoteAddress)
@@ -1207,6 +1679,7 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
   const abortAll = (): void => {
     for (const controller of inFlight.values()) controller.abort()
     inFlight.clear()
+    localRunAborts.clear()
     inFlightByCredential.clear()
     revocationListeners.clear()
   }
@@ -1214,6 +1687,7 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
   return {
     handle,
     abortAll,
+    stopLocalRun,
     abortToken(credentialId: string): void {
       revokedCredentialIds.add(credentialId)
       const listeners = revocationListeners.get(credentialId)
@@ -1242,23 +1716,48 @@ export function createDispatchMcpHandler(deps: DispatchServerDeps): DispatchMcpH
 export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<RunningDispatchServer> {
   const handler = createDispatchMcpHandler(deps)
   const host = deps.host?.trim() || LOOPBACK_HOST
+  const remoteAddressPolicy: DispatchRemoteAddressPolicy = deps.remoteAddressPolicy ?? 'default'
+  if (remoteAddressPolicy === 'tailscale' && !isStrictTailscaleIpv4(host)) {
+    throw new Error('Tailscale mode requires a valid 100.64.0.0/10 Tailscale IPv4 bind address.')
+  }
   const port = deps.port ?? 0
-  const http: HttpServer = createServer((req, res) => {
+  const requestHandler: import('node:http').RequestListener = (req, res) => {
     void handler.handle(req, res)
-  })
+  }
 
+  const http: HttpServer = createServer(requestHandler)
+  let loopbackHttp: HttpServer | undefined
   try {
     await new Promise<void>((resolve, reject) => {
       http.once('error', reject)
       http.listen(port, host, resolve)
     })
+    const primaryAddress = http.address()
+    if (!primaryAddress || typeof primaryAddress === 'string') {
+      throw new Error('Dispatch MCP listener unavailable')
+    }
+    if (deps.alsoListenLoopback && host !== LOOPBACK_HOST) {
+      const companion = createServer(requestHandler)
+      try {
+        await new Promise<void>((resolve, reject) => {
+          companion.once('error', reject)
+          companion.listen(primaryAddress.port, LOOPBACK_HOST, resolve)
+        })
+        loopbackHttp = companion
+      } catch (companionError) {
+        companion.close()
+        throw companionError
+      }
+    }
   } catch (error) {
     http.close()
+    loopbackHttp?.close()
     throw error
   }
   const address = http.address()
   if (!address || typeof address === 'string') {
     http.close()
+    loopbackHttp?.close()
     throw new Error('Dispatch MCP listener unavailable')
   }
   const urlHost = host === '0.0.0.0'
@@ -1268,24 +1767,31 @@ export async function startDispatchMcpServer(deps: DispatchServerDeps): Promise<
       : host.includes(':') && !host.startsWith('[')
         ? `[${host}]`
         : host
-  const localUrl = `http://${urlHost}:${address.port}`
+  const primaryUrl = `http://${urlHost}:${address.port}`
+  const localUrl = loopbackHttp ? `http://${LOOPBACK_HOST}:${address.port}` : primaryUrl
   return {
     localUrl,
     mcpUrl: `${localUrl}/mcp`,
     healthUrl: `${localUrl}/healthz`,
     port: address.port,
+    ...(remoteAddressPolicy === 'tailscale' ? { tailscaleMcpUrl: `${primaryUrl}/mcp` } : {}),
     abortToken(credentialId: string): void {
       handler.abortToken(credentialId)
     },
     isCredentialRevoked(credentialId: string): boolean {
       return handler.isCredentialRevoked(credentialId)
     },
+    stopLocalRun(runId: string): boolean {
+      return handler.stopLocalRun(runId)
+    },
     async close(): Promise<void> {
       handler.close()
-      await new Promise<void>((resolve) => {
-        http.closeAllConnections?.()
-        http.close(() => resolve())
-      })
+      const closeListener = (listener: HttpServer): Promise<void> =>
+        new Promise<void>((resolve) => {
+          listener.closeAllConnections?.()
+          listener.close(() => resolve())
+        })
+      await Promise.all([closeListener(http), ...(loopbackHttp ? [closeListener(loopbackHttp)] : [])])
     }
   }
 }

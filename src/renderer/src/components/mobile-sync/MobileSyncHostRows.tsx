@@ -10,7 +10,14 @@ function kindLabel(kind: MobileHostKind): string {
 }
 
 /** Desktop addresses grouped by how the phone reaches them, plus a Tailscale hint when none is up. */
-export function MobileSyncHostRows({ state }: { state: MobileSyncStateView }) {
+export function MobileSyncHostRows({
+  state,
+  scopeLabel
+}: {
+  state: MobileSyncStateView
+  /** Optional caption naming the bind scope (e.g. "Tailscale / localhost address" in tailscale-localhost mode). */
+  scopeLabel?: string
+}) {
   const port = state.port
   const groups = KIND_ORDER.map((kind) => ({
     kind,
@@ -20,6 +27,7 @@ export function MobileSyncHostRows({ state }: { state: MobileSyncStateView }) {
 
   return (
     <div className="flex flex-col gap-1.5 rounded-xl bg-main px-3 py-2 ring-1 ring-line/50">
+      {scopeLabel && <p className="text-[11px] font-medium text-ink-secondary">{scopeLabel}</p>}
       {groups.map((g) => (
         <div key={g.kind} className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-[11px] text-ink-muted">{kindLabel(g.kind)}</span>

@@ -178,7 +178,9 @@ export class MuseAdapter implements PlatformAdapter {
             ? s.phaseDetail
             : s.duplicateAccountId
               ? '该登录与另一个 Muse Bot 指向同一个 Muse 账号，请改用不同的 Muse / Meta 账号登录'
-              : s.hook === 'none' ? 'Waiting for muse.ai gateway…' : undefined
+              : idle && s.phaseDetail
+                ? s.phaseDetail
+                : s.hook === 'none' ? 'Waiting for muse.ai gateway…' : undefined
         )
         break
       }

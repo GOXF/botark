@@ -36,6 +36,8 @@ import { pipeline } from 'node:stream/promises'
 import { app, BrowserWindow, dialog, ipcMain, net, session, shell } from 'electron'
 import { noticeOverlayContents } from './goxfNoticeOverlay'
 import { UPDATE_CHANNELS, type UpdateStatusEvent } from '@shared/ipc'
+import { UPDATE_CHECK_PREFERENCES_FILE } from '@shared/updatePrompt'
+import { UpdateCheckPreferencesStore } from './updateCheckPreferencesStore'
 import {
   GOXF_UPDATE_CHANNELS,
   type GoxfUpdateEvent,
@@ -89,6 +91,12 @@ const FORK_API_RELEASES = `https://api.github.com/repos/${FORK_REPO}/releases?pe
 const FORK_RELEASES_PAGE = `https://github.com/${FORK_REPO}/releases`
 
 let started = false
+// Upstream #352 「自动检查更新」开关：GOXF 更新器也读同一份偏好文件（默认开）。
+let autoCheckStore: UpdateCheckPreferencesStore | null = null
+function getAutoCheckStore(): UpdateCheckPreferencesStore {
+  if (!autoCheckStore) autoCheckStore = new UpdateCheckPreferencesStore(join(app.getPath('userData'), UPDATE_CHECK_PREFERENCES_FILE))
+  return autoCheckStore
+}
 let installing = false
 let upstreamPrompt: GoxfUpstreamPrompt | null = null
 let portablePrompt: PromptDecision['portable'] = null
@@ -674,6 +682,13 @@ export function registerUpdaterIpc(): void {
     return { ok: true as const }
   })
   ipcMain.handle(UPDATE_CHANNELS.version, () => currentVersion())
+  // 上游独立更新窗口 GOXF 不用；保留通道避免渲染端调用报错。
+  ipcMain.handle(UPDATE_CHANNELS.openPrompt, () => ({ ok: true as const }))
+  ipcMain.handle(UPDATE_CHANNELS.getAutoCheck, () => ({ autoCheckForUpdates: getAutoCheckStore().getAutoCheckForUpdates() }))
+  ipcMain.handle(UPDATE_CHANNELS.setAutoCheck, (_event, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') throw new Error('autoCheckForUpdates must be a boolean')
+    return { autoCheckForUpdates: getAutoCheckStore().setAutoCheckForUpdates(enabled).autoCheckForUpdates }
+  })
   ipcMain.handle(GOXF_UPDATE_CHANNELS.openUpstream, async () => {
     void shell.openExternal(upstreamPrompt?.url || `https://github.com/${UPSTREAM_REPO}/releases/latest`)
     return { ok: true as const }
@@ -711,7 +726,13 @@ export function startAutoUpdater(): void {
   let failures = 0
   let first = true
   const run = async (): Promise<void> => {
-    failures = (await check(false).catch(() => false)) ? 0 : failures + 1
+    let auto = true
+    try {
+      auto = getAutoCheckStore().getAutoCheckForUpdates()
+    } catch {
+      auto = true
+    }
+    if (auto) failures = (await check(false).catch(() => false)) ? 0 : failures + 1
     if (first) {
       first = false
       // After the check so the "available" card cannot hide it.

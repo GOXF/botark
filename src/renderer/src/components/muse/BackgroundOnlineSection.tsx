@@ -5,7 +5,7 @@ import { getBridge } from '@/lib/bridge'
 import { desktopCopy } from '@/lib/desktopCopy'
 
 /**
- * GOXF 2026-12-28：Muse「后台保持在线」。默认关：用到才连，闲置 10 分钟断开，不叫醒云端 VM。
+ * Muse「后台保持在线」。默认关：用到才连，闲置 10 分钟断开，不叫醒云端 VM。
  * 打开后恢复常驻连接（审批、定时任务回复实时推送，但会持续耗流量）。
  */
 export function BackgroundOnlineSection({ accountId }: { accountId: string }) {

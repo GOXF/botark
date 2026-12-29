@@ -1,6 +1,7 @@
 import { desktopCopy, useDesktopLocale } from '@/lib/desktopCopy'
 import { usePromptSlashMenu } from './PromptSlashMenu'
 import { WorkspaceTools } from '@/rooms/WorkspaceTools'
+import { ProjectComposerButton } from '@/projects/ProjectComposerButton'
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react'
 import type { AttachmentMeta } from '@adapters/types'
 import { OUTBOX_MAX_ATTACHMENTS, OUTBOX_MAX_ATTACHMENT_APPROX_MB, checkOutboxAttachmentLimits } from '@shared/outbox'
@@ -327,7 +328,7 @@ export function Composer({ bot, account, typing = false, busy, onSend, onQueue, 
   // Size the box for a restored draft.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (initial.text) requestAnimationFrame(resize) }, [])
-  const prompts = usePromptSlashMenu(textareaRef, text, updateText, resize, bot.name)
+  const prompts = usePromptSlashMenu(textareaRef, text, updateText, resize, bot.name, false, draftKey ?? bot.id)
 
   const queueFollowUp = async () => {
     if (queueingRef.current) return
@@ -542,6 +543,16 @@ export function Composer({ bot, account, typing = false, busy, onSend, onQueue, 
               <Plus />
             </IconButton>
             {prompts.button}
+            <ProjectComposerButton
+              bot={bot}
+              onAttach={({ label, text: result }) => {
+                updateText([textRef.current, `[${label}]\n${result}`].filter(Boolean).join('\n\n'))
+                requestAnimationFrame(() => {
+                  resize()
+                  textareaRef.current?.focus()
+                })
+              }}
+            />
             <WorkspaceTools
               key={bot.id + ':' + bot.activeAccountId}
               scope={bot.id + ':' + bot.activeAccountId}

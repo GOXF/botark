@@ -45,6 +45,8 @@ import { canBranchRoom } from './roomBranch'
 import { RoomGoalStrip } from './RoomGoalStrip'
 import { RoomDispatchLine } from './RoomDispatchLine'
 import { exportRoomMarkdownFile, NEW_ROOM_ID } from './roomExport'
+// Upstream #339: relay loop-prevention caps (GOXF: only enforced once the room turns them on).
+import { resolveRoomRelayCaps, type RoomRelayPauseReason } from './roomRelayCaps'
 import {
   branchRoom,
   continueRoom,
@@ -110,6 +112,36 @@ export function RoomRoundLimitBanner({ roomId, rounds }: { roomId: string; round
   )
 }
 
+/** Upstream #339: resume a room paused by a relay cap (fresh relay chain, same brief). */
+export function RoomRelayPauseBanner({
+  roomId,
+  reason,
+  maxRelayHops
+}: {
+  roomId: string
+  reason: RoomRelayPauseReason
+  maxRelayHops: number
+}) {
+  const t = useT()
+  const label =
+    reason === 'max-relay-hops'
+      ? t('Continue for {count} more relays', { count: maxRelayHops })
+      : reason === 'max-revisits'
+        ? t('Continue with a fresh chain')
+        : t('Allow hand-back and continue')
+  return (
+    <button
+      type="button"
+      data-testid="room-continue-relay"
+      onClick={() => void continueRoom(roomId)}
+      title={t('Resume from where the room paused without changing the brief')}
+      className="press rounded-full border border-accent-600/30 bg-accent-50 px-2.5 py-0.5 text-[11.5px] font-medium text-accent-600 hover:bg-accent-100"
+    >
+      {label}
+    </button>
+  )
+}
+
 /** GOXF 阅读体验: the room with its right-side reading canvas. */
 export function RoomView({ id }: { id: string }) {
   return <RoomReadingLayout roomId={id}><RoomConversation id={id} /></RoomReadingLayout>
@@ -124,6 +156,12 @@ function RoomConversation({ id }: { id: string }) {
   const liveTools = useRooms((s) => s.liveTools[id])
   const liveLine = useRoomLive((s) => livePhrase(s.live[id]))
   const error = useRooms((s) => s.errors[id])
+  const progress = useRooms((s) => s.turnProgress[id])
+  // Upstream #339: a relay-cap pause (GOXF's own limit card covers the round limit).
+  const relayPause = useRooms((s) => {
+    const pause = s.roundLimitPauses[id]
+    return pause?.reason && pause.reason !== 'round-limit' ? pause.reason : undefined
+  })
   const audience = useRooms((s) => s.externalAudiences[id])
   const slackBound = useRooms((s) => Boolean(s.slackDestinations[id]))
   const branchParentExists = useRooms((s) =>
@@ -177,8 +215,8 @@ function RoomConversation({ id }: { id: string }) {
       externalAudiences: audience ? { [id]: audience } : undefined
     })
   )
-  const handleBranch = useCallback((messageId: string) => {
-    const created = branchRoom(id, messageId)
+  const handleBranch = useCallback(async (messageId: string) => {
+    const created = await branchRoom(id, messageId)
     if (created) selectBot(created.id)
   }, [id, selectBot])
 
@@ -197,6 +235,9 @@ function RoomConversation({ id }: { id: string }) {
     : room.finalId
       ? desktopCopy("已定稿", "Finalized")
       : desktopCopy("{0} 位成员", "{0} Members", [room.members.length])
+  const relayCaps = resolveRoomRelayCaps(room)
+  const relayHops = room.relayChain?.hops ?? 0
+  const showIdleRelayHops = !speaker && room.mode === 'auto' && relayHops > 0
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
@@ -206,9 +247,20 @@ function RoomConversation({ id }: { id: string }) {
           {speaker ? (
             <span
               role="status"
+              data-testid="room-relay-status"
               className="hidden min-w-0 truncate text-[12px] shimmer-text sm:inline"
             >
+              {room.mode === 'auto' && progress?.relayHop !== undefined && progress.relayHopLimit !== undefined
+                ? `${t('Relay {hops}/{max}', { hops: progress.relayHop, max: progress.relayHopLimit })} · `
+                : ''}
               @{speaker}{liveLine ? ` · ${liveLine}` : desktopCopy(" 思考中…", " Thinking…")}</span>
+          ) : showIdleRelayHops && !slackLabel ? (
+            <span
+              data-testid="room-relay-hops"
+              className="hidden shrink-0 items-center rounded-full bg-hover px-2.5 py-1 text-[11.5px] text-ink-secondary tabular-nums sm:inline-flex"
+            >
+              {t('Relay {hops}/{max}', { hops: relayHops, max: relayCaps.maxRelayHops })}
+            </span>
           ) : slackLabel ? (
             <span
               title={desktopCopy("已映射 Slack {0}", "Linked Slack: {0}", [(slackLabel)])}
@@ -336,6 +388,9 @@ function RoomConversation({ id }: { id: string }) {
           <p role="alert" className="text-[12.5px] text-status-error">
             {desktopNotice(error)}
           </p>
+          {!speaker && relayPause && (
+            <RoomRelayPauseBanner roomId={id} reason={relayPause} maxRelayHops={relayCaps.maxRelayHops} />
+          )}
           {!room.coordinatorId && room.mode === 'manual' &&
             room.members.map((m) => (
               <button

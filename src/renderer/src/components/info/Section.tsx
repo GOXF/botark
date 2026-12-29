@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type DragEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ChevronRight, GripVertical } from 'lucide-react'
 import { create } from 'zustand'
 import { cn } from '@/lib/cn'
@@ -97,10 +97,26 @@ interface SectionProps {
   defaultOpen?: boolean
   /** GOXF: always first in a sortable list and not draggable (e.g. 协作调度, which every platform shares). */
   pinned?: boolean
+  /** Bump to a new value to force the section open (e.g. command-palette jump). */
+  revealKey?: number
+  /** Notified whenever the user toggles the section. */
+  onOpenChange?: (open: boolean) => void
 }
 
 /** Collapsible titled card — the details panel's only building block. Open state persists per title. */
-export function Section({ title, count, tag, action, children, flush = false, className, defaultOpen, pinned = false }: SectionProps) {
+export function Section({
+  title,
+  count,
+  tag,
+  action,
+  children,
+  flush = false,
+  className,
+  defaultOpen,
+  pinned = false,
+  revealKey,
+  onOpenChange
+}: SectionProps) {
   const inherited = useContext(DefaultOpen)
   const inSortable = useContext(Sortable)
   const sortable = inSortable && !pinned
@@ -134,6 +150,13 @@ export function Section({ title, count, tag, action, children, flush = false, cl
       }
     : {}
 
+  const lastRevealKey = useRef(revealKey)
+  useEffect(() => {
+    if (revealKey === undefined || revealKey === lastRevealKey.current) return
+    lastRevealKey.current = revealKey
+    setOpen(true)
+    writeOpen(title, true)
+  }, [revealKey])
   return (
     <section
       data-section-title={sortable ? title : undefined}
@@ -174,6 +197,7 @@ export function Section({ title, count, tag, action, children, flush = false, cl
           onClick={() => {
             setOpen(!open)
             writeOpen(title, !open)
+            onOpenChange?.(!open)
           }}
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
         >
