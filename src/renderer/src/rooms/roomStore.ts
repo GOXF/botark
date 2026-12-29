@@ -1356,6 +1356,9 @@ async function memberReply(
     }).catch(() => {})
   }
   try {
+    // Attach before preparation so Stop during connect/session/Orca-chat prep also
+    // cancels the in-flight platform step (e.g. main's tracked `ensureRoomChat`).
+    signal.addEventListener('abort', cancel, { once: true })
     if (!sessionId && member.platform === 'hark') {
       const res = await boundedRoomStep(
         (async () => getBridge()?.hark.rpc({
@@ -1468,7 +1471,6 @@ async function memberReply(
       }
       signal.throwIfAborted()
     }
-    signal.addEventListener('abort', cancel, { once: true })
     dispatched = true
     requestedSessionId = sessionId
     const receipt = await withTimeout(new Promise<SendReceipt>((resolve, reject) => {

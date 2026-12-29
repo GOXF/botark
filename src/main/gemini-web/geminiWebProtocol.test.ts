@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildBatchexecuteBody,
   buildDeleteConversationPayload,
@@ -870,22 +870,53 @@ describe('Gemini Web FollowUp tag extraction (#342)', () => {
     expect(extracted.followUps[3]!.query.length).toBeLessThanOrEqual(1000)
   })
 
-  it('stays fast (linear time) on adversarial unclosed <FollowUp inputs while still parsing valid tags after broken ones', () => {
+  it('stays single-pass (linear work) on adversarial unclosed <FollowUp inputs while still parsing valid tags after broken ones', () => {
+    // Deterministic structural guard instead of a wall-clock budget: the cached
+    // `nextGt` cursor must search for '>' once per call (independent of tag count),
+    // never rescan a 4 KiB tag window per unclosed `<FollowUp`, and never copy more
+    // than the input length in slices.
+    const measureWork = (input: string) => {
+      let gtSearches = 0
+      let sliceCalls = 0
+      let slicedChars = 0
+      const indexOfSpy = vi.spyOn(String.prototype, 'indexOf')
+      const sliceSpy = vi.spyOn(String.prototype, 'slice')
+      try {
+        const result = extractGeminiWebFollowUps(input)
+        for (const call of indexOfSpy.mock.calls) {
+          if (call[0] === '>') gtSearches += 1
+        }
+        sliceCalls = sliceSpy.mock.calls.length
+        for (const res of sliceSpy.mock.results) {
+          if (res.type === 'return' && typeof res.value === 'string') slicedChars += res.value.length
+        }
+        return { result, gtSearches, sliceCalls, slicedChars }
+      } finally {
+        indexOfSpy.mockRestore()
+        sliceSpy.mockRestore()
+      }
+    }
+
     const noGt = '<FollowUp label="'.repeat(50_000)
-    const t0 = performance.now()
-    const res1 = extractGeminiWebFollowUps(noGt)
-    const elapsed1 = performance.now() - t0
-    expect(res1.followUps).toEqual([])
-    expect(res1.text.length).toBe(noGt.length)
-    expect(elapsed1).toBeLessThan(250)
+    const noGtWork = measureWork(noGt)
+    const noGtSmallWork = measureWork('<FollowUp label="'.repeat(1_000))
+    expect(noGtWork.result.followUps).toEqual([])
+    expect(noGtWork.result.text.length).toBe(noGt.length)
+    // One cached '>' lookup and O(1) slices regardless of how many unclosed tags precede it.
+    expect(noGtWork.gtSearches).toBe(1)
+    expect(noGtWork.sliceCalls).toBe(noGtSmallWork.sliceCalls)
+    expect(noGtWork.sliceCalls).toBeLessThanOrEqual(4)
 
     const withDistantGt = `${'<FollowUp label="'.repeat(50_000)}${'x'.repeat(5_000)}>`
-    const t1 = performance.now()
-    const res2 = extractGeminiWebFollowUps(withDistantGt)
-    const elapsed2 = performance.now() - t1
-    expect(res2.followUps).toEqual([])
-    expect(res2.text.length).toBe(withDistantGt.length)
-    expect(elapsed2).toBeLessThan(250)
+    const distantWork = measureWork(withDistantGt)
+    const distantSmallWork = measureWork(`${'<FollowUp label="'.repeat(1_000)}${'x'.repeat(5_000)}>`)
+    expect(distantWork.result.followUps).toEqual([])
+    expect(distantWork.result.text.length).toBe(withDistantGt.length)
+    expect(distantWork.gtSearches).toBe(1)
+    expect(distantSmallWork.gtSearches).toBe(1)
+    // O(1) advance per unclosed tag copies each char at most once; rescanning the
+    // 4 KiB tag window per tag copies ~1.5x the input on this shape.
+    expect(distantWork.slicedChars).toBeLessThanOrEqual(withDistantGt.length)
 
     const withDistantFence = `${'<FollowUp label="'.repeat(500)}\n\`\`\`xml\n<FollowUp label="fenced" query="keep"/>\n\`\`\``
     const resFence = extractGeminiWebFollowUps(withDistantFence)

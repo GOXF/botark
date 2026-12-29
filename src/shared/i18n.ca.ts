@@ -3495,6 +3495,7 @@ export const CA: Record<string, string> = {
   "Fo by Wajo · MCP": "Fo de Wajo · MCP",
   "Fo is rate limiting requests. Try again shortly.": "Fo està limitant les sol·licituds. Torna-ho a provar d'aquí a uns moments.",
   "Fo is temporarily unavailable. Try again shortly.": "Fo no està disponible temporalment. Torna-ho a provar d'aquí a uns moments.",
+  "Fo could not process the request. Try again.": "Fo no ha pogut processar la sol·licitud. Torna-ho a provar.",
   "Fo bridge unavailable (Electron main required)": "El pont de Fo no està disponible (cal el procés principal d'Electron)",
   "Remove key": "Elimina la clau",
   "Remove the saved Fo API key? The bot stays in your sidebar; reconnect with a new key anytime.": "Vols eliminar la clau API de Fo desada? El bot es mantindrà a la barra lateral; el pots tornar a connectar amb una clau nova en qualsevol moment.",

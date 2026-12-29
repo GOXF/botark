@@ -55,6 +55,25 @@ describe('FoAdapter', () => {
     expect(adapter.getConversationId('acc_a')).toBeUndefined()
   })
 
+  it('prunes conversation epoch counters for accounts no longer listed', async () => {
+    const adapter = new FoAdapter()
+    const epochs = (adapter as unknown as { conversationEpochByAccount: Map<string, number> })
+      .conversationEpochByAccount
+    bridge.listAccounts.mockResolvedValueOnce([
+      { accountId: 'acc_a', signedIn: true, displayName: 'Fo' },
+      { accountId: 'acc_b', signedIn: true, displayName: 'Fo' }
+    ])
+    await adapter.listAccounts()
+    adapter.clearConversation('acc_a')
+    adapter.clearConversation('acc_b')
+    adapter.clearConversation('acc_never_listed')
+    expect([...epochs.keys()].sort()).toEqual(['acc_a', 'acc_b', 'acc_never_listed'])
+
+    bridge.listAccounts.mockResolvedValueOnce([{ accountId: 'acc_b', signedIn: true, displayName: 'Fo' }])
+    await adapter.listAccounts()
+    expect([...epochs.keys()]).toEqual(['acc_b'])
+  })
+
   it('polls get_fo_reply while working and emits the final reply once', async () => {
     vi.useFakeTimers()
     const adapter = new FoAdapter()
@@ -70,7 +89,8 @@ describe('FoAdapter', () => {
       accountId: 'acc_a',
       text: 'Book a dentist'
     })
-    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+    // One interval before the first poll, one between the two polls.
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS * 2)
     const receipt = await delivery
 
     expect(receipt.sessionId).toBe('c1')
@@ -123,6 +143,8 @@ describe('FoAdapter', () => {
     })
 
     const delivery = adapter.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Book a dentist' })
+    // Initial ask_fo -> first poll spacing.
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     // Cross the old 3m16s stall threshold and keep going past 4 minutes.
     for (let step = 0; step < 7; step++) {
       await vi.advanceTimersByTimeAsync(40_000)
@@ -153,7 +175,8 @@ describe('FoAdapter', () => {
       .mockResolvedValueOnce({ ok: true, status: 'complete', conversationId: 'c1', reply: 'Done' })
 
     const delivery = adapter.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
-    await vi.advanceTimersByTimeAsync(0)
+    // ask_fo -> first poll is spaced by FO_MIN_POLL_INTERVAL_MS too.
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     expect(bridge.reply).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS - 1)
     expect(bridge.reply).toHaveBeenCalledTimes(1)
@@ -162,6 +185,60 @@ describe('FoAdapter', () => {
     await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     await delivery
     expect(bridge.reply).toHaveBeenCalledTimes(3)
+  })
+
+  it('waits FO_MIN_POLL_INTERVAL_MS before the first poll after ask_fo returns working', async () => {
+    vi.useFakeTimers()
+    const adapter = new FoAdapter()
+    bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c1', reply: 'On it' })
+    bridge.reply.mockResolvedValue({ ok: true, status: 'complete', conversationId: 'c1', reply: 'Done' })
+
+    const delivery = adapter.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bridge.ask).toHaveBeenCalledTimes(1)
+    expect(bridge.reply).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS - 1)
+    expect(bridge.reply).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(bridge.reply).toHaveBeenCalledTimes(1)
+    const receipt = await delivery
+    expect(receipt.noReply).toBe(false)
+  })
+
+  it('does not add extra delay before the first poll when ask_fo already took longer than the interval', async () => {
+    vi.useFakeTimers()
+    const adapter = new FoAdapter()
+    bridge.ask.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, FO_MIN_POLL_INTERVAL_MS * 3))
+      return { ok: true, status: 'working', conversationId: 'c1' }
+    })
+    bridge.reply.mockResolvedValue({ ok: true, status: 'complete', conversationId: 'c1', reply: 'Done' })
+
+    const delivery = adapter.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS * 3)
+    expect(bridge.reply).toHaveBeenCalledTimes(1)
+    await delivery
+  })
+
+  it('aborts cleanly while waiting out the first-poll interval', async () => {
+    vi.useFakeTimers()
+    const adapter = new FoAdapter()
+    const controller = new AbortController()
+    bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c1' })
+    bridge.reply.mockResolvedValue({ ok: true, status: 'complete', conversationId: 'c1', reply: 'Done' })
+
+    const delivery = adapter.sendMessage({
+      conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi', signal: controller.signal
+    })
+    const settled = delivery.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bridge.reply).not.toHaveBeenCalled()
+    controller.abort()
+    const error = await settled
+    expect((error as Error).name).toBe('AbortError')
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS * 5)
+    expect(bridge.reply).not.toHaveBeenCalled()
+    expect(adapter.getStatus('acc_a')).toBe('online')
   })
 
   it('backs off exponentially on 429/5xx and still delivers the reply (B3)', async () => {
@@ -175,7 +252,7 @@ describe('FoAdapter', () => {
       .mockResolvedValueOnce({ ok: true, status: 'complete', conversationId: 'c1', reply: 'Recovered' })
 
     const delivery = adapter.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     expect(bridge.reply).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(FO_POLL_BACKOFF_BASE_MS - 1)
     expect(bridge.reply).toHaveBeenCalledTimes(1)
@@ -217,7 +294,7 @@ describe('FoAdapter', () => {
       conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi', signal: controller.signal
     })
     const settled = delivery.catch((error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     expect(bridge.reply).toHaveBeenCalledTimes(1)
     controller.abort()
     const error = await settled
@@ -236,6 +313,7 @@ describe('FoAdapter', () => {
   })
 
   it('passes the accepted conversationId to onAccepted before polling finishes (B4)', async () => {
+    vi.useFakeTimers()
     const adapter = new FoAdapter()
     const controller = new AbortController()
     bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c-early' })
@@ -251,6 +329,7 @@ describe('FoAdapter', () => {
       conversationId: 'bot-1', accountId: 'acc_a', text: 'Call the dentist',
       signal: controller.signal, onAccepted: accepted
     })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     await replyCalled
     expect(accepted).toHaveBeenCalledTimes(1)
     expect(accepted).toHaveBeenCalledWith('c-early')
@@ -275,7 +354,47 @@ describe('FoAdapter', () => {
     expect(adapter.getConversationId('acc_a')).toBeUndefined()
   })
 
+  it('does not re-cache a forgotten conversation when an in-flight poll resolves after clearConversation', async () => {
+    vi.useFakeTimers()
+    const adapter = new FoAdapter()
+    const controller = new AbortController()
+    bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c-old' })
+    let finishPoll!: (value: FoAskResult) => void
+    bridge.reply.mockImplementationOnce(() => new Promise<FoAskResult>((resolve) => { finishPoll = resolve }))
+    const delivery = adapter.sendMessage({
+      conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi', signal: controller.signal
+    })
+    const settled = delivery.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+    expect(adapter.getConversationId('acc_a')).toBe('c-old')
+
+    // User clicks "New conversation" while the poll is still running.
+    adapter.clearConversation('acc_a')
+    expect(adapter.getConversationId('acc_a')).toBeUndefined()
+    controller.abort()
+    await settled
+    finishPoll({ ok: true, status: 'complete', conversationId: 'c-old', reply: 'Late' })
+    await Promise.resolve()
+    expect(adapter.getConversationId('acc_a')).toBeUndefined()
+
+    // Also when the turn is not aborted and keeps polling to completion.
+    const adapter2 = new FoAdapter()
+    bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c-old' })
+    bridge.reply.mockReset()
+    bridge.reply
+      .mockImplementationOnce(() => new Promise<FoAskResult>((resolve) => { finishPoll = resolve }))
+      .mockResolvedValueOnce({ ok: true, status: 'complete', conversationId: 'c-old', reply: 'Done' })
+    const delivery2 = adapter2.sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+    adapter2.clearConversation('acc_a')
+    finishPoll({ ok: true, status: 'working', conversationId: 'c-old', reply: 'Still working' })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+    await delivery2
+    expect(adapter2.getConversationId('acc_a')).toBeUndefined()
+  })
+
   it.each(['ask', 'reply'] as const)('stops waiting during %s and ignores its eventual response', async (stage) => {
+    vi.useFakeTimers()
     const adapter = new FoAdapter()
     const controller = new AbortController()
     const events: AdapterEvent[] = []
@@ -297,6 +416,7 @@ describe('FoAdapter', () => {
       conversationId: 'bot-1', accountId: 'acc_a', text: 'Hello',
       signal: controller.signal, onAccepted: accepted
     })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     await called
     controller.abort()
     await expect(delivery).rejects.toMatchObject({ name: 'AbortError' })
@@ -328,12 +448,15 @@ describe('FoAdapter', () => {
   })
 
   it.each([401, 403])('maps HTTP %s during poll to not-connected without retrying (B3)', async (status) => {
+    vi.useFakeTimers()
     const adapter = new FoAdapter()
     bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c1' })
     bridge.reply.mockResolvedValue({ ok: false, status, message: 'Fo rejected the API key' })
-    const error = await adapter
+    const settled = adapter
       .sendMessage({ conversationId: 'bot-1', accountId: 'acc_a', text: 'Hi' })
       .catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+    const error = await settled
     expect(error).toBeInstanceOf(AdapterError)
     expect((error as AdapterError).code).toBe('not-connected')
     expect(bridge.reply).toHaveBeenCalledTimes(1)

@@ -1823,6 +1823,7 @@ export const ZH: Record<string, string> = {
   "Fo by Wajo · MCP": "Wajo 的 Fo · MCP",
   "Fo is rate limiting requests. Try again shortly.": "Fo 正在限制请求频率，请稍后重试。",
   "Fo is temporarily unavailable. Try again shortly.": "Fo 暂时不可用，请稍后重试。",
+  "Fo could not process the request. Try again.": "Fo 无法处理该请求，请重试。",
   "Fo bridge unavailable (Electron main required)": "Fo 桥接不可用（需要 Electron 主进程）",
   "Remove key": "移除密钥",
   "Remove the saved Fo API key? The bot stays in your sidebar; reconnect with a new key anytime.": "移除已保存的 Fo API Key？Bot 会保留在侧边栏，之后可随时用新密钥重新连接。",

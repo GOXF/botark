@@ -3496,6 +3496,7 @@ export const KO: Record<string, string> = {
   "Fo by Wajo · MCP": "Wajo의 Fo · MCP",
   "Fo is rate limiting requests. Try again shortly.": "Fo가 요청을 제한하고 있어요. 잠시 후 다시 시도하세요.",
   "Fo is temporarily unavailable. Try again shortly.": "Fo를 일시적으로 사용할 수 없어요. 잠시 후 다시 시도하세요.",
+  "Fo could not process the request. Try again.": "Fo가 요청을 처리하지 못했어요. 다시 시도하세요.",
   "Fo bridge unavailable (Electron main required)": "Fo 브리지를 사용할 수 없어요(Electron 메인 프로세스 필요)",
   "Remove key": "키 삭제",
   "Remove the saved Fo API key? The bot stays in your sidebar; reconnect with a new key anytime.": "저장된 Fo API 키를 삭제할까요? 봇은 사이드바에 남아 있으며, 언제든 새 키로 다시 연결할 수 있어요.",

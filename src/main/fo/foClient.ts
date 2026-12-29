@@ -7,6 +7,7 @@ import {
   FO_ERROR_KEY_REJECTED,
   FO_ERROR_NOT_CONFIGURED,
   FO_ERROR_RATE_LIMITED,
+  FO_ERROR_REQUEST_FAILED,
   FO_ERROR_TOOL,
   FO_ERROR_UNAVAILABLE,
   type FoAskResult,
@@ -41,11 +42,34 @@ interface StoredFoAccount {
   apiKey: string
   displayName: string
   conversationId?: string
+  /**
+   * Generation counter bumped whenever the remembered conversation is forgotten
+   * (or credentials are cleared/rekeyed). A turn only persists its
+   * `conversationId` when the epoch it started under is still current.
+   */
+  conversationEpoch: number
   updatedAt: number
 }
 
 /** Serializes vault read-modify-write cycles so in-flight turns cannot clobber rekeys or clears. */
 const withAccountLock = createMutex()
+
+/**
+ * In-memory floor for each account's conversation epoch. Survives `foClearAuth`
+ * deleting the vault row, so clearing and re-adding the same key while an old
+ * turn is still in flight cannot let that turn re-persist its conversation.
+ */
+const epochFloors = new Map<string, number>()
+
+function parseEpoch(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+function nextEpoch(accountId: string, current?: number): number {
+  const next = Math.max(current ?? 0, epochFloors.get(accountId) ?? 0) + 1
+  epochFloors.set(accountId, next)
+  return next
+}
 
 function vaultKey(accountId: string): string {
   if (typeof accountId !== 'string' || !/^[\w-]{1,100}$/.test(accountId)) {
@@ -67,6 +91,7 @@ async function readAccount(accountId: string): Promise<StoredFoAccount | null> {
       ...(typeof parsed.conversationId === 'string' && parsed.conversationId
         ? { conversationId: parsed.conversationId }
         : {}),
+      conversationEpoch: parseEpoch(parsed.conversationEpoch),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0
     }
   } catch {
@@ -99,6 +124,11 @@ let toolCallerOverride: ToolCaller | null = null
 /** Test seam: replace the MCP transport with a mock. Pass null to restore. */
 export function __setFoToolCallerForTests(caller: ToolCaller | null): void {
   toolCallerOverride = caller
+}
+
+/** Test seam: number of in-memory conversation-epoch floors currently retained. */
+export function __foEpochFloorCountForTests(): number {
+  return epochFloors.size
 }
 
 function requireToolSuccess(result: unknown): unknown {
@@ -193,6 +223,7 @@ const FAILED_STATUSES = new Set([
 function hasExplicitError(record: Record<string, unknown>): boolean {
   if (record.ok === false || record.success === false) return true
   const error = record.error
+  if (error === true) return true
   if (typeof error === 'string') return error.trim().length > 0
   if (error && typeof error === 'object') return Object.keys(error).length > 0
   return false
@@ -256,6 +287,8 @@ export function errorStatus(error: unknown): number {
 
 function failure(error: unknown): { ok: false; status: number; message: string } {
   const status = errorStatus(error)
+  // Other 4xx bodies can embed raw provider text; surface a generic localized key.
+  const otherClientError = status >= 400 && status < 500
   return {
     ok: false,
     status,
@@ -266,9 +299,11 @@ function failure(error: unknown): { ok: false; status: number; message: string }
           ? FO_ERROR_RATE_LIMITED
           : status >= 500
             ? FO_ERROR_UNAVAILABLE
-            : error instanceof Error
-              ? error.message
-              : String(error)
+            : otherClientError
+              ? FO_ERROR_REQUEST_FAILED
+              : error instanceof Error
+                ? error.message
+                : String(error)
   }
 }
 
@@ -313,11 +348,17 @@ export async function foConfigure(
   await withAccountLock(async () => {
     const prev = await readAccount(accountId)
     const sameKey = prev?.apiKey === apiKey
+    const conversationEpoch = sameKey
+      ? Math.max(prev.conversationEpoch, epochFloors.get(accountId) ?? 0)
+      : prev
+        ? nextEpoch(accountId, prev.conversationEpoch)
+        : Math.max(0, epochFloors.get(accountId) ?? 0)
     await writeAccount({
       accountId,
       apiKey,
       displayName: displayName?.trim() || prev?.displayName || 'Fo',
       ...(sameKey && prev?.conversationId ? { conversationId: prev.conversationId } : {}),
+      conversationEpoch,
       updatedAt: Date.now()
     })
   })
@@ -327,23 +368,41 @@ export async function foConfigure(
 export async function foClearAuth(accountId: string): Promise<FoAuthStatus> {
   if (accountId === '*') {
     await withAccountLock(async () => {
-      for (const key of listVaultKeys(VAULT_PREFIX)) await deleteVaultSecret(key)
+      for (const key of listVaultKeys(VAULT_PREFIX)) {
+        const id = key.slice(VAULT_PREFIX.length)
+        const current = await readAccount(id)
+        if (current) nextEpoch(id, current.conversationEpoch)
+        await deleteVaultSecret(key)
+      }
     })
     return { accountId, signedIn: false }
   }
   const key = vaultKey(accountId)
-  await withAccountLock(() => deleteVaultSecret(key))
+  await withAccountLock(async () => {
+    // Only record a floor for an account that actually had a stored row, so
+    // clearing never-configured ids cannot grow `epochFloors` without bound.
+    const current = await readAccount(accountId)
+    if (current) nextEpoch(accountId, current.conversationEpoch)
+    await deleteVaultSecret(key)
+  })
   return { accountId, signedIn: false }
 }
 
-/** Forget the remembered conversation so the next message starts a fresh Fo thread. */
+/**
+ * Forget the remembered conversation so the next message starts a fresh Fo
+ * thread. Always bumps `conversationEpoch` — even when no conversation was
+ * stored yet — so a turn already in flight can never re-persist its thread.
+ */
 export async function foForgetConversation(accountId: string): Promise<FoAuthStatus> {
   const key = vaultKey(accountId)
   await withAccountLock(async () => {
     const current = await readAccount(accountId)
-    if (!current?.conversationId) return
+    if (!current) return
     const { conversationId: _dropped, ...rest } = current
-    await setVaultSecret(key, JSON.stringify({ ...rest, updatedAt: Date.now() }))
+    await setVaultSecret(
+      key,
+      JSON.stringify({ ...rest, conversationEpoch: nextEpoch(accountId, current.conversationEpoch), updatedAt: Date.now() })
+    )
   })
   return foAuthStatus(accountId)
 }
@@ -351,13 +410,19 @@ export async function foForgetConversation(accountId: string): Promise<FoAuthSta
 /**
  * Persist the conversation id for a completed step without ever writing back
  * the caller's stale snapshot: re-read under the lock and only update when the
- * account still exists with the exact key that authorized this call.
+ * account still exists with the exact key and conversation epoch that
+ * authorized this call.
  */
-async function rememberConversation(accountId: string, apiKeyUsed: string, conversationId?: string): Promise<void> {
+async function rememberConversation(
+  accountId: string,
+  apiKeyUsed: string,
+  startedEpoch: number,
+  conversationId?: string
+): Promise<void> {
   if (!conversationId) return
   await withAccountLock(async () => {
     const current = await readAccount(accountId)
-    if (!current || current.apiKey !== apiKeyUsed) return
+    if (!current || current.apiKey !== apiKeyUsed || current.conversationEpoch !== startedEpoch) return
     if (current.conversationId === conversationId) return
     await writeAccount({ ...current, conversationId, updatedAt: Date.now() })
   })
@@ -380,7 +445,9 @@ export async function foAsk(
       await callFoTool(accountId, account.apiKey, 'ask_fo', args, FO_ASK_TIMEOUT_MS)
     )
     const turn = parseFoTurn(payload)
-    if (turn.status !== 'failed') await rememberConversation(accountId, account.apiKey, turn.conversationId)
+    if (turn.status !== 'failed') {
+      await rememberConversation(accountId, account.apiKey, account.conversationEpoch, turn.conversationId)
+    }
     return { ok: true, ...turn }
   } catch (error) {
     return failure(error)
@@ -404,7 +471,9 @@ export async function foReply(
       await callFoTool(accountId, account.apiKey, 'get_fo_reply', args, REPLY_TIMEOUT_MS)
     )
     const turn = parseFoTurn(payload)
-    if (turn.status !== 'failed') await rememberConversation(accountId, account.apiKey, turn.conversationId)
+    if (turn.status !== 'failed') {
+      await rememberConversation(accountId, account.apiKey, account.conversationEpoch, turn.conversationId)
+    }
     return { ok: true, ...turn }
   } catch (error) {
     return failure(error)

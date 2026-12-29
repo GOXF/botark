@@ -396,10 +396,15 @@ function chatInBaseline(chat: OrcaChatInfo, baseline: Set<string>): boolean {
 interface PendingRoomChat {
   baseline: Set<string>
   id?: string
+  /** Consecutive retries where the created chat was not yet visible in `bot chats`. */
+  misses: number
 }
 
 /** Per bot + scope memory of a chat creation whose verification failed, so retries reuse it instead of orphaning chats. */
 const pendingRoomChats = new Map<string, PendingRoomChat>()
+
+/** Bound how many retries wait for a just-created chat to appear before giving up and creating a fresh one. */
+const MAX_PENDING_ROOM_CHAT_MISSES = 3
 
 /** Parse `orca status --json` (assumed schema): version + reachability. */
 export function parseOrcaStatus(value: unknown): { version?: string; host?: string } {
@@ -801,6 +806,8 @@ export class OrcaCliClient {
       ? assertSafeOrcaArg(chatId.replace(/^orca_session_id:/, ''), 'Orca 会话 ID')
       : undefined
     const pendingKey = `${this.binary}\0${this.config.environment ?? ''}\0${safeBotName}\0${scope ?? ''}`
+    const creationFailed = (): OrcaCliError =>
+      new OrcaCliError('no-chat', `无法为 Orca Bot「${botName}」创建专用协作会话，请稍后重试。`)
     let chats: OrcaChatInfo[]
     if (safeChatId) {
       chats = await this.listChats(safeBotName, signal)
@@ -811,28 +818,37 @@ export class OrcaCliClient {
       const pending = pendingRoomChats.get(pendingKey)
       if (pending) {
         let reused: OrcaChatInfo | undefined
+        // Whether the earlier creation is now observable (so a fresh baseline is
+        // safe) versus still invisible to `bot chats` (eventual consistency).
+        let settled: boolean
         if (pending.id) {
           const candidate = findChatByTarget(chats, pending.id)
+          settled = candidate !== undefined
           if (isOpenDedicatedRoomChat(candidate)) reused = candidate
         } else {
           const fresh = chats.filter((chat) => !chatInBaseline(chat, pending.baseline))
+          settled = fresh.length > 0
           if (fresh.length === 1 && isOpenDedicatedRoomChat(fresh[0])) reused = fresh[0]
         }
         if (reused) {
           pendingRoomChats.delete(pendingKey)
           return chatTarget(reused)
         }
+        if (!settled && pending.misses < MAX_PENDING_ROOM_CHAT_MISSES) {
+          // Keep the pending binding so the next retry picks up the chat we
+          // already created instead of spawning a duplicate room chat.
+          pendingRoomChats.set(pendingKey, { ...pending, misses: pending.misses + 1 })
+          throw creationFailed()
+        }
         pendingRoomChats.delete(pendingKey)
       }
     }
     const baseline = chatBaselineKeys(chats)
-    pendingRoomChats.set(pendingKey, { baseline })
+    pendingRoomChats.set(pendingKey, { baseline, misses: 0 })
     const inviteSubject = 'BotArk collaboration room'
     const inviteBody =
       'This chat is the dedicated channel for a BotArk collaboration room. ' +
       'Room messages from BotArk will arrive here; keep replies in this chat.'
-    const creationFailed = (): OrcaCliError =>
-      new OrcaCliError('no-chat', `无法为 Orca Bot「${botName}」创建专用协作会话，请稍后重试。`)
     let createdFromOutput: string | undefined
     try {
       const sent = await this.runJson(
@@ -847,7 +863,7 @@ export class OrcaCliClient {
         { signal, timeoutMs: 60_000 }
       )
       createdFromOutput = parseOrcaCreatedChatId(sent.value)
-      if (createdFromOutput) pendingRoomChats.set(pendingKey, { baseline, id: createdFromOutput })
+      if (createdFromOutput) pendingRoomChats.set(pendingKey, { baseline, id: createdFromOutput, misses: 0 })
     } catch (error) {
       // Keep the baseline so a retry can detect a chat created before abort/timeout.
       throw error
@@ -862,19 +878,27 @@ export class OrcaCliClient {
     const outputCandidate = createdFromOutput
       ? findChatByTarget(after, createdFromOutput)
       : undefined
-    let created: OrcaChatInfo | undefined
+    let created: OrcaChatInfo
     if (outputCandidate && !chatInBaseline(outputCandidate, baseline)) {
       created = outputCandidate
     } else {
       const fresh = after.filter((chat) => !chatInBaseline(chat, baseline))
       if (fresh.length !== 1) {
-        pendingRoomChats.delete(pendingKey)
+        // `fresh.length === 0` (or an exact id from send output not listed yet):
+        // the chat we just created is not visible yet — keep the pending binding
+        // so the next retry reuses it instead of creating a duplicate.
+        // Multiple fresh chats with no id are ambiguous: drop the stale baseline.
+        if (fresh.length > 1 && !createdFromOutput) pendingRoomChats.delete(pendingKey)
+        else pendingRoomChats.set(pendingKey, { baseline, id: createdFromOutput, misses: 0 })
         throw creationFailed()
       }
-      created = fresh[0]
+      created = fresh[0]!
     }
+    const createdId = createdFromOutput ?? created.id
     if (!isOpenDedicatedRoomChat(created)) {
-      pendingRoomChats.delete(pendingKey)
+      // Remember the exact chat so a retry can re-validate it once its metadata
+      // settles (e.g. `home: false` populated) instead of creating a second chat.
+      pendingRoomChats.set(pendingKey, { baseline, id: createdId, misses: 0 })
       throw creationFailed()
     }
     pendingRoomChats.delete(pendingKey)

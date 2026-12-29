@@ -3494,6 +3494,7 @@ export const JA: Record<string, string> = {
   "Fo by Wajo · MCP": "Wajo の Fo · MCP",
   "Fo is rate limiting requests. Try again shortly.": "Fo がリクエストを制限しています。しばらくしてからもう一度お試しください。",
   "Fo is temporarily unavailable. Try again shortly.": "Fo は一時的に利用できません。しばらくしてからもう一度お試しください。",
+  "Fo could not process the request. Try again.": "Fo はリクエストを処理できませんでした。もう一度お試しください。",
   "Fo bridge unavailable (Electron main required)": "Fo ブリッジを利用できません（Electron メインプロセスが必要です）",
   "Remove key": "キーを削除",
   "Remove the saved Fo API key? The bot stays in your sidebar; reconnect with a new key anytime.": "保存済みの Fo API キーを削除しますか？ボットはサイドバーに残り、いつでも新しいキーで再接続できます。",

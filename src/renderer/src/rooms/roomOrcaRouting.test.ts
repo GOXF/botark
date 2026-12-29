@@ -5,7 +5,7 @@ import type { OrcaRpcRequest, OrcaRpcResponse } from '@shared/ipc'
 import { useBotStore } from '@/store/botStore'
 import type { Bot } from '@/types'
 import type { CollabRoom } from './model'
-import { submitBrief, useRooms } from './roomStore'
+import { getRoomBusyAccountKeys, isRoomRunning, stopRoom, submitBrief, useRooms } from './roomStore'
 
 /**
  * Collaboration-room routing for Orca bots:
@@ -24,6 +24,7 @@ describe('Collaboration room Orca dedicated-chat routing', () => {
   const rpcCalls: OrcaRpcRequest[] = []
   let suppressOrcaReply = false
   const ensureReplacements = new Map<string, string>()
+  let holdEnsure: Promise<OrcaRpcResponse> | undefined
 
   const replyFrom = (id: PlatformId): PlatformAdapter => ({
     id,
@@ -75,11 +76,17 @@ describe('Collaboration room Orca dedicated-chat routing', () => {
   const rpc = vi.fn(async (req: OrcaRpcRequest): Promise<OrcaRpcResponse> => {
     rpcCalls.push(req)
     if (req.op === 'ensureRoomChat') {
+      if (holdEnsure) {
+        const held = holdEnsure
+        holdEnsure = undefined
+        return held
+      }
       // Main resolves/creates a dedicated chat; Home is never returned here
       // (enforced by orcaClient tests below).
       const requested = typeof req.chatId === 'string' ? req.chatId : undefined
       return { ok: true, data: { chatId: (requested && ensureReplacements.get(requested)) ?? requested ?? 'room-chat-1' } }
     }
+    if (req.op === 'stopRun') return { ok: true, data: { stopped: true } }
     return { ok: true, data: {} }
   })
 
@@ -90,6 +97,7 @@ describe('Collaboration room Orca dedicated-chat routing', () => {
     sentMessages.length = 0
     rpcCalls.length = 0
     suppressOrcaReply = false
+    holdEnsure = undefined
     ensureReplacements.clear()
     for (const platform of ['meta-muse', 'orca'] as const) {
       originals.set(platform, registryMap().adapters.get(platform))
@@ -122,6 +130,7 @@ describe('Collaboration room Orca dedicated-chat routing', () => {
   })
 
   afterEach(() => {
+    for (const room of useRooms.getState().rooms) stopRoom(room.id)
     for (const [platform, adapter] of originals) {
       if (adapter) registryMap().adapters.set(platform, adapter)
       else registryMap().adapters.delete(platform)
@@ -211,5 +220,49 @@ describe('Collaboration room Orca dedicated-chat routing', () => {
     expect(afterMember.sessionId).toBe('fresh-chat')
     expect(afterMember.cursor).toBe(0)
     expect(afterMember.briefKey).toBeUndefined()
+  })
+
+  it('cancels the platform prep turn on Stop during ensureRoomChat without sending or sticking busy', async () => {
+    const orcaMember = { name: 'Orcy', botId: 'bot_orca', platform: 'orca' as const, accountId: 'acc_o1', cursor: 0 }
+    const room: CollabRoom = {
+      id: 'room-orca-stop-prep', title: 'Orca stop prep', brief: '', members: [orcaMember], mode: 'auto', limit: 2, messages: []
+    }
+    useRooms.setState((s) => ({ rooms: [...s.rooms, room] }))
+
+    let finishEnsure!: (res: OrcaRpcResponse) => void
+    const heldEnsure = new Promise<OrcaRpcResponse>((resolve) => { finishEnsure = resolve })
+    holdEnsure = heldEnsure
+
+    const running = submitBrief(room.id, '@Orcy start')
+    await vi.waitFor(() => expect(rpcCalls.some((r) => r.op === 'ensureRoomChat')).toBe(true))
+    expect(useRooms.getState().speakers[room.id]).toBe('Orcy')
+
+    stopRoom(room.id)
+    await running
+
+    // Stop during preparation must tell main to cancel the in-flight ensureRoomChat.
+    expect(rpcCalls.some((r) => r.op === 'stopRun' && r.accountId === 'acc_o1')).toBe(true)
+    // Nothing was sent, and no busy/typing/speaker state is left behind.
+    expect(sentMessages.filter((m) => m.accountId === 'acc_o1')).toHaveLength(0)
+    const state = useRooms.getState()
+    expect(state.speakers[room.id]).toBeUndefined()
+    expect(state.liveReplies[room.id]).toBeUndefined()
+    expect(state.turnProgress[room.id]).toBeUndefined()
+    expect(state.errors[room.id]).toBeUndefined()
+    expect(isRoomRunning(room.id)).toBe(false)
+    expect(getRoomBusyAccountKeys().size).toBe(0)
+
+    // A late ensureRoomChat resolution must not send, bind a session, or post an error.
+    finishEnsure({ ok: true, data: { chatId: 'late-room-chat' } })
+    await heldEnsure
+    await Promise.resolve()
+    expect(sentMessages.filter((m) => m.accountId === 'acc_o1')).toHaveLength(0)
+    const after = useRooms.getState().rooms.find((r) => r.id === room.id)!
+    expect(after.members[0]?.sessionId).toBeUndefined()
+    expect(after.messages.some((m) => m.notice)).toBe(false)
+
+    // The member is immediately usable for a fresh turn.
+    await submitBrief(room.id, '@Orcy try again')
+    expect(sentMessages.filter((m) => m.accountId === 'acc_o1')).toHaveLength(1)
   })
 })

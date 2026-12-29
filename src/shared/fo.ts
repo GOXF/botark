@@ -29,6 +29,7 @@ export const FO_ERROR_TASK_FAILED = 'Fo could not complete the task'
 export const FO_ERROR_TOOL = 'Fo reported an MCP tool error'
 export const FO_ERROR_RATE_LIMITED = 'Fo is rate limiting requests. Try again shortly.'
 export const FO_ERROR_UNAVAILABLE = 'Fo is temporarily unavailable. Try again shortly.'
+export const FO_ERROR_REQUEST_FAILED = 'Fo could not process the request. Try again.'
 export const FO_ERROR_STOPPED_WAITING = 'Stopped waiting. Fo may still be working in Wajo.'
 export const FO_ERROR_BRIDGE_UNAVAILABLE = 'Fo bridge unavailable (Electron main required)'
 
@@ -40,6 +41,7 @@ export const FO_ERROR_KEYS: readonly string[] = [
   FO_ERROR_TOOL,
   FO_ERROR_RATE_LIMITED,
   FO_ERROR_UNAVAILABLE,
+  FO_ERROR_REQUEST_FAILED,
   FO_ERROR_STOPPED_WAITING,
   FO_ERROR_BRIDGE_UNAVAILABLE
 ]

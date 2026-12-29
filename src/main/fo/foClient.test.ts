@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   FO_ERROR_KEY_REJECTED,
   FO_ERROR_RATE_LIMITED,
+  FO_ERROR_REQUEST_FAILED,
   FO_ERROR_UNAVAILABLE
 } from '@shared/fo'
 
@@ -22,6 +23,7 @@ vi.mock('../muse/accountProxy', () => ({ loadAccountProxyUrl: async () => undefi
 vi.mock('../proxyTransport', () => ({ proxyFetch: vi.fn() }))
 
 import {
+  __foEpochFloorCountForTests,
   __setFoToolCallerForTests,
   errorStatus,
   extractToolPayload,
@@ -106,6 +108,17 @@ describe('payload parsing', () => {
     expect(parseFoTurn({ status: 'complete', error: null, response: 'Done' }).status).toBe('complete')
     expect(parseFoTurn({ status: 'completed', response: 'Done' }).status).toBe('complete')
   })
+
+  it('treats boolean error: true as an explicit failure even without a status', () => {
+    expect(parseFoTurn({ error: true, message: 'Plan upgrade required' })).toEqual({
+      status: 'failed',
+      reply: 'Plan upgrade required'
+    })
+    expect(parseFoTurn({ error: true, status: 'complete', response: 'Done' }).status).toBe('failed')
+    // error: false is not an error.
+    expect(parseFoTurn({ error: false, response: 'Done' }).status).toBe('complete')
+    expect(parseFoTurn({ status: 'complete', error: false, response: 'Done' }).status).toBe('complete')
+  })
 })
 
 describe('errorStatus (B3)', () => {
@@ -167,6 +180,35 @@ describe('foConfigure / foAsk / foReply', () => {
     await foConfigure('acc-1', 'wak_test123')
     expect(await foAsk('acc-1', 'Hi')).toEqual({ ok: false, status: code, message })
   })
+
+  it.each([400, 404, 422])(
+    'maps HTTP %s to a generic localized Fo error without echoing the raw response body',
+    async (code) => {
+      const rawBody = '{"error":"internal_trace_id=abc123","detail":"wak_secret leaked in body"}'
+      __setFoToolCallerForTests(async (id, _key, tool) => {
+        if (tool === 'list_fo_conversations' && id !== 'acc-2') return toolResult({ conversations: [] })
+        throw Object.assign(
+          new Error(`Streamable HTTP error: Error POSTing to endpoint: ${rawBody}`),
+          { code }
+        )
+      })
+      await foConfigure('acc-1', 'wak_test123')
+      const asked = await foAsk('acc-1', 'Hi')
+      const replied = await foReply('acc-1')
+      for (const res of [asked, replied]) {
+        expect(res).toEqual({ ok: false, status: code, message: FO_ERROR_REQUEST_FAILED })
+        expect(JSON.stringify(res)).not.toContain('internal_trace_id')
+        expect(JSON.stringify(res)).not.toContain('wak_secret')
+        expect(JSON.stringify(res)).not.toContain('Streamable HTTP error')
+      }
+      // foConfigure surfaces the same sanitized key when verification hits a 4xx.
+      expect(await foConfigure('acc-2', 'wak_test123')).toEqual({
+        accountId: 'acc-2',
+        signedIn: false,
+        detail: FO_ERROR_REQUEST_FAILED
+      })
+    }
+  )
 
   it('does not save a key when the MCP tool rejects verification', async () => {
     __setFoToolCallerForTests(async () => ({
@@ -308,5 +350,102 @@ describe('foConfigure / foAsk / foReply', () => {
     expect(await turn).toMatchObject({ ok: true })
     expect(vault.has('internal.fo.acc-1')).toBe(false)
     expect((await foAuthStatus('acc-1')).signedIn).toBe(false)
+  })
+
+  it.each(['ask', 'reply'] as const)(
+    'does not re-persist a conversation when forgetConversation runs while %s is in flight',
+    async (stage) => {
+      const inFlight = deferred<unknown>()
+      __setFoToolCallerForTests(async (_id, _key, tool) => {
+        if (tool === 'list_fo_conversations') return toolResult({ conversations: [] })
+        if (tool === 'ask_fo') {
+          return stage === 'ask'
+            ? inFlight.promise
+            : toolResult({ status: 'working', conversationId: 'c-old', progress: 'On it' })
+        }
+        if (tool === 'get_fo_reply') return inFlight.promise
+        throw new Error(`unexpected tool ${tool}`)
+      })
+      await foConfigure('acc-1', 'wak_same')
+      if (stage === 'reply') {
+        await foAsk('acc-1', 'Book a table')
+        expect((await foAuthStatus('acc-1')).conversationId).toBe('c-old')
+      }
+      const turn = stage === 'ask' ? foAsk('acc-1', 'Book a table') : foReply('acc-1')
+      await Promise.resolve()
+      // User clicks "New conversation" while the turn is still running (same API key).
+      const forgotten = await foForgetConversation('acc-1')
+      expect(forgotten.conversationId).toBeUndefined()
+      inFlight.resolve(toolResult({ status: 'complete', conversationId: 'c-old', response: 'Booked' }))
+      expect(await turn).toMatchObject({ ok: true, conversationId: 'c-old' })
+      expect(storedRaw('acc-1')?.apiKey).toBe('wak_same')
+      expect(storedRaw('acc-1')).not.toHaveProperty('conversationId')
+      expect((await foAuthStatus('acc-1')).conversationId).toBeUndefined()
+    }
+  )
+
+  it('does not re-persist a conversation after clear + re-configure with the same key while a turn is in flight', async () => {
+    const inFlight = deferred<unknown>()
+    __setFoToolCallerForTests(async (_id, _key, tool) => {
+      if (tool === 'list_fo_conversations') return toolResult({ conversations: [] })
+      if (tool === 'ask_fo') return inFlight.promise
+      throw new Error(`unexpected tool ${tool}`)
+    })
+    await foConfigure('acc-1', 'wak_same')
+    const turn = foAsk('acc-1', 'Book a table')
+    await Promise.resolve()
+    await foClearAuth('acc-1')
+    await foConfigure('acc-1', 'wak_same')
+    inFlight.resolve(toolResult({ status: 'complete', conversationId: 'c-stale', response: 'Booked' }))
+    expect(await turn).toMatchObject({ ok: true })
+    expect(storedRaw('acc-1')?.apiKey).toBe('wak_same')
+    expect(storedRaw('acc-1')).not.toHaveProperty('conversationId')
+  })
+
+  it('persists conversations again for turns started after forgetConversation', async () => {
+    const inFlight = deferred<unknown>()
+    let blockNext = true
+    __setFoToolCallerForTests(async (_id, _key, tool) => {
+      if (tool === 'list_fo_conversations') return toolResult({ conversations: [] })
+      if (tool === 'ask_fo') {
+        if (blockNext) {
+          blockNext = false
+          return inFlight.promise
+        }
+        return toolResult({ status: 'complete', conversationId: 'c-fresh', response: 'Fresh' })
+      }
+      throw new Error(`unexpected tool ${tool}`)
+    })
+    await foConfigure('acc-1', 'wak_same')
+    const stale = foAsk('acc-1', 'Old task')
+    await Promise.resolve()
+    await foForgetConversation('acc-1')
+    // A new turn started after "New conversation" persists normally.
+    await foAsk('acc-1', 'New task', { newConversation: true })
+    expect((await foAuthStatus('acc-1')).conversationId).toBe('c-fresh')
+    // The older turn finishing later must not overwrite the fresh thread.
+    inFlight.resolve(toolResult({ status: 'complete', conversationId: 'c-stale', response: 'Late' }))
+    await stale
+    expect((await foAuthStatus('acc-1')).conversationId).toBe('c-fresh')
+  })
+
+  it('does not grow epochFloors when clearing or forgetting never-configured accounts', async () => {
+    __setFoToolCallerForTests(async () => toolResult({ conversations: [] }))
+    const baseline = __foEpochFloorCountForTests()
+    for (let i = 0; i < 500; i++) {
+      await foClearAuth(`ghost-${i}`)
+      await foForgetConversation(`ghost-${i}`)
+    }
+    await foClearAuth('*')
+    expect(__foEpochFloorCountForTests()).toBe(baseline)
+
+    // A real account records exactly one floor when cleared, and repeated clears
+    // of that now-empty id do not add more.
+    await foConfigure('acc-real', 'wak_real')
+    await foClearAuth('acc-real')
+    expect(__foEpochFloorCountForTests()).toBe(baseline + 1)
+    await foClearAuth('acc-real')
+    await foClearAuth('acc-real')
+    expect(__foEpochFloorCountForTests()).toBe(baseline + 1)
   })
 })

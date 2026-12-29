@@ -87,6 +87,7 @@ describe('Fo store integration', () => {
   })
 
   it('binds the Fo conversation as soon as ask_fo accepts, so Stop keeps the thread (B4)', async () => {
+    vi.useFakeTimers()
     bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c-early' })
     let markReply!: () => void
     const replyCalled = new Promise<void>((resolve) => { markReply = resolve })
@@ -97,6 +98,7 @@ describe('Fo store integration', () => {
     })
 
     const sending = store().sendMessage(foBot.id, 'Call the dentist')
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
     await replyCalled
     // Bound before sendMessage resolves (not only in applyReceipt).
     expect(store().bots[0]?.activeSessionId).toBe('c-early')
@@ -172,6 +174,38 @@ describe('Fo store integration', () => {
       newConversation: true
     })
     expect(store().bots[0]?.activeSessionId).toBe('c-new')
+  })
+
+  it('does not re-bind or re-cache a forgotten Fo thread when an in-flight turn finishes after startNewFoSession', async () => {
+    vi.useFakeTimers()
+    bridge.authStatus.mockResolvedValue({ accountId: 'acc_fo', signedIn: true, conversationId: 'c-old' })
+    await store().connectAccount('acc_fo')
+    expect(store().bots[0]?.activeSessionId).toBe('c-old')
+
+    bridge.ask.mockResolvedValue({ ok: true, status: 'working', conversationId: 'c-old' })
+    const pendingReply = deferred<FoAskResult>()
+    bridge.reply.mockImplementation(() => pendingReply.promise)
+    const sending = store().sendMessage(foBot.id, 'Book a table')
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+
+    // User clicks "New conversation" while the turn is still polling.
+    await store().startNewFoSession(foBot.id)
+    expect(bridge.forgetConversation).toHaveBeenCalledWith('acc_fo')
+    expect(store().bots[0]?.activeSessionId).toBeUndefined()
+    expect(adapter.getConversationId('acc_fo')).toBeUndefined()
+
+    // Stop waiting locally and let the old poll resolve late with the forgotten thread.
+    await store().cancelGeneration(foBot.id)
+    await sending
+    pendingReply.resolve({ ok: true, status: 'complete', conversationId: 'c-old', reply: 'Booked' })
+    await vi.advanceTimersByTimeAsync(FO_MIN_POLL_INTERVAL_MS)
+
+    expect(store().bots[0]?.activeSessionId).toBeUndefined()
+    expect(adapter.getConversationId('acc_fo')).toBeUndefined()
+    // Reconnecting with Main reporting no remembered thread must not resurrect c-old.
+    bridge.authStatus.mockResolvedValue({ accountId: 'acc_fo', signedIn: true })
+    await store().connectAccount('acc_fo')
+    expect(store().bots[0]?.activeSessionId).toBeUndefined()
   })
 
   it('gives Fo sends a hard timeout beyond the adapter ask + poll deadline (M7)', async () => {

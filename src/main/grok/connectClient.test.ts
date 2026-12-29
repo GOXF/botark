@@ -312,7 +312,7 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
     expect(stream.locked).toBe(false)
   })
 
-  it('decodes a 2 MiB JSON frame delivered in 1 KiB chunks within 500 ms', async () => {
+  it('decodes a 2 MiB JSON frame delivered in 1 KiB chunks with a single concat (linear copy)', async () => {
     const text = 'x'.repeat(2 * 1024 * 1024)
     const expected = { agentId: 'agent-large', text }
     const wire = encodeConnectFrame(0x00, expected)
@@ -330,15 +330,28 @@ describe('GrokConnectClient (Sand 0.79.3 wire protocol)', () => {
       fetchImpl: async () => new Response(stream)
     })
 
-    const started = performance.now()
+    // Structural guard: chunks accumulate in an array and are concatenated once per
+    // completed frame, never re-concatenated on every 1 KiB chunk (which copies ~2 GiB).
+    const concatSpy = vi.spyOn(Buffer, 'concat')
     const seen: Array<Record<string, unknown>> = []
-    for await (const frame of client.watchTranscripts({ cursors: [] })) {
-      seen.push(frame)
+    let concatCalls: number
+    let totalConcatBytes: number
+    try {
+      for await (const frame of client.watchTranscripts({ cursors: [] })) {
+        seen.push(frame)
+      }
+      concatCalls = concatSpy.mock.calls.length
+      totalConcatBytes = concatSpy.mock.results.reduce(
+        (sum, res) => sum + (res.type === 'return' ? res.value.byteLength : 0),
+        0
+      )
+    } finally {
+      concatSpy.mockRestore()
     }
-    const elapsedMs = performance.now() - started
 
     expect(seen).toEqual([expected])
-    expect(elapsedMs).toBeLessThan(500)
+    expect(concatCalls).toBeLessThanOrEqual(2)
+    expect(totalConcatBytes).toBeLessThanOrEqual(wire.byteLength + 1024)
   })
 
   it('surfaces Retry-After and Connect RetryInfo on rate-limited stream calls and trailers', async () => {

@@ -98,6 +98,8 @@ export class FoAdapter implements PlatformAdapter {
   private readonly statuses = new Map<string, ConnectionStatus>()
   private readonly listeners = new Set<AdapterListener>()
   private readonly conversationByAccount = new Map<string, string>()
+  /** Bumped by `clearConversation` so a turn started earlier cannot re-cache its thread. */
+  private readonly conversationEpochByAccount = new Map<string, number>()
 
   private bridge(): FoBridge {
     const bridge = getBotHubBridge()?.fo
@@ -113,6 +115,7 @@ export class FoAdapter implements PlatformAdapter {
   /** Forget the in-memory conversation so the next send starts a fresh Fo thread. */
   clearConversation(accountId: string): void {
     this.conversationByAccount.delete(accountId)
+    this.conversationEpochByAccount.set(accountId, (this.conversationEpochByAccount.get(accountId) ?? 0) + 1)
   }
 
   private rememberAuth(accountId: string, item: { displayName?: string; handle?: string; conversationId?: string }): void {
@@ -135,11 +138,12 @@ export class FoAdapter implements PlatformAdapter {
         live.add(item.accountId)
         this.rememberAuth(item.accountId, item)
       }
-      for (const id of [...this.accounts.keys()]) {
+      for (const id of new Set([...this.accounts.keys(), ...this.conversationEpochByAccount.keys()])) {
         if (!live.has(id)) {
           this.accounts.delete(id)
           this.statuses.delete(id)
           this.conversationByAccount.delete(id)
+          this.conversationEpochByAccount.delete(id)
         }
       }
       return [...this.accounts.values()]
@@ -168,6 +172,13 @@ export class FoAdapter implements PlatformAdapter {
   async sendMessage(message: OutgoingMessage): Promise<SendReceipt> {
     message.signal?.throwIfAborted()
     const bridge = this.bridge()
+    const startedEpoch = this.conversationEpochByAccount.get(message.accountId) ?? 0
+    const cacheConversation = (id: string | undefined) => {
+      if (!id) return
+      if ((this.conversationEpochByAccount.get(message.accountId) ?? 0) !== startedEpoch) return
+      this.conversationByAccount.set(message.accountId, id)
+    }
+    const askStartedAt = Date.now()
     const asked = await waitLocally(bridge.ask({
       accountId: message.accountId,
       text: message.text,
@@ -181,7 +192,7 @@ export class FoAdapter implements PlatformAdapter {
     }
     const acceptedAt = Date.now()
     const conversationId = asked.conversationId ?? message.sessionId
-    if (conversationId) this.conversationByAccount.set(message.accountId, conversationId)
+    cacheConversation(conversationId)
     // Hand the Fo conversation id to the store immediately so Stop / restart keeps the thread.
     message.onAccepted?.(conversationId)
     this.setStatus(message.accountId, 'busy')
@@ -192,19 +203,26 @@ export class FoAdapter implements PlatformAdapter {
       let turn = asked
       const deadline = Date.now() + FO_REPLY_DEADLINE_MS
       let consecutiveFailures = 0
+      let lastRequestAt = askStartedAt
+      const timedOut = (sessionId: string | undefined): SendReceipt => ({
+        messageId: `fo-${acceptedAt}`,
+        acceptedAt,
+        sessionId,
+        noReply: true
+      })
       while (turn.status === 'working') {
         const activeConversationId = turn.conversationId ?? conversationId
         const remainingMs = deadline - Date.now()
-        if (remainingMs <= 0) {
-          return {
-            messageId: `fo-${acceptedAt}`,
-            acceptedAt,
-            sessionId: activeConversationId,
-            noReply: true
-          }
+        if (remainingMs <= 0) return timedOut(activeConversationId)
+        // Space every poll — including the first one after an instantly-`working`
+        // ask_fo — by at least FO_MIN_POLL_INTERVAL_MS so we never tight-loop.
+        const waitMs = FO_MIN_POLL_INTERVAL_MS - (Date.now() - lastRequestAt)
+        if (waitMs > 0) {
+          await sleepAbortable(Math.min(waitMs, remainingMs), message.signal)
+          if (deadline - Date.now() <= 0) return timedOut(activeConversationId)
         }
-        const pollStartedAt = Date.now()
         message.signal?.throwIfAborted()
+        lastRequestAt = Date.now()
         let next: FoAskResult
         try {
           next = await waitLocally(bridge.reply({
@@ -233,14 +251,9 @@ export class FoAdapter implements PlatformAdapter {
         }
         consecutiveFailures = 0
         turn = next
-        if (turn.conversationId) this.conversationByAccount.set(message.accountId, turn.conversationId)
+        cacheConversation(turn.conversationId)
         if (turn.status === 'working') {
           this.emitWorking(message, turn.conversationId ?? conversationId, turn.reply)
-          // Never tight-loop if the server answers `working` immediately.
-          const elapsed = Date.now() - pollStartedAt
-          if (elapsed < FO_MIN_POLL_INTERVAL_MS) {
-            await sleepAbortable(FO_MIN_POLL_INTERVAL_MS - elapsed, message.signal)
-          }
         }
       }
       message.signal?.throwIfAborted()
